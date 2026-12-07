@@ -4,6 +4,7 @@
 //! through the on-disk auto-cache (or an explicit `--index`), index builds and
 //! persists, savings/clear drive telemetry, and init writes an agent file.
 
+mod file_types;
 mod mcp_http;
 mod mcp_server;
 
@@ -120,6 +121,12 @@ enum Command {
         agent: Option<Agent>,
         #[arg(long)]
         force: bool,
+    },
+    /// List the file extensions indexed per content type.
+    #[command(name = "file-types")]
+    FileTypes {
+        #[arg(long, value_enum, num_args = 1.., default_value = "all")]
+        content: Vec<ContentFilter>,
     },
     /// Show token savings and usage stats.
     Savings {
@@ -427,6 +434,13 @@ fn dispatch_with_stats(command: Command, stats_file: &Path) -> u8 {
             EXIT_SUCCESS
         }
         Command::Clear { what } => run_clear(&what),
+        Command::FileTypes { content } => {
+            println!(
+                "{}",
+                file_types::file_types_output(&resolve_content(&content))
+            );
+            EXIT_SUCCESS
+        }
         Command::Index { path, out, content } => {
             let Some(out) = out else {
                 eprintln!("--out / -o is required for `index`.");

@@ -423,6 +423,21 @@ csp find-related src/auth.ts 42 ./my-project
 어휘 매칭에는 [Shimmer](https://huggingface.co/minishlab/shimmer) 학습형 희소(learned sparse) 모델을 씁니다. 이 모델은 Hugging Face Hub에서 한 번 내려받은 뒤 임베딩 모델처럼 캐시됩니다. 다른 Shimmer 모델을 쓰려면 `CSP_SPARSE_MODEL_NAME`에 Hub ID나 로컬 모델 디렉터리를 지정하세요. 첫 실행 때 오프라인이라 모델을 불러오지 못하는 경우처럼 인덱스를 만들 때 모델을 쓸 수 없으면, `csp`는 경고를 출력하고 어휘 매칭을 BM25로 대신합니다. 이렇게 만든 자동 캐시 인덱스는 이후 모델을 쓸 수 있게 된 실행에서 Shimmer로 다시 만들어집니다. `csp index -o`로 저장한 인덱스는 만들 때 쓴 검색기를 그대로 유지합니다. Shimmer 인덱스를 `--index`로 불러오려면 그 모델이 있어야 하고 없으면 실패하며, BM25 인덱스는 다시 만들기 전까지 BM25로 남습니다.
 
 <details>
+<summary>인덱싱 대상 확장자 보기</summary>
+
+`csp file-types`는 콘텐츠 유형별로 `csp`가 인덱싱하는 파일 확장자를 JSON으로 출력합니다. 특정 `--content`에서 어떤 파일이 왜 인덱싱되었는지, 또는 왜 빠졌는지 확인할 때 쓰세요.
+
+```bash
+csp file-types                        # {"code": [...], "docs": [...], "config": [...]}
+csp file-types --content docs         # {"docs": [...]}
+csp file-types --content code config  # {"code": [...], "config": [...]}
+```
+
+`--content`에는 `search`, `index`와 같은 값을 쓰지만 기본값은 `all`입니다. 키는 소문자 콘텐츠 유형 이름이고, 각 목록에는 그 유형의 확장자가 앞에 점이 붙은 형태(`".rs"`)로 들어 있습니다. 인덱서가 파일을 고를 때 쓰는 목록과 같습니다.
+
+</details>
+
+<details>
 <summary>토큰 절약량 보기</summary>
 
 `csp savings`는 모든 검색에서 `csp`가 절약한 토큰량을 보여줍니다.

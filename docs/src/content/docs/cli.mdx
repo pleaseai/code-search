@@ -1,6 +1,6 @@
 ---
 title: CLI
-description: The csp command line — search, index, find-related, init, savings, clear — and how the index cache works.
+description: The csp command line — search, index, find-related, init, file-types, savings, clear — and how the index cache works.
 ---
 
 `csp` also ships as a standalone CLI. This is useful in scripts or anywhere you want search results without an MCP session.
@@ -39,6 +39,7 @@ csp find-related src/auth.ts 42 ./my-project
 | `csp find-related <file> <line> [path]` | Return chunks semantically similar to the code at that location. |
 | `csp mcp` | Run the [MCP server](/mcp-server) over stdio, or over streamable HTTP on `127.0.0.1` with `--http [--port 8000]` (bearer token from `CSP_MCP_TOKEN`, or generated and printed to stderr when unset). |
 | `csp init [--agent <name>]` | Install the [`csp-search` sub-agent](/sub-agent). |
+| `csp file-types [--content <type>...]` | Print the file extensions indexed for each content type, as JSON. |
 | `csp savings` | Show tokens saved across all searches. |
 | `csp clear <target>` | Remove cached data. |
 
@@ -61,6 +62,18 @@ Lexical matching uses the [Shimmer](https://huggingface.co/minishlab/shimmer) le
 ### Ignore rules
 
 The file walker respects `.gitignore`, a repo-local `.cspignore`, and the repository's `.git/info/exclude` (also when the search root is a linked `git worktree`). Directories such as `.git`, `node_modules`, `dist`, `build`, `.next`, and `.csp` are ignored by default.
+
+## File types
+
+`csp file-types` prints the file extensions `csp` indexes for each content type, as JSON. Use it to see why a file was or wasn't indexed under a given `--content`:
+
+```bash
+csp file-types                        # {"code": [...], "docs": [...], "config": [...]}
+csp file-types --content docs         # {"docs": [...]}
+csp file-types --content code config  # {"code": [...], "config": [...]}
+```
+
+`--content` takes the same values as on `search` and `index` but defaults to `all`. Keys are the lowercase content type names, and each list holds that type's extensions with a leading dot (`".rs"`), the same list the indexer selects files by.
 
 ## Savings
 
