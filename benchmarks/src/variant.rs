@@ -1,0 +1,176 @@
+//! Ranking variants: the seam for scoring alternative pipelines on the same
+//! csp build and the same pinned corpus.
+//!
+//! A variant owns both halves of retrieval for one repo: it builds whatever
+//! index it needs from the checkout ([`Variant::build`]) and answers queries
+//! from it ([`Searcher::search`]). The built-ins below differ only in the
+//! `SearchOptions` knobs csp already exposes (`alpha`, `rerank`), mirroring
+//! semble's `baselines/ablations.py` modes. A variant with its own retriever
+//! (e.g. a learned sparse index replacing BM25, #142) implements [`Variant`]
+//! and registers in [`resolve`]; nothing else in the harness changes.
+
+use std::path::Path;
+
+use anyhow::{bail, Result};
+use csp::indexing::index::{CspIndex, LoadOptions, QueryOptions};
+use csp::search::{search, SearchOptions, SearchResult};
+
+/// A ranking pipeline under evaluation.
+pub trait Variant {
+    /// Stable name, recorded in the results file.
+    fn name(&self) -> &str;
+    /// One-line description for `csp-bench variants`.
+    fn description(&self) -> String;
+    /// Index the checkout at `dir`.
+    fn build(&self, dir: &Path, options: &LoadOptions) -> Result<Box<dyn Searcher>>;
+}
+
+/// An index built by a [`Variant`] for one repo.
+pub trait Searcher {
+    /// Number of indexed chunks (reported per repo).
+    fn chunk_count(&self) -> usize;
+    /// Top-`top_k` results for `query`, best first.
+    fn search(&self, query: &str, top_k: usize) -> Vec<SearchResult>;
+}
+
+/// The shipped csp pipeline with optional overrides of its existing knobs.
+/// `alpha = None, rerank = true` is exactly what `CspIndex::search` runs.
+pub struct CspVariant {
+    name: String,
+    alpha: Option<f64>,
+    rerank: bool,
+}
+
+impl Variant for CspVariant {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn description(&self) -> String {
+        let alpha = match self.alpha {
+            None => "auto (0.3 symbol / 0.5 NL)".to_string(),
+            Some(a) => format!("{a} (fixed)"),
+        };
+        format!(
+            "csp hybrid search, alpha = {alpha}, rerank = {}",
+            if self.rerank { "on" } else { "off" }
+        )
+    }
+
+    fn build(&self, dir: &Path, options: &LoadOptions) -> Result<Box<dyn Searcher>> {
+        let index = CspIndex::from_path(dir, options).map_err(anyhow::Error::msg)?;
+        Ok(Box::new(CspSearcher {
+            index,
+            alpha: self.alpha,
+            rerank: self.rerank,
+        }))
+    }
+}
+
+struct CspSearcher {
+    index: CspIndex,
+    alpha: Option<f64>,
+    rerank: bool,
+}
+
+impl Searcher for CspSearcher {
+    fn chunk_count(&self) -> usize {
+        self.index.chunks.len()
+    }
+
+    fn search(&self, query: &str, top_k: usize) -> Vec<SearchResult> {
+        if self.alpha.is_none() && self.rerank {
+            // The default goes through the public entry point, so the baseline
+            // measures exactly what users get.
+            return self.index.search(
+                query,
+                &QueryOptions {
+                    top_k: Some(top_k),
+                    ..Default::default()
+                },
+            );
+        }
+        if query.trim().is_empty() || self.index.chunks.is_empty() {
+            return Vec::new();
+        }
+        let idx = &self.index;
+        search(
+            query,
+            &idx.model,
+            &idx.semantic_index,
+            &idx.bm25_index,
+            &idx.chunks,
+            top_k,
+            &SearchOptions {
+                alpha: self.alpha,
+                selector: None,
+                rerank: Some(self.rerank),
+            },
+        )
+    }
+}
+
+fn csp_variant(name: &str, alpha: Option<f64>, rerank: bool) -> Box<dyn Variant> {
+    Box::new(CspVariant {
+        name: name.to_string(),
+        alpha,
+        rerank,
+    })
+}
+
+/// Named built-in variants, in `csp-bench variants` order. Names follow
+/// semble's ablation modes (`semble-auto`, `semble-sparse`, ...).
+pub fn builtin() -> Vec<Box<dyn Variant>> {
+    vec![
+        csp_variant("default", None, true),
+        csp_variant("sparse", Some(0.0), true),
+        csp_variant("semantic", Some(1.0), true),
+        csp_variant("balanced", Some(0.5), true),
+        csp_variant("unranked", None, false),
+    ]
+}
+
+/// Resolve a variant by name. Besides the built-ins, `alpha=<x>` fixes the
+/// semantic weight to any `x` in `[0, 1]` with reranking on.
+pub fn resolve(name: &str) -> Result<Box<dyn Variant>> {
+    if let Some(v) = builtin().into_iter().find(|v| v.name() == name) {
+        return Ok(v);
+    }
+    if let Some(raw) = name.strip_prefix("alpha=") {
+        let alpha: f64 = raw
+            .parse()
+            .map_err(|_| anyhow::anyhow!("invalid alpha in variant {name:?}"))?;
+        if !(0.0..=1.0).contains(&alpha) {
+            bail!("alpha must be within [0, 1], got {alpha}");
+        }
+        return Ok(csp_variant(name, Some(alpha), true));
+    }
+    let known: Vec<String> = builtin().iter().map(|v| v.name().to_string()).collect();
+    bail!(
+        "unknown variant {name:?}; expected one of {} or alpha=<0..1>",
+        known.join(", ")
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolves_builtins_and_alpha_overrides() {
+        assert_eq!(resolve("default").unwrap().name(), "default");
+        assert_eq!(resolve("alpha=0.7").unwrap().name(), "alpha=0.7");
+        assert!(resolve("alpha=1.5").is_err());
+        assert!(resolve("alpha=x").is_err());
+        assert!(resolve("nope").is_err());
+    }
+
+    #[test]
+    fn builtin_names_are_unique() {
+        let mut names: Vec<String> = builtin().iter().map(|v| v.name().to_string()).collect();
+        let total = names.len();
+        names.sort();
+        names.dedup();
+        assert_eq!(names.len(), total);
+    }
+}

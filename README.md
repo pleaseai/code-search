@@ -528,6 +528,8 @@ cargo fmt --all                # format
 cargo clippy --all-targets --all-features -- -D warnings   # lint
 ```
 
+Ranking changes are gated on a retrieval-quality benchmark: NDCG@10 over semble's 1,251 annotated queries in 63 pinned repositories. `mise run bench:quality` fetches the corpus into `~/.csp/bench` and scores the current ranking (baseline 0.8500). See [`benchmarks/README.md`](benchmarks/README.md).
+
 ## Credits
 
 `csp` is a Rust port of [Semble](https://github.com/MinishLab/semble) by [Thomas van Dongen](https://github.com/Pringled) and [Stéphan Tulkens](https://github.com/stephantul) at [MinishLab](https://github.com/MinishLab). The algorithm, ranking signals, and overall architecture are theirs; this project simply brings them to Rust.

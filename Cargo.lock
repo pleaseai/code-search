@@ -607,6 +607,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "csp-bench"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "code-search-please",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "csp-node"
 version = "0.1.11"
 dependencies = [

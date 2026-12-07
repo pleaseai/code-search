@@ -528,6 +528,8 @@ cargo fmt --all                # 포맷
 cargo clippy --all-targets --all-features -- -D warnings   # 린트
 ```
 
+랭킹 변경은 검색 품질 벤치마크를 통과해야 합니다. 이 벤치마크는 고정된 63개 저장소에서 semble이 주석을 단 쿼리 1,251개로 NDCG@10을 잽니다. `mise run bench:quality`를 실행하면 코퍼스를 `~/.csp/bench`로 받아 와서 현재 랭킹을 채점합니다(기준선 0.8500). 자세한 내용은 [`benchmarks/README.md`](benchmarks/README.md)를 참고하세요.
+
 ## 크레딧
 
 `csp`는 [MinishLab](https://github.com/MinishLab)의 [Thomas van Dongen](https://github.com/Pringled)과 [Stéphan Tulkens](https://github.com/stephantul)가 만든 [Semble](https://github.com/MinishLab/semble)의 Rust 포트입니다. 알고리즘, 랭킹 신호, 전체 아키텍처의 공로는 모두 원저자에게 있으며, 본 프로젝트는 이를 Rust로 이식한 것입니다.

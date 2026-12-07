@@ -72,6 +72,15 @@ depends = [
 ]
 run = "cargo fmt --all --check && cargo clippy --all-targets --all-features -- -D warnings && cargo test --workspace"
 
+[tasks."bench:sync"]
+description = "Fetch the pinned retrieval-quality corpus + model into ~/.csp/bench (network)"
+run = "cargo run --release -p csp-bench -- sync"
+
+[tasks."bench:quality"]
+description = "Score retrieval quality (NDCG@10) on the pinned corpus; pass a variant via CSP_BENCH_VARIANT"
+depends = [ "bench:sync" ]
+run = "cargo run --release -p csp-bench -- run"
+
 [tasks."docs:install"]
 description = "Install docs site dependencies (docs/)"
 dir = "docs"
