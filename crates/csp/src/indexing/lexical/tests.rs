@@ -12,19 +12,48 @@ fn unloadable_model_falls_back_to_bm25_once() {
         Err("offline".to_string())
     };
     let name = "csp-test/unreachable-sparse-model-fallback";
-    let retriever = load_retriever_with(name, failing);
+    let retriever = load_retriever_with(name, Instant::now, failing);
     assert_eq!(retriever.kind(), BM25);
     assert_eq!(retriever.model_id(), None);
     assert_eq!(retriever.empty_index().kind(), BM25);
-    // The failure is cached: the second lookup neither reloads nor re-warns.
-    assert_eq!(load_retriever_with(name, failing).kind(), BM25);
+    // Inside the retry interval the second lookup neither reloads nor re-warns.
+    assert_eq!(
+        load_retriever_with(name, Instant::now, failing).kind(),
+        BM25
+    );
     assert_eq!(calls.get(), 1);
+}
+
+#[test]
+fn unloadable_model_is_retried_after_the_interval() {
+    use crate::indexing::model_cache::RETRY_INTERVAL;
+    let name = "csp-test/sparse-model-recovers";
+    let t0 = Instant::now();
+    let now = Cell::new(t0);
+    let offline = |_: &str| Err("offline".to_string());
+    assert_eq!(
+        load_retriever_with(name, || now.get(), offline).kind(),
+        BM25
+    );
+    let no_retry = |_: &str| -> Result<Arc<ShimmerModel>, String> {
+        panic!("a failure must not be retried inside the interval")
+    };
+    assert_eq!(
+        load_retriever_with(name, || now.get(), no_retry).kind(),
+        BM25
+    );
+
+    now.set(t0 + RETRY_INTERVAL);
+    let retriever = load_retriever_with(name, || now.get(), |_| Ok(identity_model()));
+    assert_eq!(retriever.kind(), SHIMMER);
+    // The manifest path shares the cache, so it sees the recovered model too.
+    assert!(load_sparse_model(name).is_ok());
 }
 
 #[test]
 fn loadable_model_gives_shimmer() {
     let name = "csp-test/identity-sparse-model";
-    let retriever = load_retriever_with(name, |_| Ok(identity_model()));
+    let retriever = load_retriever_with(name, Instant::now, |_| Ok(identity_model()));
     assert_eq!(retriever.kind(), SHIMMER);
     assert_eq!(retriever.model_id(), Some(name));
     assert_eq!(retriever.empty_index().kind(), SHIMMER);
@@ -85,9 +114,11 @@ fn search_works_through_the_bm25_fallback() {
         "def add_numbers(a, b):\n    return a + b\n",
     )
     .unwrap();
-    let retriever = load_retriever_with("csp-test/unreachable-sparse-model-search", |_| {
-        Err("offline".to_string())
-    });
+    let retriever = load_retriever_with(
+        "csp-test/unreachable-sparse-model-search",
+        Instant::now,
+        |_| Err("offline".to_string()),
+    );
     let index =
         CspIndex::from_path_with_retriever(dir.path(), &LoadOptions::default(), None, retriever)
             .unwrap();

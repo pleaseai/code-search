@@ -65,7 +65,7 @@ fn stub_embed_is_unit_length() {
 #[test]
 fn load_model_defaults_path_via_seam() {
     // Offline: inject a loader so no network/model download happens.
-    let (model, path) = load_model_with(None, |_| Ok(make_stub_model(7)));
+    let (model, path) = load_model_with(None, Instant::now, |_| Ok(make_stub_model(7)));
     assert_eq!(path, DEFAULT_MODEL_NAME);
     assert!(model.dim() > 0);
 }
@@ -73,10 +73,14 @@ fn load_model_defaults_path_via_seam() {
 #[test]
 fn load_model_resolves_distinct_paths_and_caches() {
     // Distinct paths each load once; a repeat path is served from cache.
-    let (_, a) = load_model_with(Some("seam/path-X"), |_| Ok(make_stub_model(4)));
-    let (_, b) = load_model_with(Some("seam/path-Y"), |_| Ok(make_stub_model(4)));
+    let (_, a) = load_model_with(Some("seam/path-X"), Instant::now, |_| {
+        Ok(make_stub_model(4))
+    });
+    let (_, b) = load_model_with(Some("seam/path-Y"), Instant::now, |_| {
+        Ok(make_stub_model(4))
+    });
     // The loader must NOT fire for an already-cached path — panic proves it.
-    let (_, a2) = load_model_with(Some("seam/path-X"), |_| {
+    let (_, a2) = load_model_with(Some("seam/path-X"), Instant::now, |_| {
         panic!("cached path must not reload")
     });
     assert_eq!(a, "seam/path-X");
@@ -86,9 +90,33 @@ fn load_model_resolves_distinct_paths_and_caches() {
 
 #[test]
 fn load_model_falls_back_to_stub_on_error() {
-    let (model, path) = load_model_with(Some("seam/will-fail"), |_| Err("boom".to_string()));
+    let (model, path) = load_model_with(Some("seam/will-fail"), Instant::now, |_| {
+        Err("boom".to_string())
+    });
     assert_eq!(path, "seam/will-fail");
     assert_eq!(model.dim(), DEFAULT_STUB_DIM); // stub fallback
+}
+
+#[test]
+fn load_model_retries_a_failed_load_after_the_interval() {
+    use crate::indexing::model_cache::RETRY_INTERVAL;
+    let name = Some("seam/recovers");
+    let t0 = Instant::now();
+    let now = std::cell::Cell::new(t0);
+    let (fallback, _) = load_model_with(name, || now.get(), |_| Err("offline".to_string()));
+    assert_eq!(fallback.kind(), "stub");
+    assert_eq!(fallback.dim(), DEFAULT_STUB_DIM);
+    // Inside the interval the stub is served without another attempt.
+    let (still, _) = load_model_with(
+        name,
+        || now.get(),
+        |_| panic!("a failure must not be retried inside the interval"),
+    );
+    assert_eq!(still.dim(), DEFAULT_STUB_DIM);
+    // After it, the retry's model replaces the stub.
+    now.set(t0 + RETRY_INTERVAL);
+    let (recovered, _) = load_model_with(name, || now.get(), |_| Ok(make_stub_model(9)));
+    assert_eq!(recovered.dim(), 9);
 }
 
 /// Real Model2Vec load — downloads `minishlab/blink-code-16M-int8` from HF on

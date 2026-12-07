@@ -8,12 +8,13 @@
 //! retriever an index was built with is recorded in its manifest, so a cache
 //! built with one is never served as the other.
 
-use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::Arc;
+use std::time::Instant;
 
 use crate::indexing::shimmer::{
-    load_sparse_model, resolve_sparse_model_name, ShimmerModel, SparseVector,
+    load_sparse_model, load_sparse_model_with, resolve_sparse_model_name, ShimmerModel,
+    SparseVector,
 };
 use crate::indexing::sparse::Bm25Index;
 use crate::indexing::sparse_index::{SparseIndex, SPARSE_INDEX_FILE};
@@ -94,40 +95,41 @@ impl Retriever {
     }
 }
 
-static RETRIEVERS: LazyLock<Mutex<HashMap<String, Retriever>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
-
 /// The retriever for the sparse model set by `CSP_SPARSE_MODEL_NAME` (default
 /// `minishlab/shimmer`), falling back to BM25 with a warning when it can't be
-/// loaded.
+/// loaded. A failed load is retried after
+/// [`RETRY_INTERVAL`](crate::indexing::model_cache::RETRY_INTERVAL); until then
+/// lookups return BM25 without warning again.
 pub fn load_retriever() -> Retriever {
-    load_retriever_with(&resolve_sparse_model_name(), load_sparse_model)
+    load_retriever_with(&resolve_sparse_model_name(), Instant::now, |name| {
+        ShimmerModel::from_pretrained(name).map(Arc::new)
+    })
 }
 
-/// Cache + fallback orchestration with an injectable loader (the seam unit tests
-/// use to stay offline).
+/// Fallback orchestration over the sparse model cache, with an injectable clock
+/// and loader (the seams unit tests use to stay offline and not sleep).
 pub(crate) fn load_retriever_with(
     model_id: &str,
-    load: impl Fn(&str) -> Result<Arc<ShimmerModel>, String>,
+    now: impl Fn() -> Instant,
+    load: impl FnOnce(&str) -> Result<Arc<ShimmerModel>, String>,
 ) -> Retriever {
-    let mut cache = RETRIEVERS.lock().expect("retriever cache mutex");
-    cache
-        .entry(model_id.to_string())
-        .or_insert_with(|| match load(model_id) {
-            Ok(model) => Retriever::Shimmer {
-                model,
-                model_id: model_id.to_string(),
-            },
-            Err(e) => {
+    match load_sparse_model_with(model_id, now, load) {
+        Ok(model) => Retriever::Shimmer {
+            model,
+            model_id: model_id.to_string(),
+        },
+        Err(e) => {
+            if e.fresh {
                 eprintln!(
-                    "csp: could not load sparse model '{model_id}': {e}. \
+                    "csp: could not load sparse model '{model_id}': {}. \
                      Falling back to BM25 for the lexical leg — set CSP_SPARSE_MODEL_NAME to a \
-                     valid Shimmer id/path (and ensure network/HF cache) for learned sparse retrieval."
+                     valid Shimmer id/path (and ensure network/HF cache) for learned sparse retrieval.",
+                    e.message
                 );
-                Retriever::Bm25
             }
-        })
-        .clone()
+            Retriever::Bm25
+        }
+    }
 }
 
 /// The retriever a persisted index was built with, from its manifest's
