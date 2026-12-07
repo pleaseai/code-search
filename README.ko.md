@@ -347,6 +347,23 @@ args = [
 
 기본적으로 MCP 서버는 코드 파일만 인덱싱합니다. 문서/설정/전체를 함께 인덱싱하려면 명령에 `--content docs`, `--content config`, `--content all` 또는 조합(예: `--content code docs`)을 추가하세요. 예를 들어 Claude Code에서는 `claude mcp add csp -s user -- bunx @pleaseai/csp mcp --content all`.
 
+### 공유 서버 (HTTP)
+
+`csp mcp`는 기본적으로 stdio로 MCP를 주고받기 때문에 에이전트 세션마다 서버가 하나씩 뜹니다. 여러 에이전트가 서버 하나를 같이 쓰게 하려면 streamable HTTP로 실행하세요.
+
+```bash
+csp mcp --http              # http://127.0.0.1:8000/mcp 에서 서비스
+csp mcp --http --port 9000  # 다른 포트 사용
+```
+
+이렇게 하면 모든 클라이언트가 한 프로세스를 공유합니다. 임베딩 모델도 한 번만 올라가고 인덱스 캐시도 메모리에 하나만 있어서, 한 에이전트가 인덱싱한 저장소를 다음 에이전트가 바로 씁니다. 각 에이전트에는 URL을 등록하면 됩니다. Claude Code라면:
+
+```bash
+claude mcp add --transport http csp http://127.0.0.1:8000/mcp
+```
+
+서버는 `127.0.0.1`에만 바인딩하고, `Host` 헤더가 루프백 이름이 아닌 요청은 거부하므로 다른 머신에서는 접근할 수 없습니다. `--port`(기본값 `8000`)는 `--http`와 함께일 때만 쓸 수 있습니다. `--content`, `--ref`, 기본 `path`는 stdio와 똑같이 동작합니다. 서버는 Ctrl-C나 SIGTERM으로 종료합니다.
+
 ## 서브 에이전트 설정
 
 Claude Code, Gemini CLI, Cursor, OpenCode, GitHub Copilot CLI, Kiro, Antigravity, Command Code, Pi, Reasonix는 모두 전용 `csp` 검색 서브 에이전트를 지원합니다. 프로젝트 루트에서 `csp init`을 한 번 실행하세요.

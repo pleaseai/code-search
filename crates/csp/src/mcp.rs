@@ -105,6 +105,23 @@ pub trait LoadOrBuild {
     fn fingerprint(&self, source: &str, content: &[ContentType]) -> Option<String>;
 }
 
+/// Lets a caller pick the seam at runtime (`IndexCache<Box<dyn LoadOrBuild + Send>>`),
+/// e.g. the MCP server, whose tests swap in a build-counting seam.
+impl<T: LoadOrBuild + ?Sized> LoadOrBuild for Box<T> {
+    fn load_or_build(
+        &self,
+        source: &str,
+        content: &[ContentType],
+        git_ref: Option<&str>,
+    ) -> Result<CspIndex, String> {
+        (**self).load_or_build(source, content, git_ref)
+    }
+
+    fn fingerprint(&self, source: &str, content: &[ContentType]) -> Option<String> {
+        (**self).fingerprint(source, content)
+    }
+}
+
 /// Default seam: route through the shared on-disk cache.
 pub struct DiskLoadOrBuild;
 

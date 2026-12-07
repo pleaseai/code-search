@@ -16,8 +16,8 @@ use rmcp::{tool, tool_handler, tool_router, ErrorData as McpError, ServerHandler
 use tokio::sync::Mutex;
 
 use csp::mcp::{
-    find_related_tool, resolve_content_selection, search_tool, ContentSelection, IndexCache,
-    SERVER_INSTRUCTIONS,
+    find_related_tool, resolve_content_selection, search_tool, ContentSelection, DiskLoadOrBuild,
+    IndexCache, LoadOrBuild, SERVER_INSTRUCTIONS,
 };
 use csp::stats::default_stats_file;
 use csp::types::ContentType;
@@ -69,11 +69,16 @@ pub struct FindRelatedParams {
     pub content: Option<ContentSelection>,
 }
 
+/// Index cache shared by every clone of [`CspMcpServer`]. The seam is boxed so
+/// tests can count builds; production always uses [`DiskLoadOrBuild`].
+type SharedCache = Arc<Mutex<IndexCache<Box<dyn LoadOrBuild + Send>>>>;
+
 /// MCP server holding the session index cache, the default source, and the
-/// default content selection.
+/// default content selection. Clones share one cache, so every HTTP session
+/// served from one process hits the same warm indexes.
 #[derive(Clone)]
 pub struct CspMcpServer {
-    cache: Arc<Mutex<IndexCache>>,
+    cache: SharedCache,
     default_source: Option<String>,
     default_ref: Option<String>,
     /// Content types indexed when a tool call omits `content` (the `--content`
@@ -87,13 +92,28 @@ pub struct CspMcpServer {
 
 #[tool_router]
 impl CspMcpServer {
-    fn new(
+    pub(crate) fn new(
         default_source: Option<String>,
         default_ref: Option<String>,
         content: Vec<ContentType>,
     ) -> Self {
+        Self::with_seam(
+            default_source,
+            default_ref,
+            content,
+            Box::new(DiskLoadOrBuild),
+        )
+    }
+
+    /// Like [`CspMcpServer::new`], with an explicit build seam.
+    fn with_seam(
+        default_source: Option<String>,
+        default_ref: Option<String>,
+        content: Vec<ContentType>,
+        seam: Box<dyn LoadOrBuild + Send>,
+    ) -> Self {
         Self {
-            cache: Arc::new(Mutex::new(IndexCache::new())),
+            cache: Arc::new(Mutex::new(IndexCache::with_seam(seam))),
             default_source,
             default_ref,
             default_content: content,
@@ -161,6 +181,17 @@ impl ServerHandler for CspMcpServer {
     }
 }
 
+#[cfg(test)]
+impl CspMcpServer {
+    /// Code-only server over `source` with an injected build seam and no
+    /// savings telemetry (keeps tests off the real `~/.csp/savings.jsonl`).
+    pub(crate) fn for_test(source: Option<String>, seam: Box<dyn LoadOrBuild + Send>) -> Self {
+        let mut server = Self::with_seam(source, None, vec![ContentType::Code], seam);
+        server.stats_file = None;
+        server
+    }
+}
+
 /// Start the MCP server on stdio and block until the client disconnects.
 ///
 /// `default_source` is the source indexed when a tool call omits `repo`;
@@ -191,7 +222,10 @@ pub fn run_mcp(
 /// `shutdown_background` returns immediately, so the process exits without
 /// waiting for them. It runs from a drop guard so a panic in `fut` abandons the
 /// runtime too, instead of joining it during unwinding.
-fn block_then_abandon<F: std::future::Future>(rt: tokio::runtime::Runtime, fut: F) -> F::Output {
+pub(crate) fn block_then_abandon<F: std::future::Future>(
+    rt: tokio::runtime::Runtime,
+    fut: F,
+) -> F::Output {
     struct Abandon(Option<tokio::runtime::Runtime>);
     impl Drop for Abandon {
         fn drop(&mut self) {

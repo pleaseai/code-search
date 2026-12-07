@@ -4,6 +4,7 @@
 //! through the on-disk auto-cache (or an explicit `--index`), index builds and
 //! persists, savings/clear drive telemetry, and init writes an agent file.
 
+mod mcp_http;
 mod mcp_server;
 
 use std::path::{Path, PathBuf};
@@ -98,13 +99,20 @@ enum Command {
         #[arg(long, value_enum, num_args = 1..)]
         content: Vec<ContentFilter>,
     },
-    /// Run the MCP server (stdio transport).
+    /// Run the MCP server (stdio transport; `--http` for streamable HTTP).
     Mcp {
         path: Option<String>,
         #[arg(long = "ref")]
         git_ref: Option<String>,
         #[arg(long, value_enum, num_args = 1..)]
         content: Vec<ContentFilter>,
+        /// Serve MCP over streamable HTTP on 127.0.0.1 instead of stdio, so
+        /// several agents can share one server.
+        #[arg(long)]
+        http: bool,
+        /// Port for `--http` [default: 8000].
+        #[arg(long, requires = "http", value_name = "PORT")]
+        port: Option<u16>,
     },
     /// Write a csp sub-agent file for your coding agent.
     Init {
@@ -522,11 +530,20 @@ fn dispatch_with_stats(command: Command, stats_file: &Path) -> u8 {
             path,
             git_ref,
             content,
+            http,
+            port,
         } => {
             // `path` is the default source for tool calls that omit `repo`;
             // None when no path was given (the tool then requires an explicit `repo`).
             // `git_ref` (--ref) pins the revision when that default source is a git URL.
-            match mcp_server::run_mcp(path, git_ref, resolve_content(&content)) {
+            let content = resolve_content(&content);
+            let served = if http {
+                let port = port.unwrap_or(mcp_http::DEFAULT_PORT);
+                mcp_http::run_mcp_http(path, git_ref, content, port)
+            } else {
+                mcp_server::run_mcp(path, git_ref, content)
+            };
+            match served {
                 Ok(()) => EXIT_SUCCESS,
                 Err(e) => {
                     eprintln!("{e}");

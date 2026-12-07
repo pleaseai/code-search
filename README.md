@@ -347,6 +347,23 @@ Both tools also accept `content` (`code`, `docs`, `config`, or `all`) to choose 
 
 By default the MCP server indexes only code files. To also index documentation, config, or everything, append `--content docs`, `--content config`, or `--content all` to the server command, or a combination, e.g. `--content code docs`. For example, in Claude Code: `claude mcp add csp -s user -- bunx @pleaseai/csp mcp --content all`.
 
+### Shared server (HTTP)
+
+`csp mcp` speaks MCP over stdio by default, so every agent session starts its own server. To share one server across several agents, run it over streamable HTTP instead:
+
+```bash
+csp mcp --http              # serves http://127.0.0.1:8000/mcp
+csp mcp --http --port 9000  # pick another port
+```
+
+All clients then share one process, with one warm embedding model and one in-memory index cache, so a repo one agent has indexed is ready for the next. Point each agent at the URL. In Claude Code:
+
+```bash
+claude mcp add --transport http csp http://127.0.0.1:8000/mcp
+```
+
+The server binds to `127.0.0.1` only and rejects requests whose `Host` header is not a loopback name, so other machines can't reach it. `--port` (default `8000`) is valid only with `--http`. `--content`, `--ref`, and the default `path` work as they do over stdio. Stop the server with Ctrl-C or SIGTERM.
+
 ## Sub-agent setup
 
 Claude Code, Gemini CLI, Cursor, OpenCode, GitHub Copilot CLI, Kiro, Antigravity, Command Code, Pi, and Reasonix all support a dedicated `csp` search sub-agent. Run `csp init` once in your project root:
