@@ -129,13 +129,24 @@ impl CspIndex {
         previous: Option<PreviousIndex>,
         retriever: Retriever,
     ) -> Result<Self, String> {
-        let meta = std::fs::metadata(path)
-            .map_err(|_| format!("Path does not exist: {}", path.display()))?;
-        if !meta.is_dir() {
-            return Err(format!("Path is not a directory: {}", path.display()));
-        }
-
+        // Checked here too so a bad path fails before a model download.
+        ensure_dir(path)?;
         let (model, model_path) = load_model(options.model_path.as_deref());
+        Self::from_path_with_models(path, options, previous, retriever, model, model_path)
+    }
+
+    /// [`from_path_with_retriever`](Self::from_path_with_retriever) with the
+    /// dense model resolved by the caller, so a cache checked against `model`
+    /// is rebuilt with that same model. `model_path` is its resolved name.
+    pub(crate) fn from_path_with_models(
+        path: &Path,
+        options: &LoadOptions,
+        previous: Option<PreviousIndex>,
+        retriever: Retriever,
+        model: Model,
+        model_path: String,
+    ) -> Result<Self, String> {
+        ensure_dir(path)?;
         let content = normalize_content(options.content.clone());
 
         let result = create_index_from_path(
@@ -531,6 +542,16 @@ fn clone_shallow(url: &str, dir: &Path, git_ref: Option<&str>) -> Result<(), Str
 pub use crate::indexing::cache_orchestrator::{
     load_or_build_index, source_fingerprint, LoadOrBuildOptions,
 };
+
+/// Errors unless `path` is an existing directory.
+pub(crate) fn ensure_dir(path: &Path) -> Result<(), String> {
+    let meta =
+        std::fs::metadata(path).map_err(|_| format!("Path does not exist: {}", path.display()))?;
+    if !meta.is_dir() {
+        return Err(format!("Path is not a directory: {}", path.display()));
+    }
+    Ok(())
+}
 
 #[cfg(test)]
 mod tests;

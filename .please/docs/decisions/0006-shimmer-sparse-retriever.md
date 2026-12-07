@@ -104,3 +104,17 @@ through chunking (`benchmarks/README.md`).
 - **Follow-ups:**
   - `SparseIndex::merge` for a parallel build (#114).
   - Revisit the fallback if upstream adds one of its own.
+
+## Later changes
+
+- **2026-12-07, #159: failed model loads are retried.** The "cached per model name for the
+  process" behavior in decision 2 now applies to successful loads only. The dense and sparse
+  model caches share one `indexing::model_cache::ModelCache`. A failed load is remembered with its
+  time. Lookups within `RETRY_INTERVAL` (5 minutes) get the fallback without another attempt or
+  warning, and the first lookup after it loads again. A short CLI run still makes one attempt and
+  prints one warning per model, and a long-running `csp mcp` loads the model again within minutes
+  of it becoming loadable. Recovery covers the model, not indexes already built with the fallback:
+  an index the MCP session cache holds keeps its BM25 or stub legs until that entry is rebuilt or
+  evicted (#166). `load_or_build_index` resolves each model once per call, so one build never
+  mixes fallback and recovered vectors. Upstream's `functools.cache` does not cache exceptions, so
+  upstream retries on every call; it can, because it raises instead of falling back.

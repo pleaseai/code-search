@@ -10,13 +10,13 @@ use crate::indexing::cache::{
     compute_content_hash_from_paths, ensure_cache_dir, resolve_cache_dir, CacheLocation,
 };
 use crate::indexing::dense::SelectableBasicBackend;
-use crate::indexing::dense::DEFAULT_MODEL_NAME;
+use crate::indexing::dense::{load_model, Model, DEFAULT_MODEL_NAME};
 use crate::indexing::file_walker::walk_files;
 use crate::indexing::files::get_extensions;
 use crate::indexing::files::get_max_file_bytes;
 use crate::indexing::index::{
-    normalize_content, parse_manifest, read_chunks, CspIndex, IndexManifest, LoadOptions,
-    INDEX_SCHEMA_VERSION,
+    ensure_dir, normalize_content, parse_manifest, read_chunks, CspIndex, IndexManifest,
+    LoadOptions, INDEX_SCHEMA_VERSION,
 };
 use crate::indexing::lexical::{load_retriever, LexicalIndex, Retriever};
 use crate::indexing::types::PreviousIndex;
@@ -75,6 +75,11 @@ pub fn source_fingerprint(source: &str, content: &[ContentType]) -> Option<Strin
 pub fn load_or_build_index(source: &str, options: &LoadOrBuildOptions) -> Result<CspIndex, String> {
     let content = normalize_content(options.content.clone());
     let is_git = is_git_url(source);
+    // Fail on a bad local path before anything else: no cache directory is
+    // created, no model download starts, and no fallback warning is printed.
+    if !is_git {
+        ensure_dir(Path::new(source))?;
+    }
 
     let location = CacheLocation {
         base_dir: options.base_dir.clone(),
@@ -98,6 +103,10 @@ pub fn load_or_build_index(source: &str, options: &LoadOrBuildOptions) -> Result
     // Likewise the sparse retriever: a Shimmer cache is never served when the
     // environment now falls back to BM25, or the other way round.
     let retriever = load_retriever();
+    // Resolve the dense model once too. A failed load is retried after an
+    // interval, so two lookups in one call could return the stub and then the
+    // real model, and a rebuild seeded from a stub cache would mix both.
+    let (query_model, _) = load_model(Some(expected_model));
 
     if let Some(cached) = try_reuse(
         &cache_dir,
@@ -105,6 +114,7 @@ pub fn load_or_build_index(source: &str, options: &LoadOrBuildOptions) -> Result
         source_hash.as_deref(),
         expected_model,
         &retriever,
+        &query_model,
     ) {
         return Ok(cached);
     }
@@ -118,9 +128,21 @@ pub fn load_or_build_index(source: &str, options: &LoadOrBuildOptions) -> Result
     } else {
         // Stale (or absent) cache: seed the rebuild with the previous index so
         // unchanged files keep their chunks, vectors, and sparse postings.
-        let previous =
-            load_previous_for_incremental(&cache_dir, expected_model, &retriever, &content);
-        CspIndex::from_path_with_retriever(Path::new(source), &load_options, previous, retriever)?
+        let previous = load_previous_for_incremental(
+            &cache_dir,
+            expected_model,
+            &retriever,
+            &query_model,
+            &content,
+        );
+        CspIndex::from_path_with_models(
+            Path::new(source),
+            &load_options,
+            previous,
+            retriever,
+            query_model,
+            expected_model.to_string(),
+        )?
     };
     index.save(&cache_dir, source_hash.as_deref())?;
     Ok(index)
@@ -139,6 +161,7 @@ fn manifest_compatible(
     manifest: &IndexManifest,
     expected_model: &str,
     retriever: &Retriever,
+    query_model: &Model,
 ) -> bool {
     // A schema change means the on-disk artifacts may be laid out differently.
     if manifest.schema_version != INDEX_SCHEMA_VERSION {
@@ -164,7 +187,6 @@ fn manifest_compatible(
     // The persisted vectors and live query model must use the same runtime
     // implementation. This distinguishes a real Model2Vec cache from an offline
     // deterministic-stub cache even when both share the same requested model id.
-    let (query_model, _) = crate::indexing::dense::load_model(Some(expected_model));
     manifest.model_kind.as_deref() == Some(query_model.kind())
 }
 
@@ -176,10 +198,11 @@ pub(crate) fn load_previous_for_incremental(
     cache_dir: &Path,
     expected_model: &str,
     retriever: &Retriever,
+    query_model: &Model,
     content: &[ContentType],
 ) -> Option<PreviousIndex> {
     let manifest = read_manifest(cache_dir)?;
-    if !manifest_compatible(&manifest, expected_model, retriever) {
+    if !manifest_compatible(&manifest, expected_model, retriever, query_model) {
         return None;
     }
     // Compare as sets: a length check plus `contains` would accept
@@ -197,7 +220,6 @@ pub(crate) fn load_previous_for_incremental(
     // ragged — and `from_normalized` would then hard-error out of the rebuild
     // instead of falling back to it. Fail closed here instead. `load` builds
     // every row with exactly `dim` elements, so the backend's dim covers them all.
-    let (query_model, _) = crate::indexing::dense::load_model(Some(expected_model));
     if !backend.vectors.is_empty() && backend.dim != query_model.dim() {
         return None;
     }
@@ -213,9 +235,10 @@ fn try_reuse(
     source_hash: Option<&str>,
     expected_model: &str,
     retriever: &Retriever,
+    query_model: &Model,
 ) -> Option<CspIndex> {
     let manifest = read_manifest(cache_dir)?;
-    if !manifest_compatible(&manifest, expected_model, retriever) {
+    if !manifest_compatible(&manifest, expected_model, retriever, query_model) {
         return None;
     }
     // Local sources additionally validate the live source-file hash; git sources
@@ -223,7 +246,16 @@ fn try_reuse(
     if !is_git && Some(manifest.content_hash.as_str()) != source_hash {
         return None;
     }
-    CspIndex::load_from_disk(cache_dir).ok()
+    // `load_from_disk` loads the dense model again, and a retried load may have
+    // succeeded since `query_model` was resolved. Query with the model the
+    // manifest was checked against, so stub vectors never meet the real model;
+    // the next call sees the recovered model and rebuilds.
+    // (A dimension mismatch keeps the stub `load_from_disk` aligned to the vectors.)
+    let mut index = CspIndex::load_from_disk(cache_dir).ok()?;
+    if index.semantic_index.dim == query_model.dim() {
+        index.model = query_model.clone();
+    }
+    Some(index)
 }
 
 #[cfg(test)]

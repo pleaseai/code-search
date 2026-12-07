@@ -12,11 +12,12 @@
 //! `SelectableBasicBackend` is the in-memory cosine backend with optional
 //! candidate-selector filtering and a csp-local on-disk format.
 
-use std::collections::HashMap;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock};
+use std::time::Instant;
 
 use model2vec_rs::model::StaticModel;
 
+use crate::indexing::model_cache::ModelCache;
 use crate::types::Chunk;
 
 /// Default Model2Vec model name (kept identical to semble for parity;
@@ -148,37 +149,39 @@ fn load_static(path: &str) -> Result<Model, String> {
     })
 }
 
-static MODEL_CACHE: LazyLock<Mutex<HashMap<String, Model>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
+static MODEL_CACHE: LazyLock<ModelCache<Model>> = LazyLock::new(ModelCache::new);
 
 /// Load (and cache) a model by path, defaulting to [`DEFAULT_MODEL_NAME`].
 /// Returns the model and the resolved path. Falls back to the deterministic stub
 /// (with a warning) when the real model can't be loaded, so indexing degrades
-/// gracefully offline.
+/// gracefully offline. A failed load is retried after
+/// five minutes (`model_cache::RETRY_INTERVAL`); until then
+/// lookups return the stub without warning again.
 pub fn load_model(model_path: Option<&str>) -> (Model, String) {
-    load_model_with(model_path, load_static)
+    load_model_with(model_path, Instant::now, load_static)
 }
 
-/// Cache + fallback orchestration with an injectable loader (the seam unit tests
-/// use to stay offline).
+/// Cache + fallback orchestration with an injectable clock and loader (the seams
+/// unit tests use to stay offline and not sleep).
 fn load_model_with(
     model_path: Option<&str>,
-    load: impl Fn(&str) -> Result<Model, String>,
+    now: impl Fn() -> Instant,
+    load: impl FnOnce(&str) -> Result<Model, String>,
 ) -> (Model, String) {
     let resolved = model_path.unwrap_or(DEFAULT_MODEL_NAME).to_string();
-    let mut cache = MODEL_CACHE.lock().expect("model cache mutex");
-    if let Some(model) = cache.get(&resolved) {
-        return (model.clone(), resolved);
-    }
-    let model = load(&resolved).unwrap_or_else(|e| {
-        eprintln!(
-            "csp: could not load Model2Vec model '{resolved}': {e}. \
-             Falling back to the deterministic stub embedder — set --model to a valid \
-             Model2Vec id/path (and ensure network/HF cache) for real embeddings."
-        );
-        make_stub_model(DEFAULT_STUB_DIM)
-    });
-    cache.insert(resolved.clone(), model.clone());
+    let model = MODEL_CACHE
+        .get_or_load(&resolved, now, load)
+        .unwrap_or_else(|e| {
+            if e.fresh {
+                eprintln!(
+                    "csp: could not load Model2Vec model '{resolved}': {}. \
+                     Falling back to the deterministic stub embedder — set --model to a valid \
+                     Model2Vec id/path (and ensure network/HF cache) for real embeddings.",
+                    e.message
+                );
+            }
+            make_stub_model(DEFAULT_STUB_DIM)
+        });
     (model, resolved)
 }
 

@@ -21,10 +21,13 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock};
+use std::time::Instant;
 
 use model2vec_rs::model::StaticTokenizer;
 use safetensors::{Dtype, SafeTensors};
+
+use crate::indexing::model_cache::{LoadError, ModelCache};
 
 /// Default sparse model (semble `DEFAULT_SPARSE_MODEL_NAME`).
 pub const DEFAULT_SPARSE_MODEL_NAME: &str = "minishlab/shimmer";
@@ -340,26 +343,34 @@ fn resolve_files(name: &str) -> Result<Vec<PathBuf>, String> {
         .collect()
 }
 
-/// Loaded models (or load errors) by name, so a failed download is attempted
-/// once per process rather than once per index operation.
-type ModelCache = HashMap<String, Result<Arc<ShimmerModel>, String>>;
-static MODEL_CACHE: LazyLock<Mutex<ModelCache>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+/// Loaded models (and recent load failures) by name, so an offline process
+/// makes one download attempt per retry interval rather than one per index
+/// operation (see [`ModelCache`]).
+static MODEL_CACHE: LazyLock<ModelCache<Arc<ShimmerModel>>> = LazyLock::new(ModelCache::new);
 
 /// Load (and cache) a Shimmer model by name.
 pub fn load_sparse_model(name: &str) -> Result<Arc<ShimmerModel>, String> {
-    let mut cache = MODEL_CACHE.lock().expect("sparse model cache mutex");
-    cache
-        .entry(name.to_string())
-        .or_insert_with(|| ShimmerModel::from_pretrained(name).map(Arc::new))
-        .clone()
+    load_sparse_model_with(name, Instant::now, |name| {
+        ShimmerModel::from_pretrained(name).map(Arc::new)
+    })
+    .map_err(|e| e.message)
+}
+
+/// [`load_sparse_model`] with an injectable clock and loader, reporting whether
+/// a failure is fresh (this lookup ran the loader) or remembered.
+pub(crate) fn load_sparse_model_with(
+    name: &str,
+    now: impl Fn() -> Instant,
+    load: impl FnOnce(&str) -> Result<Arc<ShimmerModel>, String>,
+) -> Result<Arc<ShimmerModel>, LoadError> {
+    MODEL_CACHE.get_or_load(name, now, load)
 }
 
 /// Register `model` under `name` so offline tests can load a Shimmer index
 /// through the same path as a real model.
 #[cfg(test)]
 pub(crate) fn register_test_model(name: &str, model: Arc<ShimmerModel>) {
-    let mut cache = MODEL_CACHE.lock().expect("sparse model cache mutex");
-    cache.insert(name.to_string(), Ok(model));
+    MODEL_CACHE.insert(name, model);
 }
 
 #[cfg(test)]
