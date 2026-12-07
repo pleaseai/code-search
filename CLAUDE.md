@@ -71,13 +71,13 @@ These names are **load-bearing** — they appear in the README's MCP configs, CL
 
 ## Conventions to preserve from semble
 
-- **Hybrid scoring**: dense (Model2Vec embeddings) + BM25, fused with **Reciprocal Rank Fusion** (`k=60`), not raw-score blending. `alpha` weights apply to RRF-normalized scores.
-- **Adaptive alpha**: `is_symbol_query()` chooses `_ALPHA_SYMBOL=0.3` (BM25-leaning) vs `_ALPHA_NL=0.5` for NL queries.
-- **BM25 enrichment**: chunk text is augmented with `{stem} {stem} {last 3 dir parts}` before tokenization (`enrich_for_bm25`). Stem is repeated twice to up-weight path matches.
+- **Hybrid scoring**: dense (Model2Vec embeddings) + learned sparse (Shimmer, upstream #341; BM25 only as csp's offline fallback, ADR-0006), fused with **Reciprocal Rank Fusion** (`k=60`), not raw-score blending. `alpha` weights apply to RRF-normalized scores.
+- **Adaptive alpha**: `is_symbol_query()` chooses `_ALPHA_SYMBOL=0.3` (sparse-leaning) vs `_ALPHA_NL=0.5` for NL queries.
+- **Sparse enrichment**: chunk text is augmented with `{stem} {stem} {stem} {last 3 dir parts}` before sparse encoding (`enrich_for_sparse`). Stem is repeated three times (twice before #341) to up-weight path matches.
 - **Tokenization**: identifier-aware — `camelCase`/`PascalCase`/`snake_case` are split into sub-tokens *plus* the original lowercased compound. See `src/semble/tokens.py`.
 - **Chunking**: tree-sitter AST-based with line-fallback when language is unsupported. Target chunk length is 750 chars (`DESIRED_CHUNK_LENGTH_CHARS`, matching upstream `chunking/chunking.py`; the deprecated TS `src/` still carries the older 1500); `_MIN_CHUNK_SIZE=50` prevents recursion into tiny nodes; `_RECURSION_DEPTH=500` guards pathological ASTs.
-- **Ranking pipeline order** (in `search.search`): semantic + BM25 → RRF → multi-chunk file boost → query-type boost (definition / stem / embedded-symbol) → top-k rerank with path penalties + file-saturation decay (`_FILE_SATURATION_DECAY=0.5` per extra chunk beyond 1 per file).
-- **Path penalties**: test files (`_STRONG_PENALTY=0.3`), `__init__.py`/barrels (`_MODERATE_PENALTY=0.5`), `.d.ts` (`_MILD_PENALTY=0.7`), compat/examples dirs (`_STRONG_PENALTY`). Apply only when `alpha_weight < 1.0` (i.e., BM25 contributing).
+- **Ranking pipeline order** (in `search.search`): semantic + sparse → RRF → multi-chunk file boost (`_FILE_COHERENCE_BOOST_FRAC=0.3`) → query-type boost (definition / stem / embedded-symbol) → top-k rerank with path penalties + file-saturation decay (`_FILE_SATURATION_DECAY=0.3` per extra chunk beyond 1 per file; 0.5 before #341).
+- **Path penalties**: test files (`_STRONG_PENALTY=0.3`), `__init__.py`/barrels (`_MODERATE_PENALTY=0.5`), `.d.ts` (`_MILD_PENALTY=0.7`), compat/examples dirs (`_STRONG_PENALTY`). Apply only when `alpha_weight < 1.0` (i.e., the sparse leg contributing).
 - **File walking**: respect `.gitignore` *and* `.sembleignore` (port as `.cspignore`). Default-ignored dirs include `.git`, `node_modules`, `dist`, `build`, `.next`, plus add `.csp/` (replacement for `.semble/`). Note: the canonical **index cache** is no longer repo-local — per [ADR 0002](.please/docs/decisions/0002-index-storage-cache-model.md) it moved to the global `~/.csp/index/`. The repo-local `.csp/` entry stays in the default-ignore list for any local artifacts, but the index cache itself is global.
 
 ## README is bilingual

@@ -13,7 +13,7 @@ authors.workspace = true
 homepage = "https://github.com/pleaseai/code-search"
 documentation = "https://docs.rs/code-search-please"
 readme = "README.md"
-keywords = ["code-search", "search", "embeddings", "bm25", "agents"]
+keywords = ["code-search", "search", "embeddings", "sparse", "agents"]
 categories = ["development-tools", "text-processing"]
 
 [lib]
@@ -34,6 +34,10 @@ tempfile = { workspace = true }
 rayon = { workspace = true }
 # Phase 3 — real Model2Vec dense embeddings (official MinishLab Rust port).
 model2vec-rs = { workspace = true }
+# Shimmer learned sparse retriever (#142, ADR-0006): model2vec-rs has no sparse
+# support, so csp reads the CSR codes and fetches the model itself.
+hf-hub = { workspace = true }
+safetensors = { workspace = true }
 # Phase 3 — tree-sitter AST chunking. Full upstream-parity grammar coverage via
 # `tree-sitter-language-pack` (306 languages), replacing the earlier ~14-grammar
 # curated static set (see ADR-0004). Parsers are fetched from GitHub releases on

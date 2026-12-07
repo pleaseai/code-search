@@ -170,7 +170,7 @@ pnpm update -g @pleaseai/csp         # with pnpm
 ## Main Features
 
 - **Fast**: indexes an average repo in well under a second and answers queries in milliseconds, all on CPU.
-- **Accurate**: hybrid retrieval (dense embeddings + BM25) with code-aware reranking.
+- **Accurate**: hybrid retrieval (dense embeddings + learned sparse retrieval) with code-aware reranking.
 - **Token-efficient**: returns only the relevant chunks, using ~98% fewer tokens than grep+read.
 - **Zero setup**: runs on CPU with no API keys, GPU, or external services required.
 - **MCP server**: works with Claude Code, Cursor, Codex, OpenCode, VS Code, and any other MCP-compatible agent.
@@ -414,11 +414,13 @@ csp find-related src/auth.ts 42 ./my-project
 
 `--content` accepts `code` (default), `docs`, `config`, or `all`. `path` defaults to the current directory when omitted; git URLs are accepted. If `csp` is not on `$PATH`, use `bunx @pleaseai/csp` in its place.
 
-When you run `csp search` or `csp find-related` **without** `--index`, `csp` automatically indexes and caches the source in a global cache at `~/.csp/index/`, keyed by the source and content selection. The cache is reused on the next run and invalidated automatically when the source files change (by content hash), so you do not need to reindex manually. A stale cache is rebuilt incrementally: only files whose content changed are re-chunked and re-embedded, and unchanged files keep their existing chunks, vectors, and BM25 postings. Passing `--index <path>` uses that exact path instead and bypasses the auto-cache. `csp index -o <path>` is for explicit persistence only (`-o` is required) and is independent of the auto-cache.
+When you run `csp search` or `csp find-related` **without** `--index`, `csp` automatically indexes and caches the source in a global cache at `~/.csp/index/`, keyed by the source and content selection. The cache is reused on the next run and invalidated automatically when the source files change (by content hash), so you do not need to reindex manually. A stale cache is rebuilt incrementally: only files whose content changed are re-chunked and re-embedded, and unchanged files keep their existing chunks, vectors, and sparse postings. Passing `--index <path>` uses that exact path instead and bypasses the auto-cache. `csp index -o <path>` is for explicit persistence only (`-o` is required) and is independent of the auto-cache.
 
 Files larger than 1 MB are skipped during indexing to keep index builds lean. Skipped files are reported as a warning on stderr at index time, naming the first few paths. If you work with large generated or ingested documents, you can raise (or lower) this limit with the `CSP_MAX_FILE_BYTES` environment variable (in bytes); a malformed or non-positive value warns and falls back to the 1 MB default.
 
 Indexing reads, hashes, chunks, and tokenizes files in parallel, one worker per CPU by default. Set `CSP_INDEX_WORKERS` to a positive integer to change the worker count; `CSP_INDEX_WORKERS=1` indexes serially. The resulting index is identical for any worker count.
+
+Lexical matching uses the [Shimmer](https://huggingface.co/minishlab/shimmer) learned sparse model, downloaded once from the Hugging Face Hub and cached like the embedding model. Set `CSP_SPARSE_MODEL_NAME` to another Hub id or a local model directory to use a different Shimmer model. If the model can't be loaded while building an index (for example, offline on the first run), `csp` prints a warning and falls back to BM25 for lexical matching. An auto-cached index built that way is rebuilt with Shimmer on a later run once the model is available. An index saved with `csp index -o` keeps the retriever it was built with: loading a Shimmer index through `--index` needs its model and fails without it, and a BM25 index stays BM25 until you rebuild it.
 
 <details>
 <summary>Savings</summary>
@@ -521,7 +523,7 @@ for (const { chunk, score } of results) {
 
 ## How it works
 
-`csp` splits each file into code-aware chunks using [tree-sitter](https://tree-sitter.github.io/), then scores every query against the chunks with two complementary retrievers: static [Model2Vec](https://github.com/MinishLab/model2vec) embeddings using the code-specialized [`blink-code-16M-int8`](https://huggingface.co/minishlab/blink-code-16M-int8) model for semantic similarity, and BM25 for lexical matches on identifiers and API names. The two score lists are fused with Reciprocal Rank Fusion (RRF).
+`csp` splits each file into code-aware chunks using [tree-sitter](https://tree-sitter.github.io/), then scores every query against the chunks with two complementary retrievers: static [Model2Vec](https://github.com/MinishLab/model2vec) embeddings using the code-specialized [`blink-code-16M-int8`](https://huggingface.co/minishlab/blink-code-16M-int8) model for semantic similarity, and the [Shimmer](https://huggingface.co/minishlab/shimmer) learned sparse model for lexical matches on identifiers and API names (BM25 when Shimmer can't be loaded). The two score lists are fused with Reciprocal Rank Fusion (RRF).
 
 After fusing, results are reranked with a set of code-aware signals:
 

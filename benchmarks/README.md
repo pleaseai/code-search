@@ -16,16 +16,17 @@ mise run bench:quality
 That runs two steps, which you can also call yourself:
 
 ```bash
-cargo run --release -p csp-bench -- sync   # fetch the pinned repos + model (network, idempotent)
+cargo run --release -p csp-bench -- sync   # fetch the pinned repos + models (network, idempotent)
 cargo run --release -p csp-bench -- run    # score the shipped ranking (~35 s on an M-series Mac)
 ```
 
 `sync` checks out each repo at its pinned revision under `~/.csp/bench/repos/`
-and downloads the pinned embedding model under `~/.csp/bench/models/` (about
+and downloads the pinned embedding model (`minishlab/blink-code-16M-int8`) and
+sparse model (`minishlab/shimmer@5340bba`) under `~/.csp/bench/models/` (about
 1.3 GB in total). Set `CSP_BENCH_ROOT` to use another directory. Only the
 annotations and `repos.json` are committed here; the repository checkouts and
-the model stay in that cache. `sync --check` verifies the checkouts (pinned
-revision, no local edits) and the model without touching the network.
+the models stay in that cache. `sync --check` verifies the checkouts (pinned
+revision, no local edits) and both models without touching the network.
 
 `run` prints a per-repo table, then the overall, per-language and per-category
 NDCG@10. A full run writes `benchmarks/results/csp-<variant>.json`. Filtered
@@ -53,80 +54,94 @@ cargo run --release -p csp-bench -- compare \
 | `default` | The shipped ranking: `CspIndex::search` (adaptive alpha, reranking on). |
 | `sparse` / `semantic` / `balanced` | Alpha fixed to 0.0 / 1.0 / 0.5, reranking on (semble's ablation modes). |
 | `unranked` | Adaptive alpha, reranking off. |
+| `bm25` | The shipped ranking with BM25 as the lexical leg (csp's offline fallback) instead of Shimmer. |
 | `alpha=<x>` | Alpha fixed to any `x` in `[0, 1]`, reranking on. |
 
 `compare` prints overall, per-category and per-language deltas, and with
 `--fail-on-regression` exits non-zero when the candidate's overall NDCG@10 is
 lower than the base (compared unrounded). It refuses to compare reports that
 cover different repos or query counts, different annotations, or a different
-model, so a filtered run cannot pass a full-corpus gate.
+model, so a filtered run cannot pass a full-corpus gate. The lexical retriever
+is recorded in each report (`retriever`) but does not block a comparison:
+comparing retrievers is what the gate is for.
 
-To evaluate a different retriever (for example a learned sparse index in place
-of BM25, #142), implement the `Variant` trait in `src/variant.rs`. A variant
-builds its own index from the checkout and answers queries from it, then
-registers in `resolve`. The rest of the harness stays the same.
+To evaluate another retriever, implement the `Variant` trait in
+`src/variant.rs`. A variant builds its own index from the checkout and answers
+queries from it, then registers in `resolve`. The rest of the harness stays the
+same.
 
 ## Baseline
 
-`results/csp-default.json`, recorded at csp `e4147c8` with
-`minishlab/blink-code-16M-int8@fab6ed2`:
+`results/csp-default.json`, recorded with `minishlab/blink-code-16M-int8@fab6ed2`
+and `minishlab/shimmer@5340bba` (#142):
 
 | Scope | NDCG@10 |
 |-------|--------:|
-| **Overall** | **0.8500** |
-| architecture | 0.7939 |
-| semantic | 0.8427 |
-| symbol | 0.9518 |
+| **Overall** | **0.8572** |
+| architecture | 0.8046 |
+| semantic | 0.8555 |
+| symbol | 0.9499 |
 
 Two consecutive runs produce byte-identical results files.
 
+Two BM25 reports sit next to it:
+
+| File | Lexical leg | Ranking constants | NDCG@10 |
+|------|-------------|-------------------|--------:|
+| `csp-bm25-baseline.json` | BM25 | before #142 (stem ×2, coherence 0.2, saturation 0.5), csp `e4147c8` | 0.8500 |
+| `csp-bm25.json` | BM25 (`--variant bm25`) | current (stem ×3, coherence 0.3, saturation 0.3) | 0.8547 |
+| `csp-default.json` | Shimmer | current | **0.8572** |
+
+`csp-bm25-baseline.json` is the gate the Shimmer switch had to pass
+(`compare csp-bm25-baseline.json csp-default.json --fail-on-regression`).
+`csp-bm25.json` measures what the offline fallback scores with today's
+constants, and separates the effect of the retuned constants (+0.0047) from the
+effect of Shimmer itself (+0.0025).
+
 ### Against semble
 
-semble's published headline is now 0.856. That number comes from a different
-retriever: semble replaced BM25 with its learned sparse model Shimmer in
-[#341](https://github.com/MinishLab/semble/pull/341), which csp has not ported
-yet (#142). The earlier 0.855 used BM25 with the `potion-code-16M-v2` model.
+semble's published headline is 0.856, from Shimmer with `blink-code-16M-int8`
+([#341](https://github.com/MinishLab/semble/pull/341)). The matching upstream run
+is
+[`semble-hybrid-570abf22479d.json`](https://github.com/MinishLab/semble/blob/main/benchmarks/results/semble-hybrid-570abf22479d.json),
+whose per-category scores are the ones in semble's README. It scores
+**0.8556**, so csp is 0.0016 above it.
 
-The comparable upstream run is
-[`semble-hybrid-41f9d532f71d.json`](https://github.com/MinishLab/semble/blob/main/benchmarks/results/semble-hybrid-41f9d532f71d.json):
-BM25 with `blink-code-16M-int8`, the same pipeline csp ships, on the same
-annotations (unchanged since semble #259). It scores **0.8503**, so csp is
-0.0003 below it.
-
-| Language | Repos | csp | semble @41f9d53 | Δ |
+| Language | Repos | csp | semble @570abf2 | Δ |
 |----------|------:|----:|----------------:|--:|
-| bash | 3 | 0.8681 | 0.8505 | +0.0176 |
-| c | 3 | 0.7553 | 0.7532 | +0.0021 |
-| cpp | 3 | 0.8430 | 0.8438 | -0.0008 |
-| csharp | 3 | 0.8466 | 0.8518 | -0.0052 |
-| elixir | 3 | 0.8986 | 0.8998 | -0.0012 |
-| go | 3 | 0.8960 | 0.9021 | -0.0061 |
-| haskell | 3 | 0.7776 | 0.7776 | +0.0000 |
-| java | 3 | 0.8338 | 0.8341 | -0.0003 |
-| javascript | 3 | 0.9038 | 0.9038 | +0.0000 |
-| kotlin | 3 | 0.7982 | 0.7912 | +0.0070 |
-| lua | 3 | 0.8245 | 0.8265 | -0.0020 |
-| php | 3 | 0.8467 | 0.8467 | +0.0000 |
-| python | 9 | 0.8748 | 0.8758 | -0.0010 |
-| ruby | 3 | 0.9069 | 0.9069 | +0.0000 |
-| rust | 3 | 0.8428 | 0.8424 | +0.0004 |
-| scala | 3 | 0.9195 | 0.9216 | -0.0021 |
-| swift | 3 | 0.8439 | 0.8582 | -0.0143 |
-| typescript | 3 | 0.7225 | 0.7347 | -0.0122 |
-| zig | 3 | 0.8986 | 0.8838 | +0.0148 |
+| bash | 3 | 0.8799 | 0.8669 | +0.0130 |
+| c | 3 | 0.7617 | 0.7613 | +0.0004 |
+| cpp | 3 | 0.8410 | 0.8408 | +0.0002 |
+| csharp | 3 | 0.8444 | 0.8447 | -0.0003 |
+| elixir | 3 | 0.9238 | 0.9226 | +0.0012 |
+| go | 3 | 0.9200 | 0.9200 | +0.0000 |
+| haskell | 3 | 0.7156 | 0.7156 | +0.0000 |
+| java | 3 | 0.8553 | 0.8553 | +0.0000 |
+| javascript | 3 | 0.8978 | 0.8978 | +0.0000 |
+| kotlin | 3 | 0.8465 | 0.8234 | +0.0231 |
+| lua | 3 | 0.8353 | 0.8353 | +0.0000 |
+| php | 3 | 0.8847 | 0.8847 | +0.0000 |
+| python | 9 | 0.8684 | 0.8696 | -0.0012 |
+| ruby | 3 | 0.9108 | 0.9108 | +0.0000 |
+| rust | 3 | 0.8557 | 0.8557 | +0.0000 |
+| scala | 3 | 0.9250 | 0.9250 | +0.0000 |
+| swift | 3 | 0.8436 | 0.8514 | -0.0078 |
+| typescript | 3 | 0.7353 | 0.7375 | -0.0022 |
+| zig | 3 | 0.9201 | 0.9098 | +0.0103 |
 
-34 of the 63 repos score exactly the same, and 50 of 63 produce the same number
-of chunks. The remaining per-repo differences come from known divergences
-listed in `.please/docs/references/semble.md` §6:
+47 of the 63 repos score exactly the same, and 49 of 63 produce the same number
+of chunks. Shimmer weighs repeated query tokens the way upstream does, so the
+BM25 query-term-frequency divergence (`.please/docs/references/semble.md` §6.1)
+no longer applies to the default path. The remaining differences come from
+chunking: 14 repos produce a different number of chunks (for example `zig`
+26,252 vs 26,017), so some chunk boundaries differ. csp's grammars come from
+the Rust `tree-sitter-language-pack` (ADR-0004), whose parser builds need not
+match the Python package semble used; the per-repo cause is not yet traced.
 
-- **BM25 query-term frequency.** csp de-duplicates query tokens; upstream
-  multiplies each term by its query frequency (§6.1 item 10). This reorders
-  results for queries whose identifier tokens repeat.
-- **Chunking.** 13 repos produce a different number of chunks (for example
-  `zig` 26,252 vs 26,017, `kotlinx-coroutines` 1,597 vs 1,569), so some chunk
-  boundaries differ. csp's grammars come from the Rust
-  `tree-sitter-language-pack` (ADR-0004), whose parser builds need not match
-  the Python package semble used; the per-repo cause is not yet traced.
+Before #142, the BM25 baseline (0.8500) was 0.0003 below semble's matching
+BM25 run,
+[`semble-hybrid-41f9d532f71d.json`](https://github.com/MinishLab/semble/blob/main/benchmarks/results/semble-hybrid-41f9d532f71d.json)
+(0.8503).
 
 ## Scoring
 
@@ -155,9 +170,11 @@ The harness differs from upstream in three ways:
   edits (modified or untracked files). It reports edited checkouts and never
   cleans them up.
 - **Strict environment.** The run fails instead of scoring a degraded index:
-  when the pinned model can't load (csp would otherwise fall back to its stub
-  embedder), or when a tree-sitter grammar the repo needs can't be resolved
-  (csp would otherwise fall back to line chunking).
+  when the pinned embedding model can't load (csp would otherwise fall back to
+  its stub embedder), when the pinned Shimmer model can't load (csp would
+  otherwise fall back to BM25; use `--variant bm25` to score BM25 on purpose),
+  or when a tree-sitter grammar the repo needs can't be resolved (csp would
+  otherwise fall back to line chunking).
 
 ## Data and license
 

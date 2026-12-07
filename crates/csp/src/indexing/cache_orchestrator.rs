@@ -18,7 +18,7 @@ use crate::indexing::index::{
     normalize_content, parse_manifest, read_chunks, CspIndex, IndexManifest, LoadOptions,
     INDEX_SCHEMA_VERSION,
 };
-use crate::indexing::sparse::Bm25Index;
+use crate::indexing::lexical::{load_retriever, LexicalIndex, Retriever};
 use crate::indexing::types::PreviousIndex;
 use crate::types::ContentType;
 use crate::utils::is_git_url;
@@ -95,8 +95,17 @@ pub fn load_or_build_index(source: &str, options: &LoadOrBuildOptions) -> Result
     // with a different model must not be reused — its vectors are incompatible
     // (mirrors semble#219 bumping the default to the `-v2` weights).
     let expected_model = options.model_path.as_deref().unwrap_or(DEFAULT_MODEL_NAME);
+    // Likewise the sparse retriever: a Shimmer cache is never served when the
+    // environment now falls back to BM25, or the other way round.
+    let retriever = load_retriever();
 
-    if let Some(cached) = try_reuse(&cache_dir, is_git, source_hash.as_deref(), expected_model) {
+    if let Some(cached) = try_reuse(
+        &cache_dir,
+        is_git,
+        source_hash.as_deref(),
+        expected_model,
+        &retriever,
+    ) {
         return Ok(cached);
     }
 
@@ -108,9 +117,10 @@ pub fn load_or_build_index(source: &str, options: &LoadOrBuildOptions) -> Result
         CspIndex::from_git(source, &load_options, options.git_ref.as_deref())?
     } else {
         // Stale (or absent) cache: seed the rebuild with the previous index so
-        // unchanged files keep their chunks, vectors, and BM25 postings.
-        let previous = load_previous_for_incremental(&cache_dir, expected_model, &content);
-        CspIndex::from_path_with_previous(Path::new(source), &load_options, previous)?
+        // unchanged files keep their chunks, vectors, and sparse postings.
+        let previous =
+            load_previous_for_incremental(&cache_dir, expected_model, &retriever, &content);
+        CspIndex::from_path_with_retriever(Path::new(source), &load_options, previous, retriever)?
     };
     index.save(&cache_dir, source_hash.as_deref())?;
     Ok(index)
@@ -125,7 +135,11 @@ fn read_manifest(cache_dir: &Path) -> Option<IndexManifest> {
 
 /// Whether a persisted manifest describes an index the current build
 /// parameters could reuse (mirrors upstream `_metadata_matches`).
-fn manifest_compatible(manifest: &IndexManifest, expected_model: &str) -> bool {
+fn manifest_compatible(
+    manifest: &IndexManifest,
+    expected_model: &str,
+    retriever: &Retriever,
+) -> bool {
     // A schema change means the on-disk artifacts may be laid out differently.
     if manifest.schema_version != INDEX_SCHEMA_VERSION {
         return false;
@@ -138,6 +152,13 @@ fn manifest_compatible(manifest: &IndexManifest, expected_model: &str) -> bool {
     // A model change makes the persisted vectors incompatible with queries
     // embedded by the new model, so a cache built with a different model is stale.
     if manifest.model_id != expected_model {
+        return false;
+    }
+    // Sparse postings are only meaningful to the retriever (and, for Shimmer,
+    // the model) that produced them.
+    if manifest.retriever.as_deref() != Some(retriever.kind())
+        || manifest.sparse_model_id.as_deref() != retriever.model_id()
+    {
         return false;
     }
     // The persisted vectors and live query model must use the same runtime
@@ -154,10 +175,11 @@ fn manifest_compatible(manifest: &IndexManifest, expected_model: &str) -> bool {
 pub(crate) fn load_previous_for_incremental(
     cache_dir: &Path,
     expected_model: &str,
+    retriever: &Retriever,
     content: &[ContentType],
 ) -> Option<PreviousIndex> {
     let manifest = read_manifest(cache_dir)?;
-    if !manifest_compatible(&manifest, expected_model) {
+    if !manifest_compatible(&manifest, expected_model, retriever) {
         return None;
     }
     // Compare as sets: a length check plus `contains` would accept
@@ -180,8 +202,8 @@ pub(crate) fn load_previous_for_incremental(
         return None;
     }
     let vectors = backend.vectors;
-    let bm25_index = Bm25Index::load(cache_dir).ok()?;
-    PreviousIndex::try_new(chunks, vectors, manifest.files, bm25_index).ok()
+    let sparse_index = LexicalIndex::load(cache_dir, retriever).ok()?;
+    PreviousIndex::try_new(chunks, vectors, manifest.files, sparse_index).ok()
 }
 
 /// Reuse a cached index when present and valid, else `None`.
@@ -190,9 +212,10 @@ fn try_reuse(
     is_git: bool,
     source_hash: Option<&str>,
     expected_model: &str,
+    retriever: &Retriever,
 ) -> Option<CspIndex> {
     let manifest = read_manifest(cache_dir)?;
-    if !manifest_compatible(&manifest, expected_model) {
+    if !manifest_compatible(&manifest, expected_model, retriever) {
         return None;
     }
     // Local sources additionally validate the live source-file hash; git sources

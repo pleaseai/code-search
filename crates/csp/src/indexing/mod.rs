@@ -12,5 +12,8 @@ pub mod file_sizes;
 pub mod file_walker;
 pub mod files;
 pub mod index;
+pub mod lexical;
+pub mod shimmer;
 pub mod sparse;
+pub mod sparse_index;
 pub mod types;

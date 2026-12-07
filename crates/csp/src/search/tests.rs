@@ -77,7 +77,7 @@ impl MockBm25 {
     }
 }
 impl SparseBackend for MockBm25 {
-    fn get_scores(&self, _tokens: &[String], weight_mask: Option<&[u8]>) -> Vec<f32> {
+    fn get_scores(&self, _query: &str, weight_mask: Option<&[u8]>) -> Vec<f32> {
         self.calls.borrow_mut().push(Bm25Call {
             mask: weight_mask.map(<[u8]>::to_vec),
         });
@@ -139,7 +139,7 @@ fn rrf_first_rank_is_one_over_61() {
     assert!((rrf[&0] - 1.0 / 61.0).abs() < 1e-12);
 }
 
-// --- search_semantic / search_bm25 ---
+// --- search_semantic / search_sparse ---
 
 #[test]
 fn semantic_distance_to_similarity() {
@@ -166,27 +166,27 @@ fn semantic_passes_selector_and_k() {
 }
 
 #[test]
-fn bm25_excludes_zero_and_sorts() {
+fn sparse_excludes_zero_and_sorts() {
     let chunks = make_chunks();
     let bm = MockBm25::new(vec![0.5, 0.0, 0.9, 0.2, 0.0]);
-    let results = search_bm25("alpha beta", &bm, &chunks, 5, None);
+    let results = search_sparse("alpha beta", &bm, &chunks, 5, None);
     let idxs: Vec<usize> = results.iter().map(|r| r.0).collect();
     assert_eq!(idxs, [2, 0, 3]);
     assert!((results[0].1 - 0.9).abs() < 1e-5);
 }
 
 #[test]
-fn bm25_empty_tokens() {
+fn sparse_blank_query() {
     let chunks = make_chunks();
     let bm = MockBm25::new(vec![1.0; 5]);
-    assert!(search_bm25("   ", &bm, &chunks, 5, None).is_empty());
+    assert!(search_sparse("   ", &bm, &chunks, 5, None).is_empty());
 }
 
 #[test]
-fn bm25_builds_mask_from_selector() {
+fn sparse_builds_mask_from_selector() {
     let chunks = make_chunks();
     let bm = MockBm25::new(vec![1.0; 5]);
-    search_bm25("alpha", &bm, &chunks, 5, Some(&[1, 3]));
+    search_sparse("alpha", &bm, &chunks, 5, Some(&[1, 3]));
     let calls = bm.calls.borrow();
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0].mask.as_deref(), Some([0u8, 1, 0, 1, 0].as_slice()));
@@ -218,7 +218,7 @@ fn search_alpha_one_is_semantic() {
 }
 
 #[test]
-fn search_alpha_zero_is_bm25() {
+fn search_alpha_zero_is_sparse() {
     let chunks = make_chunks();
     let idx = MockSemantic::new(vec![(0, 0.05)]);
     let bm = MockBm25::new(vec![0.5, 0.0, 0.9, 0.2, 0.0]);

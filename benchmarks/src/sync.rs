@@ -1,4 +1,5 @@
-//! Fetch the pinned corpus and embedding model into the local bench cache.
+//! Fetch the pinned corpus, embedding model, and sparse model into the local
+//! bench cache.
 //!
 //! Repo syncing ports semble `benchmarks/sync_repos.py`: each repo is checked
 //! out detached at the exact revision in `repos.json`. Unlike upstream this
@@ -11,6 +12,7 @@ use std::sync::Mutex;
 
 use anyhow::{bail, Context, Result};
 use csp::indexing::dense::DEFAULT_MODEL_NAME;
+use csp::indexing::shimmer::DEFAULT_SPARSE_MODEL_NAME;
 
 use crate::data::RepoSpec;
 
@@ -19,14 +21,45 @@ use crate::data::RepoSpec;
 /// this revision itself and loads it from a local directory.
 pub const MODEL_REVISION: &str = "fab6ed20c9564d7c2b285cabcb977b21544bcd2c";
 
-/// Files `model2vec-rs` needs from a local model directory.
+/// Hugging Face commit of [`DEFAULT_SPARSE_MODEL_NAME`] (Shimmer) the
+/// benchmark is pinned to, loaded from a local directory like the dense model.
+pub const SPARSE_MODEL_REVISION: &str = "5340bba846fb05cd1f1b8f027f2659f5fdbf2f06";
+
+/// Files a local model directory needs: `model2vec-rs` for the dense model,
+/// csp's Shimmer loader for the sparse one.
 const MODEL_FILES: &[&str] = &["config.json", "tokenizer.json", "model.safetensors"];
 
-/// Local directory of the pinned model.
-pub fn model_dir(root: &Path) -> PathBuf {
-    root.join("models")
-        .join(DEFAULT_MODEL_NAME.replace('/', "--"))
-        .join(MODEL_REVISION)
+/// A model pinned to a Hugging Face commit.
+#[derive(Debug, Clone, Copy)]
+pub struct PinnedModel {
+    pub name: &'static str,
+    pub revision: &'static str,
+}
+
+/// The pinned dense embedding model.
+pub const DENSE: PinnedModel = PinnedModel {
+    name: DEFAULT_MODEL_NAME,
+    revision: MODEL_REVISION,
+};
+
+/// The pinned Shimmer sparse model.
+pub const SPARSE: PinnedModel = PinnedModel {
+    name: DEFAULT_SPARSE_MODEL_NAME,
+    revision: SPARSE_MODEL_REVISION,
+};
+
+impl PinnedModel {
+    /// Local directory of the pinned revision.
+    pub fn dir(&self, root: &Path) -> PathBuf {
+        root.join("models")
+            .join(self.name.replace('/', "--"))
+            .join(self.revision)
+    }
+
+    /// `name@revision`, as recorded in results files.
+    pub fn label(&self) -> String {
+        format!("{}@{}", self.name, self.revision)
+    }
 }
 
 fn run(cmd: &mut Command) -> Result<()> {
@@ -165,17 +198,23 @@ pub fn sync_repos(specs: &[&RepoSpec], root: &Path, jobs: usize) -> Result<()> {
 }
 
 /// Download the pinned model revision unless it is already present.
-pub fn sync_model(root: &Path) -> Result<PathBuf> {
-    let dir = model_dir(root);
+pub fn sync_model(root: &Path, model: PinnedModel) -> Result<PathBuf> {
+    let dir = model.dir(root);
     std::fs::create_dir_all(&dir)?;
     for file in MODEL_FILES {
         let dest = dir.join(file);
         if dest.exists() {
             continue;
         }
-        let url =
-            format!("https://huggingface.co/{DEFAULT_MODEL_NAME}/resolve/{MODEL_REVISION}/{file}");
-        eprintln!("model: downloading {file} @ {}", &MODEL_REVISION[..12]);
+        let url = format!(
+            "https://huggingface.co/{}/resolve/{}/{file}",
+            model.name, model.revision
+        );
+        eprintln!(
+            "{}: downloading {file} @ {}",
+            model.name,
+            &model.revision[..12]
+        );
         let partial = dir.join(format!("{file}.partial"));
         run(Command::new("curl")
             .args(["-fsSL", "--retry", "3", "-o"])
@@ -187,8 +226,8 @@ pub fn sync_model(root: &Path) -> Result<PathBuf> {
 }
 
 /// The pinned model directory, failing when `sync` has not fetched it yet.
-pub fn require_model(root: &Path) -> Result<PathBuf> {
-    let dir = model_dir(root);
+pub fn require_model(root: &Path, model: PinnedModel) -> Result<PathBuf> {
+    let dir = model.dir(root);
     let missing: Vec<&str> = MODEL_FILES
         .iter()
         .copied()
@@ -196,8 +235,9 @@ pub fn require_model(root: &Path) -> Result<PathBuf> {
         .collect();
     if !missing.is_empty() {
         bail!(
-            "pinned model {DEFAULT_MODEL_NAME}@{} is missing {} in {}; run `csp-bench sync` first",
-            &MODEL_REVISION[..12],
+            "pinned model {}@{} is missing {} in {}; run `csp-bench sync` first",
+            model.name,
+            &model.revision[..12],
             missing.join(", "),
             dir.display()
         );

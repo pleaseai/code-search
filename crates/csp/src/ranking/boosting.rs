@@ -26,7 +26,7 @@ const EMBEDDED_STEM_MIN_LEN: usize = 4;
 const EMBEDDED_SYMBOL_BOOST_SCALE: f64 = 0.5;
 const DEFINITION_BOOST_MULTIPLIER: f64 = 3.0;
 const STEM_BOOST_MULTIPLIER: f64 = 1.0;
-const FILE_COHERENCE_BOOST_FRAC: f64 = 0.2;
+const FILE_COHERENCE_BOOST_FRAC: f64 = 0.3; // 0.2 before upstream #341
 
 // Case-sensitive general definition keywords.
 const DEFINITION_KEYWORDS: [&str; 21] = [
@@ -653,10 +653,13 @@ mod tests {
         ];
         let mut scores = scores_of(&[(0, 0.5), (1, 0.4), (2, 0.3), (3, 0.2)]);
         boost_multi_chunk_files(&mut scores, &chunks);
-        assert!(close(scores[&0], 0.6));
+        // boost unit = max score (0.5) × FILE_COHERENCE_BOOST_FRAC (0.3), scaled
+        // by each file's score sum over the largest (a.ts: 1.2).
+        let unit = 0.15;
+        assert!(close(scores[&0], 0.5 + unit));
         assert!(close(scores[&1], 0.4));
         assert!(close(scores[&2], 0.3));
-        assert!(close(scores[&3], 0.2 + 0.1 * 0.2 / 1.2));
+        assert!(close(scores[&3], 0.2 + unit * 0.2 / 1.2));
     }
 
     #[test]

@@ -13,6 +13,7 @@
 mod data;
 mod metrics;
 mod run;
+mod strict;
 mod sync;
 mod variant;
 
@@ -119,14 +120,16 @@ fn real_main() -> Result<ExitCode> {
                 if !problems.is_empty() {
                     bail!("{}", problems.join("\n"));
                 }
-                sync::require_model(&root)?;
+                sync::require_model(&root, sync::DENSE)?;
+                sync::require_model(&root, sync::SPARSE)?;
                 eprintln!(
-                    "Verified {} pinned repo(s) and the pinned model.",
+                    "Verified {} pinned repo(s) and the pinned models.",
                     selected.len()
                 );
                 return Ok(ExitCode::SUCCESS);
             }
-            sync::sync_model(&root)?;
+            sync::sync_model(&root, sync::DENSE)?;
+            sync::sync_model(&root, sync::SPARSE)?;
             sync::sync_repos(&selected, &root, jobs)?;
         }
         Command::Run {
@@ -156,7 +159,10 @@ fn real_main() -> Result<ExitCode> {
             if !problems.is_empty() {
                 bail!("{}\nrun `csp-bench sync` first", problems.join("\n"));
             }
-            let options = run::load_pinned_model(&sync::require_model(&root)?)?;
+            let options = strict::load_pinned_model(&sync::require_model(&root, sync::DENSE)?)?;
+            if variant.uses_shimmer() {
+                strict::load_pinned_sparse_model(&sync::require_model(&root, sync::SPARSE)?)?;
+            }
             let report = run::run(variant.as_ref(), &groups, &specs, &root, &options, verbose)?;
             run::print_summary(&report);
 

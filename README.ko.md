@@ -170,7 +170,7 @@ pnpm update -g @pleaseai/csp    # pnpm
 ## 주요 기능
 
 - **빠름**: 평균적인 리포지토리를 1초 이내에 인덱싱하고, 쿼리는 밀리초 단위로 응답합니다. 전부 CPU에서 동작합니다.
-- **정확함**: 하이브리드 검색(밀집 임베딩 + BM25)과 코드 인지형 리랭킹을 결합합니다.
+- **정확함**: 하이브리드 검색(밀집 임베딩 + 학습형 희소 검색)과 코드 인지형 리랭킹을 결합합니다.
 - **토큰 효율적**: 관련 청크만 반환하므로 grep+read 대비 약 98% 적은 토큰을 사용합니다.
 - **제로 셋업**: API 키, GPU, 외부 서비스 없이 CPU에서 동작합니다.
 - **MCP 서버**: Claude Code, Cursor, Codex, OpenCode, VS Code 등 MCP 호환 에이전트와 함께 사용 가능합니다.
@@ -414,11 +414,13 @@ csp find-related src/auth.ts 42 ./my-project
 
 `--content`는 `code` (기본), `docs`, `config`, `all`을 받습니다. `path`를 생략하면 현재 디렉터리를 사용합니다. git URL도 받습니다. `csp`가 `$PATH`에 없다면 `bunx @pleaseai/csp`로 대체하세요.
 
-`csp search`나 `csp find-related`를 `--index` 없이 실행하면, `csp`는 소스와 콘텐츠 선택을 키로 하여 글로벌 캐시 `~/.csp/index/`에 자동으로 인덱싱·캐시합니다. 다음 실행 때 캐시를 재사용하며, 소스 파일이 바뀌면 콘텐츠 해시로 자동 무효화되므로 수동으로 다시 인덱싱할 필요가 없습니다. 무효화된 캐시는 증분으로 다시 만들어집니다. 내용이 바뀐 파일만 다시 청킹·임베딩하고, 바뀌지 않은 파일은 기존 청크·벡터·BM25 포스팅을 그대로 유지합니다. `--index <경로>`를 지정하면 그 경로를 그대로 사용하고 자동 캐시를 우회합니다. `csp index -o <경로>`는 명시적 영속화 전용(`-o` 필수)이며 자동 캐시와는 독립적입니다.
+`csp search`나 `csp find-related`를 `--index` 없이 실행하면, `csp`는 소스와 콘텐츠 선택을 키로 하여 글로벌 캐시 `~/.csp/index/`에 자동으로 인덱싱·캐시합니다. 다음 실행 때 캐시를 재사용하며, 소스 파일이 바뀌면 콘텐츠 해시로 자동 무효화되므로 수동으로 다시 인덱싱할 필요가 없습니다. 무효화된 캐시는 증분으로 다시 만들어집니다. 내용이 바뀐 파일만 다시 청킹·임베딩하고, 바뀌지 않은 파일은 기존 청크·벡터·희소 포스팅을 그대로 유지합니다. `--index <경로>`를 지정하면 그 경로를 그대로 사용하고 자동 캐시를 우회합니다. `csp index -o <경로>`는 명시적 영속화 전용(`-o` 필수)이며 자동 캐시와는 독립적입니다.
 
 인덱스를 가볍게 유지하기 위해 1 MB보다 큰 파일은 인덱싱에서 제외됩니다. 제외된 파일은 인덱싱 시점에 stderr 경고로 앞쪽 몇 개의 경로와 함께 보고됩니다. 생성된 대용량 문서나 수집 문서를 다뤄야 한다면 `CSP_MAX_FILE_BYTES` 환경 변수(바이트 단위)로 이 한도를 올리거나 내릴 수 있습니다. 값이 잘못됐거나 0 이하이면 경고 후 기본값 1 MB로 돌아갑니다.
 
 인덱싱 중 파일 읽기, 해시 계산, 청킹, 토큰화는 병렬로 처리되며, 기본적으로 CPU 하나당 워커 하나를 씁니다. 워커 수를 바꾸려면 `CSP_INDEX_WORKERS`에 양의 정수를 지정하세요. `CSP_INDEX_WORKERS=1`로 두면 순차적으로 인덱싱합니다. 워커 수와 상관없이 만들어지는 인덱스는 같습니다.
+
+어휘 매칭에는 [Shimmer](https://huggingface.co/minishlab/shimmer) 학습형 희소(learned sparse) 모델을 씁니다. 이 모델은 Hugging Face Hub에서 한 번 내려받은 뒤 임베딩 모델처럼 캐시됩니다. 다른 Shimmer 모델을 쓰려면 `CSP_SPARSE_MODEL_NAME`에 Hub ID나 로컬 모델 디렉터리를 지정하세요. 첫 실행 때 오프라인이라 모델을 불러오지 못하는 경우처럼 인덱스를 만들 때 모델을 쓸 수 없으면, `csp`는 경고를 출력하고 어휘 매칭을 BM25로 대신합니다. 이렇게 만든 자동 캐시 인덱스는 이후 모델을 쓸 수 있게 된 실행에서 Shimmer로 다시 만들어집니다. `csp index -o`로 저장한 인덱스는 만들 때 쓴 검색기를 그대로 유지합니다. Shimmer 인덱스를 `--index`로 불러오려면 그 모델이 있어야 하고 없으면 실패하며, BM25 인덱스는 다시 만들기 전까지 BM25로 남습니다.
 
 <details>
 <summary>토큰 절약량 보기</summary>
@@ -521,7 +523,7 @@ for (const { chunk, score } of results) {
 
 ## 동작 원리
 
-`csp`는 [tree-sitter](https://tree-sitter.github.io/)로 각 파일을 코드 인지형 청크로 분할한 뒤, 두 개의 상호 보완적인 검색기로 쿼리를 모든 청크와 점수화합니다. 의미 유사도를 위한 정적 [Model2Vec](https://github.com/MinishLab/model2vec) 임베딩(코드 특화 [`blink-code-16M-int8`](https://huggingface.co/minishlab/blink-code-16M-int8) 모델 사용)과, 식별자/API명 등 어휘 매칭을 위한 BM25입니다. 두 점수 리스트는 Reciprocal Rank Fusion(RRF)으로 결합됩니다.
+`csp`는 [tree-sitter](https://tree-sitter.github.io/)로 각 파일을 코드 인지형 청크로 분할한 뒤, 두 개의 상호 보완적인 검색기로 쿼리를 모든 청크와 점수화합니다. 의미 유사도를 위한 정적 [Model2Vec](https://github.com/MinishLab/model2vec) 임베딩(코드 특화 [`blink-code-16M-int8`](https://huggingface.co/minishlab/blink-code-16M-int8) 모델 사용)과, 식별자/API명 등 어휘 매칭을 위한 [Shimmer](https://huggingface.co/minishlab/shimmer) 학습형 희소 모델입니다(Shimmer를 불러올 수 없으면 BM25를 씁니다). 두 점수 리스트는 Reciprocal Rank Fusion(RRF)으로 결합됩니다.
 
 결합 후에는 코드 인지형 신호들로 결과를 재정렬합니다.
 

@@ -1,6 +1,8 @@
-//! BM25 index + BM25 enrichment. Port of semble `index/bm25.py` (the own
-//! incremental `BM25` class that replaced `bm25s` in upstream #225) plus
-//! `index/sparse.py` (`enrich_for_bm25`).
+//! Sparse-text enrichment + the BM25 fallback index. Port of semble
+//! `index/sparse.py` (`enrich_for_sparse`, `selector_to_mask`) plus the
+//! incremental `BM25` class of `index/bm25.py` (upstream #225). Upstream #341
+//! removed BM25 in favour of Shimmer (`indexing::sparse_index`); csp keeps it
+//! as the offline fallback (`indexing::lexical`, ADR-0006).
 //!
 //! `Bm25Index` keys documents on a stable chunk id (`"{path}:{slot}"`, see
 //! `indexing::types::make_chunk_id`) and supports `add_document` /
@@ -35,12 +37,13 @@ fn stem_of(base: &str) -> &str {
     }
 }
 
-/// Append file-path components to BM25 content to boost path-based queries.
+/// Append file-path components to sparse content to boost path-based queries.
 ///
-/// The stem is repeated twice to up-weight path matches; the last three
-/// directory parts follow. Backslashes are normalized to POSIX first so a
+/// The stem is repeated three times to up-weight path matches (upstream #341;
+/// twice before); the last three directory parts follow. The same text feeds
+/// Shimmer and the BM25 fallback. Backslashes are normalized to POSIX first so a
 /// Windows-host index produces the same enriched text as a POSIX host.
-pub fn enrich_for_bm25(chunk: &Chunk) -> String {
+pub fn enrich_for_sparse(chunk: &Chunk) -> String {
     let normalized = chunk.file_path.replace('\\', "/");
     let (dir, base) = match normalized.rfind('/') {
         Some(i) => (&normalized[..i], &normalized[i + 1..]),
@@ -53,7 +56,7 @@ pub fn enrich_for_bm25(chunk: &Chunk) -> String {
         .collect();
     let start = parts.len().saturating_sub(3);
     let dir_text = parts[start..].join(" ");
-    format!("{} {stem} {stem} {dir_text}", chunk.content)
+    format!("{} {stem} {stem} {stem} {dir_text}", chunk.content)
 }
 
 /// Convert a selector of indices into a 0/1 mask of length `size`, or `None`
@@ -82,7 +85,7 @@ struct Doc {
 /// Incremental in-memory BM25 index keyed on stable chunk ids.
 ///
 /// Documents are passed pre-tokenized (callers use
-/// `tokenize(&enrich_for_bm25(chunk))`). `get_scores` returns one score per
+/// `tokenize(&enrich_for_sparse(chunk))`). `get_scores` returns one score per
 /// entry of the current document order (see [`set_doc_order`](Self::set_doc_order)).
 #[derive(Debug, Clone, Default)]
 pub struct Bm25Index {

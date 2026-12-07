@@ -810,6 +810,8 @@ mod tests {
             model_id: "model".to_string(),
             model_kind: Some("stub".to_string()),
             chunk_size: Some(750),
+            retriever: Some("bm25".to_string()),
+            sparse_model_id: None,
             files: Default::default(),
         };
         serde_json::to_string(&manifest).unwrap()

@@ -90,7 +90,7 @@ pub struct IndexStats {
     pub languages: HashMap<String, u32>,
 }
 
-/// Hybrid (dense + BM25) code-search index.
+/// Hybrid (dense + learned sparse) code-search index.
 #[napi(js_name = "CspIndex")]
 pub struct CspIndex {
     // `Arc` so a future async `search` / `find_related` can hand a cheap shared

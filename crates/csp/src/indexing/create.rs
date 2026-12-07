@@ -1,21 +1,21 @@
 //! Index orchestration. Port of semble `index/create.py` (incremental reuse
 //! from upstream #225).
 //!
-//! Walks files matching the resolved extensions, chunks them, enriches +
-//! tokenizes text for BM25, embeds the chunks, and returns the populated
+//! Walks files matching the resolved extensions, chunks them, enriches and
+//! encodes text for the sparse retriever (Shimmer, or the BM25 fallback),
+//! embeds the chunks, and returns the populated
 //! sparse/dense indexes alongside the chunk list and a per-file manifest.
 //! When a [`PreviousIndex`] is supplied, files whose content hash is unchanged
-//! reuse their previous chunks, vector rows, and BM25 postings; only changed
+//! reuse their previous chunks, vector rows, and sparse postings; only changed
 //! files are re-chunked and re-embedded, and deleted files' postings are
 //! dropped.
 //!
 //! Per-file work that touches no shared state — read, hash, and (for changed
-//! files) chunk + BM25 tokenize — runs on a rayon pool in bounded batches
+//! files) chunk + sparse encode — runs on a rayon pool in bounded batches
 //! (upstream #295). The results are applied serially in walk order, so chunks,
-//! the manifest, and BM25 document order are identical to a serial build.
+//! the manifest, and sparse document order are identical to a serial build.
 
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 
 use rayon::prelude::*;
 
@@ -24,12 +24,22 @@ use crate::indexing::cache::sha256_hex;
 use crate::indexing::dense::{embed_chunk_refs, Model, SelectableBasicBackend};
 use crate::indexing::file_walker::walk_files;
 use crate::indexing::files::{
-    detect_language, get_extensions, get_max_file_bytes, DEFAULT_MAX_FILE_BYTES, MAX_FILE_BYTES_ENV,
+    detect_language, get_extensions, get_max_file_bytes, DEFAULT_MAX_FILE_BYTES,
 };
-use crate::indexing::sparse::{enrich_for_bm25, Bm25Index};
+use crate::indexing::lexical::{load_retriever, LexicalDoc, LexicalIndex, Retriever};
+use crate::indexing::sparse::enrich_for_sparse;
 use crate::indexing::types::{make_chunk_id, FileManifest, FileManifestEntry, PreviousIndex};
-use crate::tokens::tokenize;
 use crate::types::{Chunk, ContentType};
+
+mod diagnostics;
+mod workers;
+
+use diagnostics::escape_control;
+pub(crate) use diagnostics::skipped_large_warning;
+use workers::index_pool;
+#[cfg(test)]
+use workers::parse_index_workers;
+pub use workers::{get_index_workers, INDEX_WORKERS_ENV};
 
 /// 1 MB max file size to read and index.
 #[deprecated(
@@ -39,11 +49,6 @@ use crate::types::{Chunk, ContentType};
 )]
 pub const MAX_FILE_BYTES: u64 = DEFAULT_MAX_FILE_BYTES;
 
-/// Environment variable setting the number of indexing worker threads
-/// (upstream `SEMBLE_INDEX_WORKERS`). `1` indexes serially on the calling
-/// thread; unset or invalid uses rayon's default (one per CPU).
-pub const INDEX_WORKERS_ENV: &str = "CSP_INDEX_WORKERS";
-
 /// Files prepared in parallel per batch, bounding how many files' bytes and
 /// chunks are held in memory at once (upstream's 256 in flight).
 const INDEX_BATCH_SIZE: usize = 256;
@@ -51,6 +56,9 @@ const INDEX_BATCH_SIZE: usize = 256;
 /// Options for [`create_index_from_path`].
 pub struct CreateIndexOptions<'a> {
     pub model: &'a Model,
+    /// Sparse retriever for the lexical leg. `None` uses
+    /// `indexing::lexical::load_retriever` (Shimmer, or the BM25 fallback).
+    pub retriever: Option<&'a Retriever>,
     /// Extra extensions appended to those resolved from `content`.
     pub extensions: Option<Vec<String>>,
     /// Content selection (defaults to code-only, matching semble `_DEFAULT_CONTENT`).
@@ -61,7 +69,7 @@ pub struct CreateIndexOptions<'a> {
     /// warning. `None` resolves `CSP_MAX_FILE_BYTES` (default 1 MB) via
     /// [`get_max_file_bytes`].
     pub max_file_bytes: Option<u64>,
-    /// Worker threads for the per-file read / hash / chunk / tokenize phase.
+    /// Worker threads for the per-file read / hash / chunk / encode phase.
     /// `Some(1)` runs serially on the calling thread; `Some(0)` uses rayon's
     /// default. `None` resolves `CSP_INDEX_WORKERS` via [`get_index_workers`].
     /// The output is identical for every worker count.
@@ -78,6 +86,7 @@ impl<'a> CreateIndexOptions<'a> {
     pub fn new(model: &'a Model) -> Self {
         Self {
             model,
+            retriever: None,
             extensions: None,
             content: None,
             display_root: None,
@@ -87,125 +96,57 @@ impl<'a> CreateIndexOptions<'a> {
     }
 }
 
-/// Parse a raw [`INDEX_WORKERS_ENV`] value: a positive integer, else `None`
-/// (unset, malformed, and zero all fall back to rayon's default).
-fn parse_index_workers(raw: Option<&str>) -> Option<usize> {
-    raw?.trim().parse::<usize>().ok().filter(|&n| n > 0)
-}
-
-/// The indexing worker count from [`INDEX_WORKERS_ENV`], read once per process,
-/// or `None` for rayon's default.
-pub fn get_index_workers() -> Option<usize> {
-    static INDEX_WORKERS: OnceLock<Option<usize>> = OnceLock::new();
-    *INDEX_WORKERS.get_or_init(|| {
-        let raw = std::env::var_os(INDEX_WORKERS_ENV);
-        parse_index_workers(raw.as_deref().map(|s| s.to_string_lossy()).as_deref())
-    })
-}
-
-/// The pool for the parallel phase, or `None` to run it serially on the
-/// calling thread (one worker, or a pool that failed to start). A local pool
-/// leaves the global rayon configuration to the embedding application.
-fn index_pool(workers: Option<usize>) -> Option<rayon::ThreadPool> {
-    if workers == Some(1) {
-        return None;
-    }
-    rayon::ThreadPoolBuilder::new()
-        .num_threads(workers.unwrap_or(0))
-        .build()
-        .ok()
-}
-
 /// Result of [`create_index_from_path`].
 #[derive(Debug)]
 pub struct CreateIndexResult {
-    pub bm25_index: Bm25Index,
+    pub sparse_index: LexicalIndex,
     pub semantic_index: SelectableBasicBackend,
     pub chunks: Vec<Chunk>,
     /// Per-file content hash + chunk range, for the next incremental reindex.
     pub files: FileManifest,
 }
 
-/// A repository-controlled path rendered for a stderr diagnostic, with control
-/// characters (ANSI escapes, newlines) escaped so a hostile file name in a
-/// cloned repo cannot rewrite the terminal or forge diagnostic lines.
-fn escape_control(path: &str) -> String {
-    let mut out = String::with_capacity(path.len());
-    for c in path.chars() {
-        if c.is_control() {
-            out.extend(c.escape_default());
-        } else {
-            out.push(c);
-        }
-    }
-    out
-}
-
-/// The warning for files skipped for exceeding `max_file_bytes` — the count
-/// plus the first five paths — or `None` when nothing was skipped. Port of
-/// upstream `_warn_skipped_large` (semble #252): a silent skip left unexplained
-/// gaps in results. `from_env` selects the hint: the env var when the limit
-/// was resolved from it, else the `max_file_bytes` option the caller pinned.
-pub(crate) fn skipped_large_warning(
-    skipped: &[String],
-    max_file_bytes: u64,
-    from_env: bool,
-) -> Option<String> {
-    if skipped.is_empty() {
-        return None;
-    }
-    let shown: Vec<String> = skipped.iter().take(5).map(|p| escape_control(p)).collect();
-    let knob = if from_env {
-        MAX_FILE_BYTES_ENV
-    } else {
-        "max_file_bytes"
-    };
-    Some(format!(
-        "Skipped {} file(s) exceeding the maximum file size of {} bytes \
-         (raise {} to include them): {}{}",
-        skipped.len(),
-        max_file_bytes,
-        knob,
-        shown.join(", "),
-        if skipped.len() > 5 { " ..." } else { "" },
-    ))
-}
-
-/// Replace a file's BM25 postings: remove its old slots (if any), then add its
-/// new ones from each chunk's precomputed BM25 tokens.
+/// Replace a file's sparse postings: remove its old slots (if any), then add
+/// its new ones from each chunk's precomputed sparse document.
 fn reindex_file(
-    bm25_index: &mut Bm25Index,
+    sparse_index: &mut LexicalIndex,
     indexed_path: &str,
-    chunk_tokens: &[Vec<String>],
+    chunk_docs: Vec<LexicalDoc>,
     previous_entry: Option<&FileManifestEntry>,
 ) -> Result<(), String> {
     if let Some(entry) = previous_entry {
         for slot in 0..entry.count {
-            bm25_index.remove_document(&make_chunk_id(indexed_path, slot));
+            sparse_index.remove_document(&make_chunk_id(indexed_path, slot));
         }
     }
-    for (slot, tokens) in chunk_tokens.iter().enumerate() {
-        bm25_index.add_document(&make_chunk_id(indexed_path, slot), tokens)?;
+    for (slot, doc) in chunk_docs.into_iter().enumerate() {
+        sparse_index.add_document(&make_chunk_id(indexed_path, slot), doc)?;
     }
     Ok(())
 }
 
-/// A file's chunks plus each chunk's BM25 tokens.
+/// A file's chunks plus each chunk's encoded sparse document.
 struct FreshChunks {
     chunks: Vec<Chunk>,
-    tokens: Vec<Vec<String>>,
+    docs: Vec<LexicalDoc>,
 }
 
-/// Chunk a file and tokenize every chunk for BM25. Lossy UTF-8 decode (invalid
-/// bytes → U+FFFD): only an IO error skips a file, never an encoding error.
-fn chunk_and_tokenize(bytes: &[u8], indexed_path: &str, language: Option<&str>) -> FreshChunks {
+/// Chunk a file and encode every chunk for the sparse retriever. Lossy UTF-8
+/// decode (invalid bytes → U+FFFD): only an IO error skips a file, never an
+/// encoding error.
+fn chunk_and_encode(
+    bytes: &[u8],
+    indexed_path: &str,
+    language: Option<&str>,
+    retriever: &Retriever,
+) -> FreshChunks {
     let source = String::from_utf8_lossy(bytes);
     let chunks = chunk_source(&source, indexed_path, language);
-    let tokens = chunks
+    let docs = chunks
         .iter()
-        .map(|chunk| tokenize(&enrich_for_bm25(chunk)))
+        .map(|chunk| retriever.encode_document(&enrich_for_sparse(chunk)))
         .collect();
-    FreshChunks { chunks, tokens }
+    FreshChunks { chunks, docs }
 }
 
 /// The outcome of the parallel per-file phase.
@@ -229,7 +170,7 @@ enum Payload {
     /// bounds, so its rows will be reused. The bytes are dropped; the serial
     /// phase re-reads the file in the unexpected case that reuse still fails.
     Unchanged,
-    /// New or changed: already chunked and tokenized.
+    /// New or changed: already chunked and encoded.
     Fresh(FreshChunks),
 }
 
@@ -241,12 +182,13 @@ struct PreviousLayout<'a> {
 }
 
 /// Read, hash, and — unless the previous index has the same content — chunk
-/// and tokenize one file. Touches no shared state, so it runs on any thread.
+/// and encode one file. Touches no shared state, so it runs on any thread.
 fn prepare_file(
     file_path: &Path,
     display_root: Option<&Path>,
     max_file_bytes: u64,
     previous: &PreviousLayout,
+    retriever: &Retriever,
 ) -> Prepared {
     let size = match std::fs::metadata(file_path) {
         Ok(meta) => meta.len(),
@@ -268,7 +210,7 @@ fn prepare_file(
     let payload = if unchanged {
         Payload::Unchanged
     } else {
-        Payload::Fresh(chunk_and_tokenize(&bytes, &indexed_path, language))
+        Payload::Fresh(chunk_and_encode(&bytes, &indexed_path, language, retriever))
     };
     Prepared::Ready(PreparedFile {
         indexed_path,
@@ -278,26 +220,29 @@ fn prepare_file(
     })
 }
 
-/// Split a previous index into the parts the rebuild consumes: its BM25 index
-/// is mutated in place, and its chunk / vector rows are wrapped in `Option` so
+/// Split a previous index into the parts the rebuild consumes: its sparse
+/// index is mutated in place, and its chunk / vector rows are wrapped in `Option` so
 /// unchanged files can move them out without copying.
 type PreviousParts = (
-    Bm25Index,
+    LexicalIndex,
     FileManifest,
     Vec<Option<Chunk>>,
     Vec<Option<Vec<f32>>>,
 );
 
-fn open_previous(previous: Option<PreviousIndex>) -> PreviousParts {
+/// A previous index built by another retriever or Shimmer model is discarded
+/// (a full rebuild), since its postings can't be mixed with the new ones.
+fn open_previous(previous: Option<PreviousIndex>, retriever: &Retriever) -> PreviousParts {
+    let previous = previous.filter(|prev| retriever.matches(&prev.sparse_index));
     match previous {
         Some(prev) => (
-            prev.bm25_index,
+            prev.sparse_index,
             prev.files,
             prev.chunks.into_iter().map(Some).collect(),
             prev.vectors.into_iter().map(Some).collect(),
         ),
         None => (
-            Bm25Index::new(),
+            retriever.empty_index(),
             FileManifest::new(),
             Vec::new(),
             Vec::new(),
@@ -382,8 +327,16 @@ pub fn create_index_from_path(
     let ext_refs: Vec<&str> = resolved.iter().map(String::as_str).collect();
     let max_file_bytes = options.max_file_bytes.unwrap_or_else(get_max_file_bytes);
 
-    let (mut bm25_index, previous_files, mut previous_chunks, mut previous_vectors) =
-        open_previous(previous);
+    let loaded;
+    let retriever = match options.retriever {
+        Some(retriever) => retriever,
+        None => {
+            loaded = load_retriever();
+            &loaded
+        }
+    };
+    let (mut sparse_index, previous_files, mut previous_chunks, mut previous_vectors) =
+        open_previous(previous, retriever);
 
     let mut chunks: Vec<Chunk> = Vec::new();
     let mut chunk_ids: Vec<String> = Vec::new();
@@ -403,11 +356,17 @@ pub fn create_index_from_path(
         rows: previous_chunks.len().min(previous_vectors.len()),
     };
     let prepare = |file_path: &PathBuf| {
-        prepare_file(file_path, display_root, max_file_bytes, &previous_layout)
+        prepare_file(
+            file_path,
+            display_root,
+            max_file_bytes,
+            &previous_layout,
+            retriever,
+        )
     };
 
     for batch in walk_files(path, &ext_refs, &[]).chunks(INDEX_BATCH_SIZE) {
-        // Phase 1 (parallel, order-preserving): read, hash, chunk, tokenize.
+        // Phase 1 (parallel, order-preserving): read, hash, chunk, encode.
         let prepared: Vec<Prepared> = match &pool {
             Some(pool) => pool.install(|| batch.par_iter().map(prepare).collect()),
             None => batch.iter().map(prepare).collect(),
@@ -431,7 +390,7 @@ pub fn create_index_from_path(
             } = file;
             // `to_string_lossy` is not injective: on Unix, file names that
             // differ only in invalid UTF-8 bytes collapse to the same display
-            // path, and the BM25 chunk ids derived from it would then collide
+            // path, and the sparse chunk ids derived from it would then collide
             // and abort the whole build. Keep the first such file and skip the
             // rest, as a valid UTF-8 tree can never hit this.
             if files.contains_key(&indexed_path) {
@@ -462,16 +421,13 @@ pub fn create_index_from_path(
                         // Reuse was predicted but the rows were gone: chunk
                         // the file here after all, skipping it if it vanished.
                         Payload::Unchanged => match std::fs::read(file_path) {
-                            Ok(bytes) => chunk_and_tokenize(&bytes, &indexed_path, language),
+                            Ok(bytes) => {
+                                chunk_and_encode(&bytes, &indexed_path, language, retriever)
+                            }
                             Err(_) => continue,
                         },
                     };
-                    reindex_file(
-                        &mut bm25_index,
-                        &indexed_path,
-                        &fresh.tokens,
-                        previous_entry,
-                    )?;
+                    reindex_file(&mut sparse_index, &indexed_path, fresh.docs, previous_entry)?;
                     fresh_rows.extend(start..start + fresh.chunks.len());
                     vectors.extend(std::iter::repeat_n(None, fresh.chunks.len()));
                     fresh.chunks
@@ -488,7 +444,7 @@ pub fn create_index_from_path(
     // Files that vanished since the previous index: drop their postings.
     for (indexed_path, entry) in &previous_files {
         if !files.contains_key(indexed_path) {
-            reindex_file(&mut bm25_index, indexed_path, &[], Some(entry))?;
+            reindex_file(&mut sparse_index, indexed_path, Vec::new(), Some(entry))?;
         }
     }
 
@@ -511,11 +467,11 @@ pub fn create_index_from_path(
 
     let vectors = embed_fresh_rows(options.model, &chunks, &fresh_rows, vectors)?;
 
-    bm25_index.set_doc_order(chunk_ids);
+    sparse_index.set_doc_order(chunk_ids)?;
     let semantic_index = SelectableBasicBackend::from_normalized(vectors)?;
 
     Ok(CreateIndexResult {
-        bm25_index,
+        sparse_index,
         semantic_index,
         chunks,
         files,

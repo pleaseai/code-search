@@ -30,7 +30,10 @@ natural-language or symbol queries in single-digit milliseconds. Two retrieval s
   transformer forward pass. CPU-fast. The Rust port wires the official
   [`model2vec-rs`](https://crates.io/crates/model2vec-rs) `StaticModel`, with a deterministic
   stub fallback (see §4.6).
-- **Sparse**: BM25 over identifier-aware tokens (semble uses `bm25s`; Rust ports BM25 directly).
+- **Sparse**: the [Shimmer](https://huggingface.co/minishlab/shimmer) learned sparse model
+  (semble #341; model2vec `SparseStaticModel`), ported to Rust as `indexing::shimmer` over
+  `model2vec-rs`'s tokenizer. csp keeps BM25 over identifier-aware tokens as the **offline
+  fallback** when the Shimmer model can't be loaded (ADR-0006; upstream fails hard).
 
 They are fused with **Reciprocal Rank Fusion** and then reranked with code-specific priors
 (definition boosts, path penalties, file-saturation decay).
@@ -45,17 +48,18 @@ They are fused with **Reciprocal Rank Fusion** and then reranked with code-speci
   walk_files  ──► detect_language ──► chunk_source     resolve_alpha(query)  (0.3 symbol / 0.5 NL)
    (.gitignore     (ext→lang map)     (tree-sitter         │
     + .cspignore)                      AST, line-          ├─► dense:  Model::encode → cosine kNN
-       │                               fallback)           ├─► sparse: tokenize → BM25 get_scores
+       │                               fallback)           ├─► sparse: Shimmer encode_query → dot
        ▼                                  │                │        (over-fetch top_k * 5 each)
   Vec<Chunk> ────────┬───────────────────┘                ▼
                      │                              RRF normalize each list  (1/(k+rank), k=60)
        ┌─────────────┴─────────────┐                       ▼
-   embed_chunks                enrich_for_bm25      combined = α·rrf_dense + (1-α)·rrf_bm25
+   embed_chunks               enrich_for_sparse     combined = α·rrf_dense + (1-α)·rrf_sparse
    (dense matrix)              ("{content} {stem}           ▼
-       │                        {stem} {dir[-3:]}")  rerank (if CODE):
-       ▼                        → tokenize → BM25       boost_multi_chunk_files   (wired)
-  SelectableBasicBackend        index                  apply_query_boost          (wired)
-  (cosine)                                             rerank_top_k               (wired, path penalties + saturation)
+       │                        {stem} {stem}        rerank (if CODE):
+       ▼                        {dir[-3:]}")            boost_multi_chunk_files   (wired)
+  SelectableBasicBackend        → Shimmer encode      apply_query_boost          (wired)
+  (cosine)                      → SparseIndex          rerank_top_k               (wired, path penalties + saturation)
+                                (BM25 if offline)
                                                               ▼
                                                        top_k SearchResult → ~/.csp/savings.jsonl
 ```
@@ -71,16 +75,19 @@ The full ranking in `ranking::{boosting,penalties}` is now **wired** into `searc
 | Upstream `src/semble/` | Rust | Status | Purpose |
 |---|---|---|---|
 | `types.py` | `csp/src/types.rs` | ported | `Chunk`, `ContentType`, `CallType` enums; `ChunkDict`/`SearchResultDict` serde |
-| `tokens.py` | `csp/src/tokens.rs` | ported | identifier-aware tokenizer (BM25 input) |
+| `tokens.py` | `csp/src/tokens.rs` | ported | identifier-aware tokenizer (BM25 fallback input, query classification) |
 | `chunking/core.py` | `csp/src/chunking/core.rs` | ported (real tree-sitter) | node-merge + line-fallback boundary algorithm; `TsNode` bridge |
 | `chunking/chunking.py` | `csp/src/chunking/source.rs` | ported | `chunk_source` → `Vec<Chunk>`; char↔line conversion (chunk length 750) |
 | `index/file_walker.py` | `csp/src/indexing/file_walker.rs` | ported (`.cspignore`) | gitignore-aware recursive walk (`ignore` crate idioms) |
 | `index/files.py` | `csp/src/indexing/files.rs` | ported | ext→language map, content-type sets, file status checks |
 | `index/dense.py` | `csp/src/indexing/dense.rs` | ported (real + stub) | `Model` enum, `embed_chunks`, `SelectableBasicBackend` cosine |
-| `index/sparse.py` + `index/bm25.py` | `csp/src/indexing/sparse.rs` | ported (incremental) | id-keyed incremental `Bm25Index` (add/remove/doc order, `bm25.json` v2), `enrich_for_bm25`, selector→mask |
+| `index/sparse.py` | `csp/src/indexing/sparse.rs` | ported (+ BM25 fallback) | `enrich_for_sparse` (stem ×3), selector→mask; keeps the id-keyed incremental `Bm25Index` (`bm25.json`) that upstream deleted in #341, as the offline fallback |
+| `model2vec.sparse.SparseStaticModel` (dependency) | `csp/src/indexing/shimmer.rs` | ported (encoder) | Shimmer document/query encoding over a CSR code matrix; hf-hub/local-dir loading, `CSP_SPARSE_MODEL_NAME`; parity-tested against model2vec 0.12.1 |
+| `index/sparse_index.py` | `csp/src/indexing/sparse_index.rs` | ported (no `merge`) | incremental inverted index of Shimmer weights (add/remove/strict `set_doc_order`), `sparse_index.bin` |
+| — | `csp/src/indexing/lexical.rs` | new | `Retriever` / `LexicalIndex`: Shimmer by default, BM25 fallback with a warning (ADR-0006) |
 | `index/types.py` | `csp/src/indexing/types.rs` | adapted (hash, not mtime) | `FileManifestEntry {hash,start,count}`, `PreviousIndex::try_new` alignment checks, `make_chunk_id` |
-| `index/create.py` | `csp/src/indexing/create.rs` | ported (incremental) | build BM25 + dense + chunks + `files` manifest from a path, reusing a `PreviousIndex`'s unchanged files |
-| `index/index.py` | `csp/src/indexing/index.rs` | ported | `CspIndex` orchestrator (from_path/from_git/search/find_related/save/load) + `load_or_build_index` |
+| `index/create.py` | `csp/src/indexing/create.rs` | ported (incremental) | build sparse + dense + chunks + `files` manifest from a path, reusing a `PreviousIndex`'s unchanged files |
+| `index/index.py` | `csp/src/indexing/index.rs` (+ `index/manifest.rs`) | ported | `CspIndex` orchestrator (from_path/from_git/search/find_related/save/load) + `load_or_build_index`; manifest type + validating parser |
 | `cache.py` | `csp/src/indexing/cache.rs` + `cache_orchestrator.rs` | adapted | content-hash cache at `~/.csp/index/` (ADR-0002), 0700 perms; `try_reuse` + `load_previous_for_incremental` (ADR-0005) |
 | `search.py` | `csp/src/search.rs` | ported (ranking wired) | hybrid RRF + alpha blend; trait seams |
 | `ranking/weighting.py` | `csp/src/ranking/weighting.rs` | ported | adaptive alpha |
@@ -189,20 +196,38 @@ Same contract as semble `tokens.py`:
 - **Status**: per the Rust track, dense + tree-sitter are **no longer stubs** (TD-001 resolved);
   the stub remains only as an offline fallback.
 
-### 4.7 `indexing/sparse.rs` — BM25 + enrichment
+### 4.7 Lexical leg — `shimmer.rs`, `sparse_index.rs`, `lexical.rs`, `sparse.rs`
 
-- `enrich_for_bm25(chunk)` → `"{content} {stem} {stem} {dir[-3:]}"` — stem repeated twice to
-  up-weight path matches; last 3 parent dir components. `selector_to_mask(selector, size)` →
-  `Vec<u8>` mask.
-- `Bm25Index` ports upstream's own incremental `BM25` class (`index/bm25.py`, #225): documents
-  are keyed on a stable chunk id (`"{path}:{slot}"`), `add_document` rejects duplicates,
-  `remove_document` drops a document's postings, and `set_doc_order(ids)` fixes the global
-  chunk-list order that `get_scores(tokens, weight_mask)` output is aligned to (ids not in the
-  corpus score 0). Internally ids are interned to `u32` slots (recycled on removal) and postings
-  are `term → {slot → tf}` so a removal is `O(terms in doc)`. `bm25.json` (v2) persists
-  `{documents: {id → {term → tf}}, docOrder}`; postings are rebuilt on load, and an order that
-  does not describe exactly the persisted documents is rejected. `build(docs)` remains as a
-  positional-id convenience for fixtures.
+Upstream #341 replaced BM25 with **Shimmer**, a learned sparse model. Its code matrix `E` is a
+CSR vocab×vocab matrix (30,000 × 30,000, ~76k non-zeros, F32 values, I64 indptr, I32 indices);
+its diagonal is each token's own code value.
+
+- **`shimmer.rs`** — the encoder (model2vec `SparseStaticModel` with semble's settings:
+  `max_length=None`, `norm_coefficient` overridden to `1.0`). Tokens come from
+  `model2vec-rs`'s `StaticTokenizer` (the Rust tokenizer Python model2vec 0.12.1 itself
+  calls). Document: bag of token counts → `len = bag·diag` → `pooled = (bag@E)^0.7 ·
+  max(len,1)^-length_exponent` → saturate `w(k1+1)/(w+k1)` (`k1 = 0.2`,
+  `length_exponent = 0.4` from `config.json`). Query: `sqrt(count) · diag^norm_coefficient` per
+  distinct token, dropping zero-diagonal tokens. f32 arithmetic in ascending token order;
+  matches model2vec 0.12.1 to 1e-7 on the committed fixture (`#[ignore]` parity test,
+  `shimmer/fixtures/gen_parity.py`). Models load by hub id through `hf-hub` (HF cache first) or
+  from a local directory; `CSP_SPARSE_MODEL_NAME` overrides `minishlab/shimmer`. Loads are
+  cached per name, failures included.
+- **`sparse_index.rs`** — `SparseIndex` ports upstream's inverted index: postings sorted by token
+  (`offsets[t]..offsets[t+1]` into `docs: Vec<u32>` / `weights: Vec<f32>`), keyed on stable chunk
+  ids. `add_document` queues encoded weights, `remove_document` drops postings, and
+  `set_doc_order(ids)` is **strict** (upstream raises): it rejects an order that does not list
+  every live document exactly once, then rebuilds the postings in that order. `get_scores(query,
+  mask)` is the sparse dot product. Upstream's `merge` (used by its parallel build, #114) is not
+  ported.
+- **`lexical.rs`** — `Retriever::{Shimmer, Bm25}` and `LexicalIndex::{Shimmer(SparseIndex),
+  Bm25(Bm25Index)}`. `load_retriever()` resolves the model name, loads it once, and on failure
+  prints one `csp: could not load sparse model … Falling back to BM25` warning and returns
+  `Bm25` — the way dense falls back to its stub (§6.1 item 11).
+- **`sparse.rs`** — `enrich_for_sparse(chunk)` → `"{content} {stem} {stem} {stem} {dir[-3:]}"`
+  (stem ×3 since #341; was ×2); `selector_to_mask`. `Bm25Index` (the pre-#341 incremental BM25,
+  `bm25.json`) stays as the fallback: documents keyed on chunk ids, `term → {slot → tf}`
+  postings, `set_doc_order` aligns `get_scores` output (lenient: unknown ids score 0).
 
 ### 4.8 `indexing/create.rs` — index construction
 
@@ -210,22 +235,26 @@ Same contract as semble `tokens.py`:
 gate, read bytes, **sha256 the bytes**, store path **relative to `display_root`**. If `previous`
 has a manifest entry for the path with the same hash, the file's chunks and (already-normalised)
 vector rows are **moved** out of the previous index; otherwise the file is decoded, `chunk_source`d,
-its old BM25 slots removed and new ones added (`reindex_file`), and its chunks embedded. Paths in
+its old sparse postings removed and new ones added (`reindex_file`), and its chunks embedded. Paths in
 the previous manifest that the walk no longer yields have their postings removed. Finally
 `set_doc_order(chunk_ids)` and the rows are wrapped via `SelectableBasicBackend::from_normalized`.
-Returns chunks + BM25 + dense + a `files: FileManifest` (`{hash, start, count}` per file; a valid
+Returns chunks + sparse index + dense + a `files: FileManifest` (`{hash, start, count}` per file; a valid
 file that yields no chunks gets `count = 0`). Empty → error. Divergence from upstream: the reuse
 key is the content hash, not `mtime_ns` (ADR-0005); the "same vector layout → mutate in place"
-special case is unnecessary because rows are moved, never copied.
+special case is unnecessary because rows are moved, never copied. The retriever comes from
+`CreateIndexOptions.retriever` (default `load_retriever()`); a `previous` index built by the
+other retriever is discarded, and the encoding runs per file in parallel.
 
 ### 4.9 `indexing/index.rs` — `CspIndex` orchestrator
 
 The public façade (parallels `SembleIndex`):
 - `from_path` (= `from_path_with_previous(path, options, None)`), `from_git` (git clone into a
   tempdir; repo-relative chunk paths), `search` (`QueryOptions`), `find_related` (semantic kNN
-  on the seed, same-language, excludes seed), `save` / `load_from_disk` (persists chunks + bm25 +
-  semantic + `manifest.json` incl. the per-file `files` manifest; `INDEX_SCHEMA_VERSION = 2`;
-  load rejects other versions and chunk/vector/BM25-order count mismatches).
+  on the seed, same-language, excludes seed), `save` / `load_from_disk` (persists chunks +
+  `sparse_index.bin` or `bm25.json` + semantic + `manifest.json` incl. the per-file `files`
+  manifest and `retriever` / `sparseModelId`; `INDEX_SCHEMA_VERSION = 3`; load rejects other
+  versions and chunk/vector/sparse-order count mismatches, and loads the model the manifest
+  names). `from_path_with_retriever` is the seam tests use to pin a retriever.
 - `load_or_build_index` (`LoadOrBuildOptions`) — the cache-aware entry the CLI/MCP use: load from
   `~/.csp/index/<hash>` on a validated hit; on a miss for a local path, seed the rebuild with
   `load_previous_for_incremental` so unchanged files are reused (ADR-0005), then persist.
@@ -233,23 +262,25 @@ The public façade (parallels `SembleIndex`):
 
 ### 4.10 `search.rs` — hybrid retrieval & fusion
 
-The heart of ranking. `search(query, model, semantic_index, bm25_index, chunks, top_k, options)`:
+The heart of ranking. `search(query, model, semantic_index, sparse_index, chunks, top_k, options)`:
 1. `resolve_alpha(query, options.alpha)`; `rerank = options.rerank.unwrap_or(true)`.
 2. **Over-fetch** `candidate_count = top_k * 5` for both signals.
 3. `search_semantic` — `Model::encode([query])` → backend kNN → `score = 1 - distance`.
-4. `search_bm25` — `tokenize(query)` → `get_scores(mask)` → top-k via `sort_top_k`, drop ≤0.
+4. `search_sparse` — `get_scores(query, mask)` (Shimmer encodes the query; BM25 tokenizes it)
+   → top-k via `sort_top_k`, drop ≤0; a blank query returns nothing.
 5. **RRF** (`rrf_scores`): rank each list by raw score desc (`f64::total_cmp`, stable),
    `1/(RRF_K + rank)`, `RRF_K = 60`, rank from 1.
 6. Union of indices, **sorted by `start_line`** to neutralize hash-iteration nondeterminism;
-   `combined = α·rrf_semantic + (1-α)·rrf_bm25`.
+   `combined = α·rrf_semantic + (1-α)·rrf_sparse`.
 7. If `rerank`: `boost_multi_chunk_files` → `ranking::boosting::apply_query_boost` →
    `ranking::penalties::rerank_top_k(.., penalise_paths = alpha_weight < 1.0)` — the real
    ranking functions, matching the upstream `search.search` order (path penalties apply only
-   when BM25 contributes). Else plain sort + truncate.
+   when the sparse leg contributes). Else plain sort + truncate.
 
 **Rust idioms / structure**:
 - **Trait seams** for testability: `EmbeddingModel`, `VectorBackend`, `SparseBackend`,
-  implemented for the concrete `dense::Model`, `SelectableBasicBackend`, `sparse::Bm25Index`.
+  implemented for the concrete `dense::Model`, `SelectableBasicBackend`, and
+  `LexicalIndex` / `SparseIndex` / `Bm25Index`.
   Tests inject mocks.
 - `Scores = IndexMap<usize, f64>` (see `ranking/mod.rs`) — keyed by **chunk index** into the
   canonical `&[Chunk]`, insertion-ordered. This is the Rust counterpart of the TS
@@ -267,7 +298,7 @@ The heart of ranking. `search(query, model, semantic_index, bm25_index, chunks, 
 
 ### 4.11 `ranking/weighting.rs` — adaptive alpha
 
-`resolve_alpha(query, alpha)`: explicit wins; else `ALPHA_SYMBOL = 0.3` (BM25-leaning) for symbol
+`resolve_alpha(query, alpha)`: explicit wins; else `ALPHA_SYMBOL = 0.3` (sparse-leaning) for symbol
 queries vs `ALPHA_NL = 0.5` for NL, decided by `is_symbol_query`.
 
 ### 4.12 `ranking/boosting.rs` — query-type detection & boosts (wired)
@@ -281,7 +312,7 @@ Ported faithfully (`LazyLock<Regex>` for the static patterns, `RefCell<HashMap>`
   `_boost_stem_matches` (`STEM_BOOST_MULTIPLIER = 1.0`, ≥0.10 ratio, prefix-match morphology) +
   `_boost_embedded_symbols` (`EMBEDDED_SYMBOL_BOOST_SCALE = 0.5`, `EMBEDDED_STEM_MIN_LEN = 4`).
 - `boost_multi_chunk_files` (**wired** into search): top chunk per file boosted by
-  `max_score * FILE_COHERENCE_BOOST_FRAC` (=0.2) × (file score sum / max file sum).
+  `max_score * FILE_COHERENCE_BOOST_FRAC` (=0.3 since #341; was 0.2) × (file score sum / max file sum).
 
 ### 4.13 `ranking/penalties.rs` — path penalties & saturation rerank (wired)
 
@@ -290,7 +321,7 @@ Ported faithfully (`LazyLock<Regex>` for the static patterns, `RefCell<HashMap>`
   examples/docs `0.3`; re-export barrels (`__init__.py`, `package-info.java`)
   `MODERATE_PENALTY = 0.5`; `.d.ts` `MILD_PENALTY = 0.7`.
 - File-saturation decay: beyond `FILE_SATURATION_THRESHOLD = 1` per file, ×`FILE_SATURATION_DECAY
-  = 0.5 ^ excess`; greedy with safe early-exit. Penalties apply only when `alpha_weight < 1.0`.
+  = 0.3 ^ excess` (0.3 since #341; was 0.5); greedy with safe early-exit. Penalties apply only when `alpha_weight < 1.0`.
 
 ### 4.14 `indexing/cache.rs` — index cache (ADR-0002)
 
@@ -327,10 +358,11 @@ Ported faithfully (`LazyLock<Regex>` for the static patterns, `RefCell<HashMap>`
   → `None` → rebuild) **and**, for local sources, the live source-file content hash matches.
   This mirrors upstream `_metadata_matches`, which gained a `chunk_size` check so the 1500→750
   change auto-invalidates stale caches. The same `manifest_compatible` check (schema version,
-  chunk size, model id, model kind) gates `load_previous_for_incremental`, which then loads
-  chunks + vectors + BM25 and runs `PreviousIndex::try_new` alignment checks (counts agree,
-  manifest ranges tile the chunk list, chunk paths match their range, BM25 order == manifest-
-  derived ids). Any failure → `None` → full rebuild (mirrors upstream fail-closed behaviour).
+  chunk size, model id, model kind, retriever kind, sparse model id — upstream keys on
+  `sparse_model_path`) gates `load_previous_for_incremental`, which then loads chunks + vectors +
+  the sparse index and runs `PreviousIndex::try_new` alignment checks (counts agree, manifest
+  ranges tile the chunk list, chunk paths match their range, sparse doc order == manifest-derived
+  ids). Any failure → `None` → full rebuild (mirrors upstream fail-closed behaviour).
 - **Divergence from upstream**: semble uses the OS cache dir (`~/Library/Caches/semble`, XDG,
   `%LOCALAPPDATA%`) + `SEMBLE_CACHE_LOCATION`; csp fixes a global `~/.csp/index/` per ADR-0002.
 
@@ -406,9 +438,12 @@ Clean two-layer split:
 | embedded-symbol scale | `0.5` | `0.5` | `ranking/boosting.rs` |
 | embedded stem min len | `4` | `4` | `ranking/boosting.rs` |
 | stem boost × | `1.0` | `1.0` | `ranking/boosting.rs` |
-| file-coherence frac | `0.2` | `0.2` | `ranking/boosting.rs` |
+| file-coherence frac | `0.3` (#341; was `0.2`) | `0.3` | `ranking/boosting.rs` |
 | strong / moderate / mild penalty | `0.3` / `0.5` / `0.7` | same | `ranking/penalties.rs` |
-| file saturation threshold / decay | `1` / `0.5` | `1` / `0.5` | `ranking/penalties.rs` |
+| file saturation threshold / decay | `1` / `0.3` (#341; was `0.5`) | `1` / `0.3` | `ranking/penalties.rs` |
+| enrichment stem repeats | `3` (#341; was `2`) | `3` | `index/sparse.py` / `indexing/sparse.rs` |
+| sparse model | `minishlab/shimmer` (`SEMBLE_SPARSE_MODEL_NAME`) | same (`CSP_SPARSE_MODEL_NAME`); BM25 fallback | `utils.py` / `indexing/shimmer.rs` |
+| Shimmer norm coefficient / max length | `1.0` / `None` | `1.0` / `None` | `index/sparse_index.py` / `indexing/shimmer.rs` |
 | max file bytes | `1_000_000` | `1_000_000` | `index/files.py` / `indexing/create.rs` |
 | default model | `minishlab/blink-code-16M-int8` (semble#332/#333; was `potion-code-16M-v2` from semble#219) | same (real + stub); cache keyed on model_id | `utils.py` / `indexing/dense.rs` |
 | MCP in-mem LRU | `10` | `10` | `mcp.py` / `csp::mcp` |
@@ -434,7 +469,7 @@ Clean two-layer split:
 9. **Incremental reindex keyed on per-file content hash** (ADR-0005) — upstream #225 records
    `mtime_ns` per file; csp records the sha256 of the file bytes so the per-file decision uses
    the same oracle as the whole-tree `contentHash` fast path (ADR-0002).
-10. **BM25 scoring unchanged** — csp keeps the Lucene `(k1+1)` numerator and de-duplicates
+10. **BM25 scoring unchanged (fallback only since #142)** — csp keeps the Lucene `(k1+1)` numerator and de-duplicates
     query terms; upstream's own `BM25` (#225) dropped `(k1+1)` and multiplies each term's
     contribution by the query term frequency. The `(k1+1)` factor is a single global constant,
     so dropping it is rank-neutral. The query-tf factor is **not** — it reweights terms against
@@ -442,9 +477,16 @@ Clean two-layer split:
     tokenizer makes common (`getUserById getUser` repeats `get` and `user`). Ranks can
     therefore differ from upstream: for query tokens `[a, a, b]` with per-term contributions
     `a → 1.0` (doc1) and `b → 1.8` (doc2), upstream scores doc1 `2.0` > doc2 `1.8` while csp
-    scores doc1 `1.0` < doc2 `1.8`. This is a **live parity gap**, not a rank-neutral
-    adaptation, and it predates #225; it is tracked here rather than fixed in the incremental
-    port.
+    scores doc1 `1.0` < doc2 `1.8`. This was a **live parity gap** while BM25 was the default;
+    since #142 it affects only the offline BM25 fallback. The default Shimmer path weights
+    repeated query tokens the way upstream does (`sqrt(count)`).
+11. **BM25 offline fallback** (ADR-0006) — upstream #341 raises when the Shimmer model can't be
+    downloaded. csp warns once and indexes/scores with the pre-#341 `Bm25Index`, recording
+    `retriever: "bm25"` in the manifest so a fallback cache is never served as Shimmer (and is
+    rebuilt once the model is reachable).
+12. **Sparse index persistence** — upstream writes `index.npz` (NumPy); csp writes
+    `sparse_index.bin`, a little-endian binary layout (magic `CSPSPIX\0`, version, vocab size,
+    doc ids, offsets, docs, weights) validated on load (ADR-0006). No `merge` (#114).
 
 ### 6.2 Open stubs & gaps (verify before claiming runtime parity)
 
@@ -472,6 +514,11 @@ Clean two-layer split:
   reuse in `create_index_from_path`, `load_previous_for_incremental` in the orchestrator,
   `INDEX_SCHEMA_VERSION` 1 → 2. See §4.7 / §4.8 / §4.9 / §4.14 and §6.1 items 9–10 for the
   two intentional deviations (hash vs mtime, scoring scale).
+- **Shimmer learned sparse retrieval (#341, `22a6c4c`) — ported** ([#142](https://github.com/pleaseai/code-search/issues/142),
+  [ADR-0006](../decisions/0006-shimmer-sparse-retriever.md)): Shimmer encoder + `SparseIndex`,
+  retuned constants (stem ×3, coherence 0.3, saturation 0.3), `INDEX_SCHEMA_VERSION` 2 → 3,
+  with a BM25 offline fallback upstream does not have (§6.1 items 10–12). csp-bench: 0.8572
+  vs the 0.8500 BM25 baseline (upstream 0.8556 on the same corpus). See §4.7.
 - **`.git/info/exclude` (#330, `aaeb5f6`) — ported** ([#143](https://github.com/pleaseai/code-search/issues/143)):
   `walk_files` applies the root repo's exclude file after the default dirs and before per-directory
   ignore files, including from a linked worktree. See §4.4.

@@ -450,6 +450,7 @@ mod tests {
     use crate::indexing::dense::make_stub_model;
     use crate::indexing::dense::SelectableBasicBackend;
     use crate::indexing::index::CspIndexState;
+    use crate::indexing::lexical::LexicalIndex;
     use crate::indexing::sparse::Bm25Index;
     use crate::types::Chunk;
     use std::cell::RefCell;
@@ -459,7 +460,8 @@ mod tests {
     fn empty_index() -> CspIndex {
         CspIndex::new(CspIndexState {
             model: make_stub_model(4),
-            bm25_index: Bm25Index::build(&[]),
+            sparse_index: LexicalIndex::Bm25(Bm25Index::build(&[])),
+            sparse_model_id: None,
             semantic_index: SelectableBasicBackend::from_vectors(vec![]).unwrap(),
             chunks: vec![],
             model_path: "test".to_string(),
@@ -479,7 +481,8 @@ mod tests {
         };
         CspIndex::new(CspIndexState {
             model: make_stub_model(4),
-            bm25_index: Bm25Index::build(&[vec!["main".to_string()]]),
+            sparse_index: LexicalIndex::Bm25(Bm25Index::build(&[vec!["main".to_string()]])),
+            sparse_model_id: None,
             semantic_index: SelectableBasicBackend::from_vectors(vec![vec![1.0, 0.0, 0.0, 0.0]])
                 .unwrap(),
             chunks: vec![chunk],

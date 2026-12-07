@@ -2,7 +2,9 @@ use super::*;
 use crate::indexing::cache::{resolve_cache_dir, CacheLocation};
 use crate::indexing::dense::{make_stub_model, SelectableBasicBackend, DEFAULT_MODEL_NAME};
 use crate::indexing::index::{CspIndexState, DEFAULT_CONTENT};
+use crate::indexing::lexical::BM25;
 use crate::indexing::sparse::Bm25Index;
+use crate::indexing::sparse_index::tests::identity_model;
 use crate::types::{Chunk, ContentType};
 use tempfile::tempdir;
 
@@ -21,7 +23,11 @@ fn build_index(chunks: Vec<Chunk>) -> CspIndex {
     let vectors = vec![vec![1.0, 0.0, 0.0, 0.0]; chunks.len()];
     CspIndex::new(CspIndexState {
         model,
-        bm25_index: Bm25Index::build(&vec![vec!["x".to_string()]; chunks.len()]),
+        sparse_index: LexicalIndex::Bm25(Bm25Index::build(&vec![
+            vec!["x".to_string()];
+            chunks.len()
+        ])),
+        sparse_model_id: None,
         semantic_index: SelectableBasicBackend::from_vectors(vectors).unwrap(),
         chunks,
         model_path: "test-model".to_string(),
@@ -45,7 +51,14 @@ fn try_reuse_rejects_stale_chunk_size() {
     idx.save(dir.path(), Some("deadbeef")).unwrap();
 
     // Fresh cache (matching hash + current chunk_size) is reused.
-    assert!(try_reuse(dir.path(), false, Some("deadbeef"), "test-model").is_some());
+    assert!(try_reuse(
+        dir.path(),
+        false,
+        Some("deadbeef"),
+        "test-model",
+        &Retriever::Bm25
+    )
+    .is_some());
 
     // Rewrite the manifest with a different chunk_size → stale → rebuild.
     let manifest_path = dir.path().join("manifest.json");
@@ -53,13 +66,27 @@ fn try_reuse_rejects_stale_chunk_size() {
     let mut value: serde_json::Value = serde_json::from_str(&raw).unwrap();
     value["chunkSize"] = serde_json::json!(9999);
     std::fs::write(&manifest_path, value.to_string()).unwrap();
-    assert!(try_reuse(dir.path(), false, Some("deadbeef"), "test-model").is_none());
+    assert!(try_reuse(
+        dir.path(),
+        false,
+        Some("deadbeef"),
+        "test-model",
+        &Retriever::Bm25
+    )
+    .is_none());
 
     // A manifest predating the field (absent chunkSize) is also stale.
     let mut value: serde_json::Value = serde_json::from_str(&raw).unwrap();
     value.as_object_mut().unwrap().remove("chunkSize");
     std::fs::write(&manifest_path, value.to_string()).unwrap();
-    assert!(try_reuse(dir.path(), false, Some("deadbeef"), "test-model").is_none());
+    assert!(try_reuse(
+        dir.path(),
+        false,
+        Some("deadbeef"),
+        "test-model",
+        &Retriever::Bm25
+    )
+    .is_none());
 }
 
 #[test]
@@ -74,7 +101,14 @@ fn try_reuse_rejects_mismatched_model_kind() {
     value["modelKind"] = serde_json::json!("static");
     std::fs::write(&manifest_path, value.to_string()).unwrap();
 
-    assert!(try_reuse(dir.path(), false, Some("deadbeef"), "test-model").is_none());
+    assert!(try_reuse(
+        dir.path(),
+        false,
+        Some("deadbeef"),
+        "test-model",
+        &Retriever::Bm25
+    )
+    .is_none());
 }
 
 #[test]
@@ -86,8 +120,76 @@ fn try_reuse_rejects_stale_model() {
 
     // Same model → reused; a different model (e.g. after a default bump to
     // `-v2`) → stale even with a matching hash + chunk_size.
-    assert!(try_reuse(dir.path(), false, Some("deadbeef"), "test-model").is_some());
-    assert!(try_reuse(dir.path(), false, Some("deadbeef"), "other-model").is_none());
+    assert!(try_reuse(
+        dir.path(),
+        false,
+        Some("deadbeef"),
+        "test-model",
+        &Retriever::Bm25
+    )
+    .is_some());
+    assert!(try_reuse(
+        dir.path(),
+        false,
+        Some("deadbeef"),
+        "other-model",
+        &Retriever::Bm25
+    )
+    .is_none());
+}
+
+/// A cache built with one sparse retriever is never served as the other, nor
+/// a Shimmer cache under a different sparse model.
+#[test]
+fn try_reuse_rejects_another_sparse_retriever() {
+    let idx = build_index(vec![make_chunk("a.ts", "A")]);
+    let dir = tempdir().unwrap();
+    idx.save(dir.path(), Some("deadbeef")).unwrap();
+    let manifest = read_json(&dir.path().join("manifest.json"));
+    assert_eq!(manifest["retriever"], BM25);
+    assert!(manifest["sparseModelId"].is_null());
+
+    let shimmer = |model_id: &str| Retriever::Shimmer {
+        model: identity_model(),
+        model_id: model_id.to_string(),
+    };
+    let reuse = |retriever: &Retriever| {
+        try_reuse(dir.path(), false, Some("deadbeef"), "test-model", retriever)
+    };
+    assert!(reuse(&Retriever::Bm25).is_some());
+    assert!(reuse(&shimmer("csp-test/shimmer")).is_none());
+
+    // Record the cache as Shimmer-built: BM25 and another model must not reuse it.
+    let manifest_path = dir.path().join("manifest.json");
+    let mut value = read_json(&manifest_path);
+    value["retriever"] = serde_json::json!("shimmer");
+    value["sparseModelId"] = serde_json::json!("csp-test/shimmer");
+    write_json(&manifest_path, &value);
+    assert!(reuse(&Retriever::Bm25).is_none());
+    assert!(reuse(&shimmer("csp-test/other")).is_none());
+}
+
+/// A schema-2 cache (BM25 era) is rebuilt, never read as schema 3.
+#[test]
+fn try_reuse_rejects_a_schema_2_cache() {
+    let idx = build_index(vec![make_chunk("a.ts", "A")]);
+    let dir = tempdir().unwrap();
+    idx.save(dir.path(), Some("deadbeef")).unwrap();
+    let manifest_path = dir.path().join("manifest.json");
+    let mut value = read_json(&manifest_path);
+    value["schemaVersion"] = serde_json::json!(2);
+    value.as_object_mut().unwrap().remove("retriever");
+    value.as_object_mut().unwrap().remove("sparseModelId");
+    write_json(&manifest_path, &value);
+    assert!(try_reuse(
+        dir.path(),
+        false,
+        Some("deadbeef"),
+        "test-model",
+        &Retriever::Bm25
+    )
+    .is_none());
+    assert!(CspIndex::load_from_disk(dir.path()).is_err());
 }
 
 // --- load_or_build_index (cache.ts loadOrBuildIndex parity) ---
@@ -186,10 +288,18 @@ fn load_previous_for_incremental_happy_path() {
     let home = tempdir().unwrap();
     let (_src, cache_dir) = build_valid_cache(home.path());
 
-    let previous =
-        load_previous_for_incremental(&cache_dir, DEFAULT_MODEL_NAME, DEFAULT_CONTENT).unwrap();
+    let previous = load_previous_for_incremental(
+        &cache_dir,
+        DEFAULT_MODEL_NAME,
+        &load_retriever(),
+        DEFAULT_CONTENT,
+    )
+    .unwrap();
     assert_eq!(previous.chunks.len(), previous.vectors.len());
-    assert_eq!(previous.chunks.len(), previous.bm25_index.doc_order().len());
+    assert_eq!(
+        previous.chunks.len(),
+        previous.sparse_index.doc_order().len()
+    );
     assert!(previous.files.contains_key("a.ts"));
     assert!(previous.files.contains_key("b.ts"));
 }
@@ -204,7 +314,7 @@ fn load_previous_for_incremental_fails_closed() {
         "component_length_mismatch",
         "length_mismatch",
         "overlapping_entries",
-        "bm25_order_mismatch",
+        "sparse_order_mismatch",
         "corrupt_json",
     ] {
         let home = tempdir().unwrap();
@@ -234,11 +344,13 @@ fn load_previous_for_incremental_fails_closed() {
                     let start = manifest["files"]["a.ts"]["start"].clone();
                     manifest["files"]["b.ts"]["start"] = start;
                 }
-                "bm25_order_mismatch" => {
-                    let bm25_path = cache_dir.join("bm25.json");
-                    let mut bm25 = read_json(&bm25_path);
-                    bm25["docOrder"].as_array_mut().unwrap().reverse();
-                    write_json(&bm25_path, &bm25);
+                "sparse_order_mismatch" => {
+                    let retriever = load_retriever();
+                    let mut sparse = LexicalIndex::load(&cache_dir, &retriever).unwrap();
+                    let mut order = sparse.doc_order().to_vec();
+                    order.reverse();
+                    sparse.set_doc_order(order).unwrap();
+                    sparse.save(&cache_dir).unwrap();
                 }
                 "corrupt_json" => {
                     std::fs::write(&manifest_path, "{not json").unwrap();
@@ -252,8 +364,13 @@ fn load_previous_for_incremental_fails_closed() {
         };
 
         assert!(
-            load_previous_for_incremental(&cache_dir, DEFAULT_MODEL_NAME, DEFAULT_CONTENT)
-                .is_none(),
+            load_previous_for_incremental(
+                &cache_dir,
+                DEFAULT_MODEL_NAME,
+                &load_retriever(),
+                DEFAULT_CONTENT
+            )
+            .is_none(),
             "case {corrupt} should fail closed"
         );
     }
@@ -271,12 +388,24 @@ fn load_previous_for_incremental_compares_content_as_a_set() {
     // the manifest also covers docs the request does not ask for.
     manifest["content"] = serde_json::json!(["code", "docs"]);
     write_json(&manifest_path, &manifest);
-    assert!(load_previous_for_incremental(&cache_dir, DEFAULT_MODEL_NAME, &duplicated).is_none());
+    assert!(load_previous_for_incremental(
+        &cache_dir,
+        DEFAULT_MODEL_NAME,
+        &load_retriever(),
+        &duplicated
+    )
+    .is_none());
 
     // Repetition on the request side is irrelevant once the sets agree.
     manifest["content"] = serde_json::json!(["code"]);
     write_json(&manifest_path, &manifest);
-    assert!(load_previous_for_incremental(&cache_dir, DEFAULT_MODEL_NAME, &duplicated).is_some());
+    assert!(load_previous_for_incremental(
+        &cache_dir,
+        DEFAULT_MODEL_NAME,
+        &load_retriever(),
+        &duplicated
+    )
+    .is_some());
 }
 
 #[test]
@@ -325,9 +454,13 @@ fn load_or_build_reuses_unchanged_files_on_incremental_rebuild() {
     // The persisted manifest now records b.ts's new hash and is a valid seed.
     let manifest = read_json(&cache_dir.join("manifest.json"));
     assert_ne!(manifest["files"]["b.ts"]["hash"], b_hash_before);
-    assert!(
-        load_previous_for_incremental(&cache_dir, DEFAULT_MODEL_NAME, DEFAULT_CONTENT).is_some()
-    );
+    assert!(load_previous_for_incremental(
+        &cache_dir,
+        DEFAULT_MODEL_NAME,
+        &load_retriever(),
+        DEFAULT_CONTENT
+    )
+    .is_some());
 }
 
 #[test]
