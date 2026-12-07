@@ -152,7 +152,12 @@ fn resolve_common_git_dir(root: &Path) -> Option<PathBuf> {
         return Some(git);
     }
     let text = std::fs::read_to_string(&git).ok()?;
-    let gitdir = root.join(text.trim().strip_prefix("gitdir:")?.trim());
+    // Git's gitfile format: the first line is `gitdir: <path>`.
+    let gitdir = text.lines().next()?.trim().strip_prefix("gitdir:")?.trim();
+    if gitdir.is_empty() {
+        return None;
+    }
+    let gitdir = root.join(gitdir);
     match std::fs::read_to_string(gitdir.join("commondir")) {
         Ok(common) => Some(gitdir.join(common.trim())),
         Err(_) => Some(gitdir),
