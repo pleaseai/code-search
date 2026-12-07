@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.1.12](https://github.com/pleaseai/code-search/compare/v0.1.11...v0.1.12) (2026-12-07)
+
+
+### Features
+
+* **bench:** retrieval-quality benchmark (NDCG@10) as the ranking gate ([#151](https://github.com/pleaseai/code-search/issues/151)) ([7134876](https://github.com/pleaseai/code-search/commit/7134876230f2f6c15ffeb8ffb29398c661fe3ca3))
+* **cli:** add file-types command listing indexed extensions per content type ([#161](https://github.com/pleaseai/code-search/issues/161)) ([0003105](https://github.com/pleaseai/code-search/commit/0003105df6785e54dd3fdfda033f64507748cafa)), closes [#145](https://github.com/pleaseai/code-search/issues/145)
+* **dense:** default to blink-code-16M-int8 and upgrade model2vec-rs to 0.6 ([#147](https://github.com/pleaseai/code-search/issues/147)) ([1af647e](https://github.com/pleaseai/code-search/commit/1af647ebeba6608d131cd301ca271db9b345692d))
+* **file-walker:** honor .git/info/exclude, including linked worktrees ([#150](https://github.com/pleaseai/code-search/issues/150)) ([e4147c8](https://github.com/pleaseai/code-search/commit/e4147c889510b1a8a9d014070f78ad12711cec30))
+* **init:** install the csp-search skill with csp init --skill ([#162](https://github.com/pleaseai/code-search/issues/162)) ([04e437f](https://github.com/pleaseai/code-search/commit/04e437f1d76412fefdcd8c2a3dab7166adde9891))
+* **mcp:** add opt-in streamable HTTP transport ([#152](https://github.com/pleaseai/code-search/issues/152)) ([2ba750d](https://github.com/pleaseai/code-search/commit/2ba750d3887890a6a09939247739a9eec8622b26))
+* **sparse:** replace BM25 with the Shimmer learned sparse retriever ([#158](https://github.com/pleaseai/code-search/issues/158)) ([85b171a](https://github.com/pleaseai/code-search/commit/85b171a58905ee029a38af128440958f7d5a86b5))
+
+
+### Bug Fixes
+
+* **indexing:** retry failed model loads after a bounded interval ([#167](https://github.com/pleaseai/code-search/issues/167)) ([326b1eb](https://github.com/pleaseai/code-search/commit/326b1eb19cc9d2e7abeef68186d696ef1d956894))
+* **index:** validate chunk and sparse doc order alignment on load ([#165](https://github.com/pleaseai/code-search/issues/165)) ([bfca721](https://github.com/pleaseai/code-search/commit/bfca721fefd0ae4e33aa225c69d17ec05f5e9a24)), closes [#160](https://github.com/pleaseai/code-search/issues/160)
+
 ## [0.1.11](https://github.com/pleaseai/code-search/compare/v0.1.10...v0.1.11) (2026-10-28)
 
 
