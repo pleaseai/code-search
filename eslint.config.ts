@@ -15,6 +15,9 @@ export default pleaseai({
     'Cargo.toml',
     'Cargo.lock',
     'crates/**',
+    // The csp-bench crate: Rust (cargo fmt) plus semble's annotations and
+    // repos.json, vendored verbatim and never reformatted.
+    'benchmarks/**',
     'rust-toolchain.toml',
     'rustfmt.toml',
     // Only the generated npm platform-package output is excluded; the
