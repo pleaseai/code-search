@@ -109,7 +109,12 @@ impl<V: Clone> ModelCache<V> {
     /// only for this lookup, never across a load.
     fn slot(&self, name: &str) -> SharedSlot<V> {
         let mut slots = self.slots.lock().unwrap_or_else(PoisonError::into_inner);
-        slots.entry(name.to_string()).or_default().clone()
+        if let Some(slot) = slots.get(name) {
+            return slot.clone();
+        }
+        let slot = SharedSlot::default();
+        slots.insert(name.to_string(), slot.clone());
+        slot
     }
 }
 
