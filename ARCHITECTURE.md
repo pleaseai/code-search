@@ -118,7 +118,7 @@ For **understanding ranking decisions** (the heart of why csp beats grep):
 
 **Path penalties only apply when BM25 is contributing.** In `rerankTopK`, the `penalisePaths` argument must be `alpha < 1.0`. Pure-semantic queries (`alpha = 1.0`) skip path penalties because they cannot signal file-type intent. This mirrors the upstream behavior.
 
-**File-saturation decay caps results per file at 1 before damping.** `_FILE_SATURATION_THRESHOLD = 1`, `_FILE_SATURATION_DECAY = 0.5`. The second chunk from the same file is multiplied by 0.5, the third by 0.25, and so on. Do NOT raise the threshold to "show more from the best file" — file coherence is already boosted earlier in the pipeline.
+**File-saturation decay caps results per file at 1 before damping.** `_FILE_SATURATION_THRESHOLD = 1`, `_FILE_SATURATION_DECAY = 0.3` (0.5 before upstream #341). The second chunk from the same file is multiplied by 0.3, the third by 0.09, and so on. Do NOT raise the threshold to "show more from the best file" — file coherence is already boosted earlier in the pipeline.
 
 **MCP tool descriptions tell the agent *when* to call, not *how* the algorithm works.** Reference: `src/semble/mcp.py`. Long descriptions waste agent context.
 

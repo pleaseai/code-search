@@ -160,7 +160,9 @@ fn real_main() -> Result<ExitCode> {
                 bail!("{}\nrun `csp-bench sync` first", problems.join("\n"));
             }
             let options = strict::load_pinned_model(&sync::require_model(&root, sync::DENSE)?)?;
-            strict::load_pinned_sparse_model(&sync::require_model(&root, sync::SPARSE)?)?;
+            if variant.uses_shimmer() {
+                strict::load_pinned_sparse_model(&sync::require_model(&root, sync::SPARSE)?)?;
+            }
             let report = run::run(variant.as_ref(), &groups, &specs, &root, &options, verbose)?;
             run::print_summary(&report);
 

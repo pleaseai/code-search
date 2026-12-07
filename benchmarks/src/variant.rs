@@ -25,6 +25,8 @@ pub trait Variant {
     fn description(&self) -> String;
     /// Index the checkout at `dir`.
     fn build(&self, dir: &Path, options: &LoadOptions) -> Result<Box<dyn Searcher>>;
+    /// Whether indexing loads the Shimmer model (`run` then requires the pinned one).
+    fn uses_shimmer(&self) -> bool;
 }
 
 /// An index built by a [`Variant`] for one repo.
@@ -50,6 +52,10 @@ pub struct CspVariant {
 impl Variant for CspVariant {
     fn name(&self) -> &str {
         &self.name
+    }
+
+    fn uses_shimmer(&self) -> bool {
+        !self.bm25
     }
 
     fn description(&self) -> String {
@@ -190,6 +196,13 @@ mod tests {
         assert!(resolve("alpha=1.5").is_err());
         assert!(resolve("alpha=x").is_err());
         assert!(resolve("nope").is_err());
+    }
+
+    #[test]
+    fn only_the_bm25_variant_skips_shimmer() {
+        assert!(!resolve("bm25").unwrap().uses_shimmer());
+        assert!(resolve("default").unwrap().uses_shimmer());
+        assert!(resolve("alpha=0.7").unwrap().uses_shimmer());
     }
 
     #[test]

@@ -75,3 +75,27 @@ fn previous_index_of_another_retriever_is_discarded() {
     assert_eq!(after.sparse_index.kind(), "shimmer");
     assert_eq!(after.sparse_index.num_docs(), after.chunks.len());
 }
+
+/// A previous Shimmer index built with another model is not reused either:
+/// its unchanged files would keep the old model's weights.
+#[test]
+fn previous_index_of_another_shimmer_model_is_discarded() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().to_path_buf();
+    write_files(&root, &[("a.ts", "export const a = 1\n")]);
+    let model = make_stub_model(4);
+    let (first, second) = (shimmer(), shimmer());
+    let build = |retriever, previous| {
+        let options = CreateIndexOptions {
+            retriever: Some(retriever),
+            ..opts(&model, Some(root.clone()))
+        };
+        create_index_from_path(&root, &options, previous).unwrap()
+    };
+    let before = build(&first, None);
+    assert!(first.matches(&before.sparse_index));
+    assert!(!second.matches(&before.sparse_index));
+    let after = build(&second, Some(into_previous(before)));
+    assert!(second.matches(&after.sparse_index));
+    assert_eq!(after.sparse_index.num_docs(), after.chunks.len());
+}

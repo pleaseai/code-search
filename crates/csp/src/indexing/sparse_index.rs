@@ -95,6 +95,11 @@ impl SparseIndex {
                 "document {chunk_id} has a token outside the vocabulary"
             ));
         }
+        if weights.iter().any(|&(_, w)| !valid_weight(w)) {
+            return Err(format!(
+                "document {chunk_id} has a negative or non-finite weight"
+            ));
+        }
         self.pending.insert(chunk_id.to_string(), weights);
         Ok(())
     }
@@ -284,6 +289,7 @@ impl SparseIndex {
             || offsets.windows(2).any(|w| w[0] > w[1])
             || offsets[vocab] != n_postings
             || docs.iter().any(|&d| d as usize >= n_docs)
+            || weights.iter().any(|&w| !valid_weight(w))
         {
             return Err(invalid(
                 "Persisted sparse index document state is inconsistent",
@@ -301,6 +307,11 @@ impl SparseIndex {
         index.weights = weights;
         Ok(index)
     }
+}
+
+/// Shimmer weights are saturated pooled codes: finite and non-negative.
+fn valid_weight(w: f32) -> bool {
+    w.is_finite() && w >= 0.0
 }
 
 fn invalid(msg: &str) -> std::io::Error {

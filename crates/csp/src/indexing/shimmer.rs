@@ -198,9 +198,10 @@ impl ShimmerModel {
         self.encode_query_ids(&self.token_ids(text))
     }
 
-    /// Document weights for a token-id sequence.
+    /// Document weights for a token-id sequence. Ids outside the vocabulary
+    /// are ignored.
     pub fn encode_document_ids(&self, ids: &[u32]) -> SparseVector {
-        let bag = bag_of(ids);
+        let bag = self.bag_of(ids);
         let mut length = 0f32;
         for &(t, count) in &bag {
             length += count * self.diagonal[t as usize];
@@ -228,12 +229,24 @@ impl ShimmerModel {
         out
     }
 
-    /// Query weights for a token-id sequence.
+    /// Query weights for a token-id sequence. Ids outside the vocabulary are
+    /// ignored.
     pub fn encode_query_ids(&self, ids: &[u32]) -> SparseVector {
-        bag_of(ids)
+        self.bag_of(ids)
             .into_iter()
             .map(|(t, count)| (t, count.sqrt() * self.query_weights[t as usize]))
             .filter(|&(_, w)| w != 0.0)
+            .collect()
+    }
+}
+
+impl ShimmerModel {
+    /// [`bag_of`] over the ids inside this model's vocabulary.
+    fn bag_of(&self, ids: &[u32]) -> Vec<(u32, f32)> {
+        let dim = self.dim();
+        bag_of(ids)
+            .into_iter()
+            .filter(|&(t, _)| (t as usize) < dim)
             .collect()
     }
 }

@@ -108,6 +108,29 @@ fn set_doc_order_is_strict() {
 }
 
 #[test]
+fn negative_or_non_finite_weights_are_rejected() {
+    let mut index = three_docs();
+    for w in [f32::NAN, f32::INFINITY, -1.0] {
+        assert!(index.add_encoded("d", vec![(0, w)]).is_err(), "weight {w}");
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    three_docs().save(dir.path()).unwrap();
+    let path = dir.path().join(SPARSE_INDEX_FILE);
+    let mut bytes = std::fs::read(&path).unwrap();
+    // The weights close the file, so the last four bytes are the last weight.
+    let last = bytes.len() - 4;
+    for w in [f32::NAN, f32::NEG_INFINITY, -1.0] {
+        bytes[last..].copy_from_slice(&w.to_le_bytes());
+        std::fs::write(&path, &bytes).unwrap();
+        assert!(
+            SparseIndex::load(dir.path(), identity_model()).is_err(),
+            "weight {w}"
+        );
+    }
+}
+
+#[test]
 fn save_and_load_round_trip() {
     let dir = tempfile::tempdir().unwrap();
     let index = three_docs();

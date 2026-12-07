@@ -420,7 +420,7 @@ csp find-related src/auth.ts 42 ./my-project
 
 인덱싱 중 파일 읽기, 해시 계산, 청킹, 토큰화는 병렬로 처리되며, 기본적으로 CPU 하나당 워커 하나를 씁니다. 워커 수를 바꾸려면 `CSP_INDEX_WORKERS`에 양의 정수를 지정하세요. `CSP_INDEX_WORKERS=1`로 두면 순차적으로 인덱싱합니다. 워커 수와 상관없이 만들어지는 인덱스는 같습니다.
 
-어휘 매칭에는 [Shimmer](https://huggingface.co/minishlab/shimmer) 학습형 희소(learned sparse) 모델을 씁니다. 이 모델은 Hugging Face Hub에서 한 번 내려받은 뒤 임베딩 모델처럼 캐시됩니다. 다른 Shimmer 모델을 쓰려면 `CSP_SPARSE_MODEL_NAME`에 Hub ID나 로컬 모델 디렉터리를 지정하세요. 첫 실행 때 오프라인이라 모델을 불러오지 못하는 경우처럼 모델을 쓸 수 없으면, `csp`는 경고를 출력하고 어휘 매칭을 BM25로 대신합니다. 이렇게 만든 인덱스는 이후 모델을 쓸 수 있게 된 실행에서 Shimmer로 다시 만들어집니다.
+어휘 매칭에는 [Shimmer](https://huggingface.co/minishlab/shimmer) 학습형 희소(learned sparse) 모델을 씁니다. 이 모델은 Hugging Face Hub에서 한 번 내려받은 뒤 임베딩 모델처럼 캐시됩니다. 다른 Shimmer 모델을 쓰려면 `CSP_SPARSE_MODEL_NAME`에 Hub ID나 로컬 모델 디렉터리를 지정하세요. 첫 실행 때 오프라인이라 모델을 불러오지 못하는 경우처럼 인덱스를 만들 때 모델을 쓸 수 없으면, `csp`는 경고를 출력하고 어휘 매칭을 BM25로 대신합니다. 이렇게 만든 자동 캐시 인덱스는 이후 모델을 쓸 수 있게 된 실행에서 Shimmer로 다시 만들어집니다. `csp index -o`로 저장한 인덱스는 만들 때 쓴 검색기를 그대로 유지합니다. Shimmer 인덱스를 `--index`로 불러오려면 그 모델이 있어야 하고 없으면 실패하며, BM25 인덱스는 다시 만들기 전까지 BM25로 남습니다.
 
 <details>
 <summary>토큰 절약량 보기</summary>

@@ -62,6 +62,18 @@ impl Retriever {
         }
     }
 
+    /// Whether `index` can take this retriever's documents: the same kind and,
+    /// for Shimmer, the same loaded model (two models' weights can't be mixed).
+    pub fn matches(&self, index: &LexicalIndex) -> bool {
+        match (self, index) {
+            (Retriever::Shimmer { model, .. }, LexicalIndex::Shimmer(index)) => {
+                Arc::ptr_eq(model, index.model())
+            }
+            (Retriever::Bm25, LexicalIndex::Bm25(_)) => true,
+            _ => false,
+        }
+    }
+
     /// Prepare one document's text for [`LexicalIndex::add_document`]. Pure, so
     /// callers can run it on any thread.
     pub fn encode_document(&self, text: &str) -> LexicalDoc {

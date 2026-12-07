@@ -230,10 +230,10 @@ type PreviousParts = (
     Vec<Option<Vec<f32>>>,
 );
 
-/// A previous index built by another retriever is discarded (a full rebuild),
-/// since its postings can't be mixed with the new retriever's.
+/// A previous index built by another retriever or Shimmer model is discarded
+/// (a full rebuild), since its postings can't be mixed with the new ones.
 fn open_previous(previous: Option<PreviousIndex>, retriever: &Retriever) -> PreviousParts {
-    let previous = previous.filter(|prev| prev.sparse_index.kind() == retriever.kind());
+    let previous = previous.filter(|prev| retriever.matches(&prev.sparse_index));
     match previous {
         Some(prev) => (
             prev.sparse_index,

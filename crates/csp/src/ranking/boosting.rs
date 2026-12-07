@@ -653,9 +653,9 @@ mod tests {
         ];
         let mut scores = scores_of(&[(0, 0.5), (1, 0.4), (2, 0.3), (3, 0.2)]);
         boost_multi_chunk_files(&mut scores, &chunks);
-        // boost unit = max score (0.5) × FILE_COHERENCE_BOOST_FRAC, scaled by
-        // each file's score sum over the largest (a.ts: 1.2).
-        let unit = 0.5 * FILE_COHERENCE_BOOST_FRAC;
+        // boost unit = max score (0.5) × FILE_COHERENCE_BOOST_FRAC (0.3), scaled
+        // by each file's score sum over the largest (a.ts: 1.2).
+        let unit = 0.15;
         assert!(close(scores[&0], 0.5 + unit));
         assert!(close(scores[&1], 0.4));
         assert!(close(scores[&2], 0.3));

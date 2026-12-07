@@ -67,6 +67,19 @@ fn empty_inputs_encode_to_nothing() {
 }
 
 #[test]
+fn ids_outside_the_vocabulary_are_ignored() {
+    let model = tiny_model();
+    assert_eq!(
+        model.encode_document_ids(&[0, 2, 0, 99]),
+        model.encode_document_ids(&[0, 2, 0])
+    );
+    assert_eq!(
+        model.encode_query_ids(&[0, 2, 1, 0, 3, 99]),
+        model.encode_query_ids(&[0, 2, 1, 0])
+    );
+}
+
+#[test]
 fn rows_are_canonicalised() {
     // Row 0 lists column 1 twice and out of order: summed and sorted.
     let model = ShimmerModel::from_csr(

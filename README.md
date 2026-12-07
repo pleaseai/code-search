@@ -420,7 +420,7 @@ Files larger than 1 MB are skipped during indexing to keep index builds lean. Sk
 
 Indexing reads, hashes, chunks, and tokenizes files in parallel, one worker per CPU by default. Set `CSP_INDEX_WORKERS` to a positive integer to change the worker count; `CSP_INDEX_WORKERS=1` indexes serially. The resulting index is identical for any worker count.
 
-Lexical matching uses the [Shimmer](https://huggingface.co/minishlab/shimmer) learned sparse model, downloaded once from the Hugging Face Hub and cached like the embedding model. Set `CSP_SPARSE_MODEL_NAME` to another Hub id or a local model directory to use a different Shimmer model. If the model can't be loaded (for example, offline on the first run), `csp` prints a warning and falls back to BM25 for lexical matching. An index built that way is rebuilt with Shimmer on a later run once the model is available.
+Lexical matching uses the [Shimmer](https://huggingface.co/minishlab/shimmer) learned sparse model, downloaded once from the Hugging Face Hub and cached like the embedding model. Set `CSP_SPARSE_MODEL_NAME` to another Hub id or a local model directory to use a different Shimmer model. If the model can't be loaded while building an index (for example, offline on the first run), `csp` prints a warning and falls back to BM25 for lexical matching. An auto-cached index built that way is rebuilt with Shimmer on a later run once the model is available. An index saved with `csp index -o` keeps the retriever it was built with: loading a Shimmer index through `--index` needs its model and fails without it, and a BM25 index stays BM25 until you rebuild it.
 
 <details>
 <summary>Savings</summary>
