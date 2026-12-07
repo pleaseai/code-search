@@ -185,9 +185,18 @@ fn authorized<B>(req: &Request<B>, token: &str) -> bool {
         .is_some_and(|got| constant_time_eq(got.as_bytes(), token.as_bytes()))
 }
 
-/// Byte comparison whose time does not depend on where the inputs differ.
+/// Compares fixed-size SHA-256 digests of both inputs, so there is no length
+/// short-circuit (the token's length doesn't leak) and the comparison doesn't
+/// stop at the first differing byte. Hashing cost still scales with input length.
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+    use sha2::{Digest, Sha256};
+    let (a, b) = (Sha256::digest(a), Sha256::digest(b));
+    // `black_box` keeps the optimizer from turning the fold into an early exit.
+    let diff = a
+        .iter()
+        .zip(b.iter())
+        .fold(0u8, |acc, (x, y)| std::hint::black_box(acc | (x ^ y)));
+    diff == 0
 }
 
 fn empty(status: StatusCode) -> Response<BoxBody<Bytes, Infallible>> {
@@ -430,6 +439,8 @@ mod tests {
         assert!(constant_time_eq(b"abc", b"abc"));
         assert!(!constant_time_eq(b"abc", b"abd"));
         assert!(!constant_time_eq(b"abc", b"abcd"));
+        assert!(!constant_time_eq(b"", b"abc"));
+        assert!(constant_time_eq(b"", b""));
     }
 
     #[tokio::test]
