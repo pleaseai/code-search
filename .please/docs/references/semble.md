@@ -188,8 +188,10 @@ Same contract as semble `tokens.py`:
   stub via `stub_embed`). `Model::encode` / `Model::dim` dispatch over the variant.
 - `load_model` resolves `minishlab/potion-code-16M` (or env override) and **falls back to the
   stub with a stderr warning** if loading fails; `load_model_with` is the DI seam that keeps unit
-  tests offline. `make_stub_model(dim)` for tests. `MODEL_CACHE` (`LazyLock<Mutex<HashMap>>`)
-  memoizes loads.
+  tests offline. `make_stub_model(dim)` for tests. `MODEL_CACHE` is an
+  `indexing::model_cache::ModelCache`, shared in kind with the Shimmer cache: successes are kept
+  for the process, failures are retried after `RETRY_INTERVAL` (5 min, #159). Upstream's
+  `functools.cache` does not cache exceptions, so upstream retries every call (and raises).
 - `SelectableBasicBackend` — cosine backend with an optional `selector` (subset of chunk
   indices) for language/path-filtered search; `query()` returns `Result` (errors degrade to
   empty results in the search path, never panic — see §4.10).
