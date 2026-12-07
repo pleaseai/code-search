@@ -11,7 +11,7 @@ use crate::indexing::create::{create_index_from_path, CreateIndexOptions};
 use crate::indexing::dense::{load_model, make_stub_model, Model, SelectableBasicBackend};
 use crate::indexing::file_sizes::{read_file_chars, FileSizes};
 use crate::indexing::lexical::{load_retriever, retriever_for_manifest, LexicalIndex, Retriever};
-use crate::indexing::types::{FileManifest, PreviousIndex};
+use crate::indexing::types::{validate_layout, FileManifest, PreviousIndex};
 use crate::search::{search as run_search, SearchOptions as RunSearchOptions, SearchResult};
 use crate::types::{chunk_from_dict, chunk_to_dict, Chunk, ChunkDict, ContentType, IndexStats};
 
@@ -366,6 +366,25 @@ impl CspIndex {
     }
 
     /// Load an index previously persisted with [`save`](Self::save).
+    ///
+    /// Beyond upstream semble's check that chunks, vectors, and the sparse
+    /// index have the same row count, the persisted layout is validated so a
+    /// same-sized but reordered or corrupted `chunks.json` is rejected instead
+    /// of serving sparse scores for the wrong chunks:
+    ///
+    /// - Every index: each file's chunks form one contiguous run, in
+    ///   non-decreasing `start_line` order.
+    /// - When the manifest carries a `files` entry (every index `from_path`,
+    ///   `from_git`, and the cache write), it must tile the chunk list exactly,
+    ///   each range must hold only that file's chunks, and the sparse document
+    ///   order must equal the [`make_chunk_id`](crate::indexing::types::make_chunk_id)
+    ///   ids it implies.
+    /// - The file manifest is optional: an index assembled through
+    ///   [`CspIndexState`] with an empty `files` (e.g. a positional-id
+    ///   `Bm25Index::build` fixture) gets only the count and order checks.
+    ///
+    /// A cached index that fails these checks is rebuilt by
+    /// `load_or_build_index`; an explicit index directory returns the error.
     pub fn load_from_disk(dir: &Path) -> Result<Self, String> {
         if !dir.exists() {
             return Err(format!("Index not found: {}", dir.display()));
@@ -405,6 +424,12 @@ impl CspIndex {
         if chunks.len() != sparse_index.num_docs() || chunks.len() != semantic_index.vectors.len() {
             return Err("Persisted index components have inconsistent document counts".to_string());
         }
+        validate_layout(&chunks, &manifest.files, sparse_index.doc_order()).map_err(|e| {
+            format!(
+                "Persisted index at {} has an inconsistent layout: {e}. Rebuild it with `csp index`.",
+                dir.display()
+            )
+        })?;
 
         let (model, model_path) = load_model(Some(&manifest.model_id));
         // Align the query model's dim with the persisted vectors.

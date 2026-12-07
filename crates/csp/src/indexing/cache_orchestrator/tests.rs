@@ -476,3 +476,34 @@ fn source_fingerprint_changes_when_git_info_exclude_grows() {
     let after = source_fingerprint(&src_str, &[ContentType::Code]).unwrap();
     assert_ne!(before, after);
 }
+
+/// A cached index whose `chunks.json` was reordered (same size, same manifest
+/// hash) fails `load_from_disk`, so `try_reuse` misses and the cache is
+/// rebuilt instead of serving sparse scores for the wrong chunks (#160).
+#[test]
+fn load_or_build_rebuilds_a_cache_with_reordered_chunks() {
+    let home = tempdir().unwrap();
+    let (src, cache_dir) = build_valid_cache(home.path());
+    let chunks_path = cache_dir.join("chunks.json");
+    let mut chunks = read_json(&chunks_path);
+    let list = chunks.as_array_mut().unwrap();
+    assert_eq!(list.len(), 2);
+    list.swap(0, 1);
+    write_json(&chunks_path, &chunks);
+    let err = CspIndex::load_from_disk(&cache_dir).unwrap_err();
+    assert!(err.contains("inconsistent layout"), "{err}");
+
+    let opts = LoadOrBuildOptions {
+        base_dir: Some(home.path().join(".csp")),
+        ..Default::default()
+    };
+    let rebuilt = load_or_build_index(&src.path().to_string_lossy(), &opts).unwrap();
+    let paths: Vec<&str> = rebuilt
+        .chunks
+        .iter()
+        .map(|c| c.file_path.as_str())
+        .collect();
+    assert_eq!(paths, ["a.ts", "b.ts"]);
+    // The rewritten cache loads again.
+    CspIndex::load_from_disk(&cache_dir).unwrap();
+}
