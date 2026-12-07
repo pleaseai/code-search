@@ -43,17 +43,8 @@ tokenizer (about 1.2 MB on disk). model2vec-rs 0.6 has no sparse support, but it
    be loaded, `lexical::load_retriever` prints one warning and returns `Retriever::Bm25`. Index
    build and search then use the pre-#341 `Bm25Index` with today's constants. The warning is
    `csp: could not load sparse model '<id>': <error>. Falling back to BM25 …`, matching the
-   dense stub fallback's. The outcome is cached per model name, so the warning appears once per
-   load attempt.
-   - **Retry policy (#159), shared with the dense model.** Both model caches use one
-     `indexing::model_cache::ModelCache`. A successful load stays cached for the life of the
-     process. A failed load is remembered with its time; lookups within `RETRY_INTERVAL`
-     (5 minutes) get the fallback without another attempt or warning, and the first lookup after
-     it loads again. A short CLI run therefore still makes one attempt and prints one warning per
-     model, while a long-running `csp mcp` picks the model up within minutes of it becoming
-     loadable. Each model name has its own slot lock, so one model's download does not block
-     lookups of another. Upstream's `functools.cache` does not cache exceptions, so upstream
-     retries on every call; it can, because it raises instead of falling back.
+   dense stub fallback's. The outcome is cached per model name for the process, so the warning
+   appears once.
    - Why diverge: failing hard would turn a first run without network access into a broken
      `csp search`, and the dense side already sets the precedent that a degraded index beats no
      answer. The cost is that an offline first run gets BM25 ranking (0.8547 vs 0.8572; see
@@ -113,3 +104,17 @@ through chunking (`benchmarks/README.md`).
 - **Follow-ups:**
   - `SparseIndex::merge` for a parallel build (#114).
   - Revisit the fallback if upstream adds one of its own.
+
+## Later changes
+
+- **2026-12-07, #159: failed model loads are retried.** The "cached per model name for the
+  process" behavior in decision 2 now applies to successful loads only. The dense and sparse
+  model caches share one `indexing::model_cache::ModelCache`. A failed load is remembered with its
+  time. Lookups within `RETRY_INTERVAL` (5 minutes) get the fallback without another attempt or
+  warning, and the first lookup after it loads again. A short CLI run still makes one attempt and
+  prints one warning per model, and a long-running `csp mcp` loads the model again within minutes
+  of it becoming loadable. Recovery covers the model, not indexes already built with the fallback:
+  an index the MCP session cache holds keeps its BM25 or stub legs until that entry is rebuilt or
+  evicted (#166). `load_or_build_index` resolves each model once per call, so one build never
+  mixes fallback and recovered vectors. Upstream's `functools.cache` does not cache exceptions, so
+  upstream retries on every call; it can, because it raises instead of falling back.

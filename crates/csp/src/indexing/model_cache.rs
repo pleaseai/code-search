@@ -70,7 +70,9 @@ impl<V: Clone> ModelCache<V> {
         let mut slot = slot.lock().unwrap_or_else(PoisonError::into_inner);
         match &*slot {
             Some(Slot::Loaded(value)) => return Ok(value.clone()),
-            Some(Slot::Failed { message, at }) if now().duration_since(*at) < RETRY_INTERVAL => {
+            Some(Slot::Failed { message, at })
+                if now().saturating_duration_since(*at) < RETRY_INTERVAL =>
+            {
                 return Err(LoadError {
                     message: message.clone(),
                     fresh: false,

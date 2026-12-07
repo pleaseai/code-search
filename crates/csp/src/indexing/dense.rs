@@ -155,7 +155,7 @@ static MODEL_CACHE: LazyLock<ModelCache<Model>> = LazyLock::new(ModelCache::new)
 /// Returns the model and the resolved path. Falls back to the deterministic stub
 /// (with a warning) when the real model can't be loaded, so indexing degrades
 /// gracefully offline. A failed load is retried after
-/// [`RETRY_INTERVAL`](crate::indexing::model_cache::RETRY_INTERVAL); until then
+/// five minutes (`model_cache::RETRY_INTERVAL`); until then
 /// lookups return the stub without warning again.
 pub fn load_model(model_path: Option<&str>) -> (Model, String) {
     load_model_with(model_path, Instant::now, load_static)

@@ -8,6 +8,11 @@ use crate::indexing::sparse_index::tests::identity_model;
 use crate::types::{Chunk, ContentType};
 use tempfile::tempdir;
 
+/// The dense model a cache built with `name` is checked against.
+fn query_model(name: &str) -> Model {
+    load_model(Some(name)).0
+}
+
 fn make_chunk(file_path: &str, content: &str) -> Chunk {
     Chunk {
         content: content.to_string(),
@@ -56,7 +61,8 @@ fn try_reuse_rejects_stale_chunk_size() {
         false,
         Some("deadbeef"),
         "test-model",
-        &Retriever::Bm25
+        &Retriever::Bm25,
+        &query_model("test-model")
     )
     .is_some());
 
@@ -71,7 +77,8 @@ fn try_reuse_rejects_stale_chunk_size() {
         false,
         Some("deadbeef"),
         "test-model",
-        &Retriever::Bm25
+        &Retriever::Bm25,
+        &query_model("test-model")
     )
     .is_none());
 
@@ -84,7 +91,8 @@ fn try_reuse_rejects_stale_chunk_size() {
         false,
         Some("deadbeef"),
         "test-model",
-        &Retriever::Bm25
+        &Retriever::Bm25,
+        &query_model("test-model")
     )
     .is_none());
 }
@@ -106,7 +114,8 @@ fn try_reuse_rejects_mismatched_model_kind() {
         false,
         Some("deadbeef"),
         "test-model",
-        &Retriever::Bm25
+        &Retriever::Bm25,
+        &query_model("test-model")
     )
     .is_none());
 }
@@ -125,7 +134,8 @@ fn try_reuse_rejects_stale_model() {
         false,
         Some("deadbeef"),
         "test-model",
-        &Retriever::Bm25
+        &Retriever::Bm25,
+        &query_model("test-model")
     )
     .is_some());
     assert!(try_reuse(
@@ -133,7 +143,8 @@ fn try_reuse_rejects_stale_model() {
         false,
         Some("deadbeef"),
         "other-model",
-        &Retriever::Bm25
+        &Retriever::Bm25,
+        &query_model("other-model")
     )
     .is_none());
 }
@@ -154,7 +165,14 @@ fn try_reuse_rejects_another_sparse_retriever() {
         model_id: model_id.to_string(),
     };
     let reuse = |retriever: &Retriever| {
-        try_reuse(dir.path(), false, Some("deadbeef"), "test-model", retriever)
+        try_reuse(
+            dir.path(),
+            false,
+            Some("deadbeef"),
+            "test-model",
+            retriever,
+            &query_model("test-model"),
+        )
     };
     assert!(reuse(&Retriever::Bm25).is_some());
     assert!(reuse(&shimmer("csp-test/shimmer")).is_none());
@@ -186,7 +204,8 @@ fn try_reuse_rejects_a_schema_2_cache() {
         false,
         Some("deadbeef"),
         "test-model",
-        &Retriever::Bm25
+        &Retriever::Bm25,
+        &query_model("test-model")
     )
     .is_none());
     assert!(CspIndex::load_from_disk(dir.path()).is_err());
@@ -292,6 +311,7 @@ fn load_previous_for_incremental_happy_path() {
         &cache_dir,
         DEFAULT_MODEL_NAME,
         &load_retriever(),
+        &query_model(DEFAULT_MODEL_NAME),
         DEFAULT_CONTENT,
     )
     .unwrap();
@@ -368,6 +388,7 @@ fn load_previous_for_incremental_fails_closed() {
                 &cache_dir,
                 DEFAULT_MODEL_NAME,
                 &load_retriever(),
+                &query_model(DEFAULT_MODEL_NAME),
                 DEFAULT_CONTENT
             )
             .is_none(),
@@ -392,6 +413,7 @@ fn load_previous_for_incremental_compares_content_as_a_set() {
         &cache_dir,
         DEFAULT_MODEL_NAME,
         &load_retriever(),
+        &query_model(DEFAULT_MODEL_NAME),
         &duplicated
     )
     .is_none());
@@ -403,6 +425,7 @@ fn load_previous_for_incremental_compares_content_as_a_set() {
         &cache_dir,
         DEFAULT_MODEL_NAME,
         &load_retriever(),
+        &query_model(DEFAULT_MODEL_NAME),
         &duplicated
     )
     .is_some());
@@ -458,6 +481,7 @@ fn load_or_build_reuses_unchanged_files_on_incremental_rebuild() {
         &cache_dir,
         DEFAULT_MODEL_NAME,
         &load_retriever(),
+        &query_model(DEFAULT_MODEL_NAME),
         DEFAULT_CONTENT
     )
     .is_some());
@@ -475,4 +499,24 @@ fn source_fingerprint_changes_when_git_info_exclude_grows() {
     std::fs::write(src.path().join(".git/info/exclude"), "b.ts\n").unwrap();
     let after = source_fingerprint(&src_str, &[ContentType::Code]).unwrap();
     assert_ne!(before, after);
+}
+
+/// The rebuild embeds with the model the caller resolved, not a fresh lookup,
+/// so it can't differ from the model the cache was checked against (#159).
+#[test]
+fn rebuild_embeds_with_the_resolved_query_model() {
+    let src = tempdir().unwrap();
+    std::fs::write(src.path().join("a.ts"), "export const alpha = 1\n").unwrap();
+    let index = CspIndex::from_path_with_models(
+        src.path(),
+        &LoadOptions::default(),
+        None,
+        Retriever::Bm25,
+        make_stub_model(7),
+        "csp-test/resolved-model".to_string(),
+    )
+    .unwrap();
+    assert_eq!(index.model.dim(), 7);
+    assert_eq!(index.semantic_index.dim, 7);
+    assert_eq!(index.model_path, "csp-test/resolved-model");
 }

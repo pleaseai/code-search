@@ -98,7 +98,7 @@ impl Retriever {
 /// The retriever for the sparse model set by `CSP_SPARSE_MODEL_NAME` (default
 /// `minishlab/shimmer`), falling back to BM25 with a warning when it can't be
 /// loaded. A failed load is retried after
-/// [`RETRY_INTERVAL`](crate::indexing::model_cache::RETRY_INTERVAL); until then
+/// five minutes (`model_cache::RETRY_INTERVAL`); until then
 /// lookups return BM25 without warning again.
 pub fn load_retriever() -> Retriever {
     load_retriever_with(&resolve_sparse_model_name(), Instant::now, |name| {
