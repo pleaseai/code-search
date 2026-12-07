@@ -27,7 +27,7 @@
 
 ## Non-goals
 
-- **Custom embedding models / training**: `csp` ships the upstream `potion-code-16M` static model; it is not a platform for arbitrary embedding pipelines.
+- **Custom embedding models / training**: `csp` ships the upstream `blink-code-16M-int8` static model; it is not a platform for arbitrary embedding pipelines.
 - **A general-purpose vector database**: scope is in-process code search for a single repo (local or git URL), not multi-tenant retrieval.
 - **Replacing grep**: grep remains the right tool for exhaustive literal matches; `csp` is the right tool for semantic / symbol / NL queries.
 - **GPU acceleration**: ruled out — CPU-only is a feature, not a limitation to overcome.

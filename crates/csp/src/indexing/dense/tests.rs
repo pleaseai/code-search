@@ -91,17 +91,31 @@ fn load_model_falls_back_to_stub_on_error() {
     assert_eq!(model.dim(), DEFAULT_STUB_DIM); // stub fallback
 }
 
-/// Real Model2Vec load — downloads `minishlab/potion-code-16M-v2` from HF on
+/// Real Model2Vec load — downloads `minishlab/blink-code-16M-int8` from HF on
 /// first run, so it's network-gated and not part of the default suite.
-/// Run with: `cargo test -p csp -- --ignored real_model2vec`.
+/// Run with: `cargo test -p code-search-please -- --ignored real_model2vec`.
 #[test]
-#[ignore = "network: downloads potion-code-16M-v2 from Hugging Face"]
+#[ignore = "network: downloads blink-code-16M-int8 from Hugging Face"]
 fn real_model2vec_loads_and_embeds() {
     let model = load_static(DEFAULT_MODEL_NAME).expect("load real model");
-    assert!(model.dim() > 0);
+    assert_eq!(model.dim(), DEFAULT_STUB_DIM);
     let vecs = model.encode(&["fn main() {}".to_string(), "def main(): pass".to_string()]);
     assert_eq!(vecs.len(), 2);
     assert_eq!(vecs[0].len(), model.dim());
+    assert_ne!(vecs[0], vecs[1]);
+}
+
+/// The default model embeds past 512 tokens (semble#264): two texts that share
+/// a prefix far longer than 512 tokens and differ only after it must embed
+/// differently. potion-code-16M-v2 truncated at 512, which made them equal.
+#[test]
+#[ignore = "network: downloads blink-code-16M-int8 from Hugging Face"]
+fn real_model2vec_embeds_past_512_tokens() {
+    let model = load_static(DEFAULT_MODEL_NAME).expect("load real model");
+    let prefix = "let value = compute(input);\n".repeat(200);
+    let a = format!("{prefix}fn parse_header(bytes: &[u8]) -> Header {{}}");
+    let b = format!("{prefix}async def render_template(request, context): pass");
+    let vecs = model.encode(&[a, b]);
     assert_ne!(vecs[0], vecs[1]);
 }
 
