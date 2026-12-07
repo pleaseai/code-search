@@ -1,0 +1,221 @@
+use super::*;
+use std::fs;
+use tempfile::tempdir;
+
+fn rel_sorted(root: &Path, paths: &[PathBuf]) -> Vec<String> {
+    let mut out: Vec<String> = paths
+        .iter()
+        .map(|p| {
+            p.strip_prefix(root)
+                .unwrap()
+                .to_string_lossy()
+                .replace(std::path::MAIN_SEPARATOR, "/")
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+#[test]
+fn default_ignored_dirs_uses_csp_not_semble() {
+    assert!(DEFAULT_IGNORED_DIRS.contains(&".csp/"));
+    assert!(!DEFAULT_IGNORED_DIRS.contains(&".semble/"));
+    for d in [
+        ".git/",
+        "node_modules/",
+        "dist/",
+        "build/",
+        ".next/",
+        "__pycache__/",
+    ] {
+        assert!(DEFAULT_IGNORED_DIRS.contains(&d));
+    }
+}
+
+#[test]
+fn yields_ts_files_recursively() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("a.ts"), "a").unwrap();
+    fs::create_dir(root.join("sub")).unwrap();
+    fs::write(root.join("sub/b.ts"), "b").unwrap();
+    fs::write(root.join("sub/c.md"), "c").unwrap();
+    fs::create_dir(root.join("sub/nested")).unwrap();
+    fs::write(root.join("sub/nested/d.ts"), "d").unwrap();
+
+    let results = walk_files(root, &[".ts"], &[]);
+    assert_eq!(
+        rel_sorted(root, &results),
+        ["a.ts", "sub/b.ts", "sub/nested/d.ts"]
+    );
+}
+
+#[test]
+fn always_ignores_git_and_node_modules() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("keep.ts"), "k").unwrap();
+    fs::create_dir(root.join(".git")).unwrap();
+    fs::write(root.join(".git/hidden.ts"), "h").unwrap();
+    fs::create_dir(root.join("node_modules")).unwrap();
+    fs::write(root.join("node_modules/pkg.ts"), "p").unwrap();
+
+    let results = walk_files(root, &[".ts"], &[]);
+    assert_eq!(rel_sorted(root, &results), ["keep.ts"]);
+}
+
+#[test]
+fn gitignore_excludes_matching_files() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join(".gitignore"), "*.log\n").unwrap();
+    fs::write(root.join("foo.log"), "foo").unwrap();
+    fs::write(root.join("bar.txt"), "bar").unwrap();
+
+    let results = walk_files(root, &[".log", ".txt"], &[]);
+    assert_eq!(rel_sorted(root, &results), ["bar.txt"]);
+}
+
+#[test]
+fn negation_with_extension_bypasses_extension_filter() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join(".gitignore"), "*.log\n!special.log\n").unwrap();
+    fs::write(root.join("foo.log"), "foo").unwrap();
+    fs::write(root.join("special.log"), "special").unwrap();
+    fs::write(root.join("keep.ts"), "k").unwrap();
+
+    let results = walk_files(root, &[".ts"], &[]);
+    assert_eq!(rel_sorted(root, &results), ["keep.ts", "special.log"]);
+}
+
+#[test]
+fn cspignore_honoured_alongside_gitignore() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join(".gitignore"), "gitignored.ts\n").unwrap();
+    fs::write(root.join(".cspignore"), "cspignored.ts\n").unwrap();
+    fs::write(root.join("keep.ts"), "k").unwrap();
+    fs::write(root.join("gitignored.ts"), "g").unwrap();
+    fs::write(root.join("cspignored.ts"), "c").unwrap();
+
+    let results = walk_files(root, &[".ts"], &[]);
+    assert_eq!(rel_sorted(root, &results), ["keep.ts"]);
+}
+
+#[test]
+fn respects_nested_gitignore() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("top.ts"), "t").unwrap();
+    fs::create_dir(root.join("sub")).unwrap();
+    fs::write(root.join("sub/.gitignore"), "skip.ts\n").unwrap();
+    fs::write(root.join("sub/skip.ts"), "s").unwrap();
+    fs::write(root.join("sub/keep.ts"), "k").unwrap();
+
+    let results = walk_files(root, &[".ts"], &[]);
+    assert_eq!(rel_sorted(root, &results), ["sub/keep.ts", "top.ts"]);
+}
+
+#[test]
+fn honours_extra_ignore_arg() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("foo.ts"), "f").unwrap();
+    fs::write(root.join("bar.ts"), "b").unwrap();
+
+    let results = walk_files(root, &[".ts"], &["foo.ts"]);
+    assert_eq!(rel_sorted(root, &results), ["bar.ts"]);
+}
+
+#[test]
+fn filters_by_extension_case_insensitive() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("a.TS"), "a").unwrap();
+    fs::write(root.join("b.ts"), "b").unwrap();
+    fs::write(root.join("c.md"), "c").unwrap();
+
+    let results = walk_files(root, &[".ts"], &[]);
+    assert_eq!(rel_sorted(root, &results), ["a.TS", "b.ts"]);
+}
+
+// --- load_ignore_for_dir / is_ignored ---
+
+#[test]
+fn load_returns_none_without_ignore_files() {
+    let dir = tempdir().unwrap();
+    assert!(load_ignore_for_dir(dir.path()).is_none());
+}
+
+#[test]
+fn load_combines_gitignore_and_cspignore() {
+    let dir = tempdir().unwrap();
+    fs::write(dir.path().join(".gitignore"), "a.ts\n").unwrap();
+    fs::write(dir.path().join(".cspignore"), "b.ts\n").unwrap();
+    let spec = load_ignore_for_dir(dir.path()).unwrap();
+    let pats: Vec<&str> = spec.patterns.iter().map(|p| p.pattern.as_str()).collect();
+    assert_eq!(pats, ["a.ts", "b.ts"]);
+}
+
+#[test]
+fn load_skips_blanks_and_comments() {
+    let dir = tempdir().unwrap();
+    fs::write(dir.path().join(".gitignore"), "# comment\n\n*.log\n").unwrap();
+    let spec = load_ignore_for_dir(dir.path()).unwrap();
+    assert_eq!(spec.patterns.len(), 1);
+    assert_eq!(spec.patterns[0].pattern, "*.log");
+}
+
+#[test]
+fn is_ignored_found_for_negation_with_extension() {
+    let dir = tempdir().unwrap();
+    fs::write(dir.path().join(".gitignore"), "*.log\n!special.log\n").unwrap();
+    let spec = load_ignore_for_dir(dir.path()).unwrap();
+    let check = is_ignored(&dir.path().join("special.log"), false, &[&spec]);
+    assert!(!check.ignored);
+    assert!(check.found);
+    assert!(spec.has_negated_ext_pattern);
+}
+
+#[test]
+fn is_ignored_no_found_for_negation_without_extension() {
+    let dir = tempdir().unwrap();
+    fs::write(dir.path().join(".gitignore"), "vendor/\n!vendor/keep/\n").unwrap();
+    let spec = load_ignore_for_dir(dir.path()).unwrap();
+    let check = is_ignored(&dir.path().join("vendor/keep"), true, &[&spec]);
+    assert!(!check.found);
+    assert!(!spec.has_negated_ext_pattern);
+}
+
+#[test]
+fn is_ignored_true_when_pattern_matches() {
+    let dir = tempdir().unwrap();
+    fs::write(dir.path().join(".gitignore"), "*.log\n").unwrap();
+    let spec = load_ignore_for_dir(dir.path()).unwrap();
+    let check = is_ignored(&dir.path().join("foo.log"), false, &[&spec]);
+    assert!(check.ignored);
+}
+
+#[test]
+fn has_negated_ext_pattern_false_without_negations() {
+    let dir = tempdir().unwrap();
+    fs::write(dir.path().join(".gitignore"), "*.log\n*.tmp\n").unwrap();
+    let spec = load_ignore_for_dir(dir.path()).unwrap();
+    assert!(!spec.has_negated_ext_pattern);
+}
+
+#[test]
+fn preserves_outer_ignored_state_across_specs() {
+    let outer = tempdir().unwrap();
+    fs::write(outer.path().join(".gitignore"), "*.log\n").unwrap();
+    let outer_spec = load_ignore_for_dir(outer.path()).unwrap();
+
+    let sub = outer.path().join("sub");
+    fs::create_dir(&sub).unwrap();
+    fs::write(sub.join(".gitignore"), "*.tmp\n").unwrap();
+    let inner_spec = load_ignore_for_dir(&sub).unwrap();
+
+    let check = is_ignored(&sub.join("foo.log"), false, &[&outer_spec, &inner_spec]);
+    assert!(check.ignored);
+}
