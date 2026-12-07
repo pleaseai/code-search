@@ -24,6 +24,10 @@ authors = ["csp maintainers"]
 # itself (behind the default-on `cli` feature), so it doesn't consume this key.
 csp = { path = "crates/csp", package = "code-search-please", default-features = false }
 model2vec-rs = "0.6"   # Phase 3 — dense embeddings (official MinishLab port)
+# Shimmer learned sparse model (#142): hub download + CSR codes. Both are already
+# in the tree through model2vec-rs; the features match its own so no new crates build.
+hf-hub = { version = "0.4", default-features = false, features = ["ureq"] }
+safetensors = "0.5"
 tree-sitter = "0.26"   # Phase 2 — AST chunking
 ignore = "0.4"         # Phase 3 — .gitignore / .cspignore file walking
 rmcp = { version = "1.7", features = ["server", "macros", "transport-io"] }  # Phase 6 — MCP server

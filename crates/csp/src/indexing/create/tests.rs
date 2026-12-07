@@ -1,12 +1,25 @@
 use super::*;
 use crate::indexing::dense::make_stub_model;
-use crate::tokens::tokenize;
+use crate::indexing::sparse::Bm25Index;
+use crate::indexing::sparse_index::tests::identity_model;
 use tempfile::tempdir;
+
+/// These tests pin the BM25 retriever: they assert term-level scores, which
+/// need no model download. The Shimmer path is covered at the end.
+static BM25: Retriever = Retriever::Bm25;
 
 fn opts(model: &Model, display_root: Option<PathBuf>) -> CreateIndexOptions<'_> {
     CreateIndexOptions {
         display_root,
+        retriever: Some(&BM25),
         ..CreateIndexOptions::new(model)
+    }
+}
+
+fn bm25(index: &LexicalIndex) -> &Bm25Index {
+    match index {
+        LexicalIndex::Bm25(index) => index,
+        LexicalIndex::Shimmer(_) => panic!("expected the BM25 retriever"),
     }
 }
 
@@ -29,7 +42,7 @@ fn builds_indexes_for_small_ts_file() {
     assert!(!result.chunks.is_empty());
     assert_eq!(result.chunks[0].file_path, "sample.ts");
     assert_eq!(result.semantic_index.vectors.len(), result.chunks.len());
-    assert_eq!(result.bm25_index.num_docs(), result.chunks.len());
+    assert_eq!(result.sparse_index.num_docs(), result.chunks.len());
 }
 
 #[test]
@@ -48,6 +61,7 @@ fn respects_extensions_override() {
     let model = make_stub_model(4);
     let options = CreateIndexOptions {
         model: &model,
+        retriever: Some(&BM25),
         extensions: Some(vec![".txt".to_string()]),
         content: Some(vec![ContentType::Docs]),
         display_root: Some(dir.path().to_path_buf()),
@@ -170,13 +184,13 @@ fn into_previous(result: CreateIndexResult) -> PreviousIndex {
         result.chunks,
         result.semantic_index.vectors,
         result.files,
-        result.bm25_index,
+        result.sparse_index,
     )
     .unwrap()
 }
 
-fn score_sum(index: &Bm25Index, query: &str) -> f32 {
-    index.get_scores(&tokenize(query), None).iter().sum()
+fn score_sum(index: &LexicalIndex, query: &str) -> f32 {
+    index.get_scores(query, None).iter().sum()
 }
 
 #[test]
@@ -265,10 +279,10 @@ fn incremental_reindex_reuses_updates_and_prunes() {
     assert!(after.files.contains_key("d.ts"));
     assert_eq!(after.files["emptying.ts"].count, 0);
 
-    assert_eq!(score_sum(&after.bm25_index, "unique_gone"), 0.0);
-    assert_eq!(score_sum(&after.bm25_index, "becomes_empty"), 0.0);
-    assert!(score_sum(&after.bm25_index, "brand_new_term") > 0.0);
-    assert!(score_sum(&after.bm25_index, "changed_value") > 0.0);
+    assert_eq!(score_sum(&after.sparse_index, "unique_gone"), 0.0);
+    assert_eq!(score_sum(&after.sparse_index, "becomes_empty"), 0.0);
+    assert!(score_sum(&after.sparse_index, "brand_new_term") > 0.0);
+    assert!(score_sum(&after.sparse_index, "changed_value") > 0.0);
 
     let mut expected_ids: Vec<String> = after
         .files
@@ -276,10 +290,10 @@ fn incremental_reindex_reuses_updates_and_prunes() {
         .flat_map(|(path, entry)| (0..entry.count).map(move |slot| make_chunk_id(path, slot)))
         .collect();
     expected_ids.sort();
-    let mut doc_order = after.bm25_index.doc_order().to_vec();
+    let mut doc_order = after.sparse_index.doc_order().to_vec();
     doc_order.sort();
     assert_eq!(doc_order, expected_ids);
-    assert_eq!(after.bm25_index.corpus_size(), after.chunks.len());
+    assert_eq!(bm25(&after.sparse_index).corpus_size(), after.chunks.len());
     assert_eq!(after.semantic_index.vectors.len(), after.chunks.len());
     // The rebuilt index is itself a valid seed for the next incremental pass.
     into_previous(after);
@@ -333,7 +347,10 @@ fn colliding_lossy_paths_skip_the_duplicate_instead_of_aborting() {
     let model = make_stub_model(4);
     let result = create_index_from_path(&root, &opts(&model, Some(root.clone())), None).unwrap();
     assert_eq!(result.files.len(), 1);
-    assert_eq!(result.bm25_index.corpus_size(), result.chunks.len());
+    assert_eq!(
+        bm25(&result.sparse_index).corpus_size(),
+        result.chunks.len()
+    );
     into_previous(result);
 }
 
@@ -381,7 +398,7 @@ fn build_with_workers(
 }
 
 /// Assert two builds are identical: chunks (order + content), vectors,
-/// manifest, BM25 doc order, the persisted `bm25.json`, and query scores.
+/// manifest, sparse doc order, the persisted sparse index, and query scores.
 fn assert_same_index(serial: &CreateIndexResult, parallel: &CreateIndexResult) {
     assert_eq!(serial.chunks, parallel.chunks);
     assert_eq!(
@@ -390,15 +407,16 @@ fn assert_same_index(serial: &CreateIndexResult, parallel: &CreateIndexResult) {
     );
     assert_eq!(serial.files, parallel.files);
     assert_eq!(
-        serial.bm25_index.doc_order(),
-        parallel.bm25_index.doc_order()
+        serial.sparse_index.doc_order(),
+        parallel.sparse_index.doc_order()
     );
     let (a, b) = (tempdir().unwrap(), tempdir().unwrap());
-    serial.bm25_index.save(a.path()).unwrap();
-    parallel.bm25_index.save(b.path()).unwrap();
+    serial.sparse_index.save(a.path()).unwrap();
+    parallel.sparse_index.save(b.path()).unwrap();
+    let file = LexicalIndex::file_name(serial.sparse_index.kind());
     assert_eq!(
-        std::fs::read(a.path().join("bm25.json")).unwrap(),
-        std::fs::read(b.path().join("bm25.json")).unwrap()
+        std::fs::read(a.path().join(file)).unwrap(),
+        std::fs::read(b.path().join(file)).unwrap()
     );
     for query in [
         "handler7 input",
@@ -407,8 +425,8 @@ fn assert_same_index(serial: &CreateIndexResult, parallel: &CreateIndexResult) {
         "RenderView",
     ] {
         assert_eq!(
-            serial.bm25_index.get_scores(&tokenize(query), None),
-            parallel.bm25_index.get_scores(&tokenize(query), None),
+            serial.sparse_index.get_scores(query, None),
+            parallel.sparse_index.get_scores(query, None),
             "{query}"
         );
     }
@@ -439,7 +457,7 @@ fn parallel_incremental_rebuild_matches_serial() {
             seed.chunks.clone(),
             seed.semantic_index.vectors.clone(),
             seed.files.clone(),
-            seed.bm25_index.clone(),
+            seed.sparse_index.clone(),
         )
         .unwrap()
     };
@@ -472,4 +490,75 @@ fn parse_index_workers_accepts_only_positive_integers() {
     assert_eq!(parse_index_workers(Some("0")), None);
     assert_eq!(parse_index_workers(Some("-2")), None);
     assert_eq!(parse_index_workers(Some("many")), None);
+}
+
+/// An incremental rebuild through Shimmer's strict `set_doc_order`: changed,
+/// added, and deleted files leave a document order that lists every chunk once.
+#[test]
+fn shimmer_incremental_rebuild_keeps_a_strict_doc_order() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().to_path_buf();
+    write_files(
+        &root,
+        &[
+            ("keep.ts", "export const keep = 1\n"),
+            ("change.ts", "export const change = 1\n"),
+            ("gone.ts", "export const gone = 1\n"),
+        ],
+    );
+    let model = make_stub_model(4);
+    let shimmer = Retriever::Shimmer {
+        model: identity_model(),
+        model_id: "csp-test/identity".into(),
+    };
+    let options = CreateIndexOptions {
+        retriever: Some(&shimmer),
+        ..opts(&model, Some(root.clone()))
+    };
+    let before = create_index_from_path(&root, &options, None).unwrap();
+    assert_eq!(before.sparse_index.kind(), "shimmer");
+
+    write_files(
+        &root,
+        &[
+            (
+                "change.ts",
+                "export const change = 2\nexport const more = 3\n",
+            ),
+            ("added.ts", "export const added = 1\n"),
+        ],
+    );
+    std::fs::remove_file(root.join("gone.ts")).unwrap();
+    let after = create_index_from_path(&root, &options, Some(into_previous(before))).unwrap();
+    let expected: Vec<String> = after
+        .files
+        .iter()
+        .flat_map(|(path, entry)| {
+            (0..entry.count).map(move |slot| (entry.start + slot, make_chunk_id(path, slot)))
+        })
+        .collect::<std::collections::BTreeMap<_, _>>()
+        .into_values()
+        .collect();
+    assert_eq!(after.sparse_index.doc_order(), expected.as_slice());
+}
+
+/// A previous index built by another retriever is not reused.
+#[test]
+fn previous_index_of_another_retriever_is_discarded() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().to_path_buf();
+    write_files(&root, &[("a.ts", "export const a = 1\n")]);
+    let model = make_stub_model(4);
+    let before = create_index_from_path(&root, &opts(&model, Some(root.clone())), None).unwrap();
+    let shimmer = Retriever::Shimmer {
+        model: identity_model(),
+        model_id: "csp-test/identity".into(),
+    };
+    let options = CreateIndexOptions {
+        retriever: Some(&shimmer),
+        ..opts(&model, Some(root.clone()))
+    };
+    let after = create_index_from_path(&root, &options, Some(into_previous(before))).unwrap();
+    assert_eq!(after.sparse_index.kind(), "shimmer");
+    assert_eq!(after.sparse_index.num_docs(), after.chunks.len());
 }

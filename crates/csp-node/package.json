@@ -15,7 +15,7 @@
     "code-search",
     "hybrid-search",
     "semantic-search",
-    "bm25",
+    "sparse",
     "embeddings",
     "agent",
     "rag",

@@ -46,7 +46,7 @@ export interface IndexStats {
   /** language → chunk count. */
   languages: Record<string, number>
 }
-/** Hybrid (dense + BM25) code-search index. */
+/** Hybrid (dense + learned sparse) code-search index. */
 export class CspIndex {
   /** Build an index from a local directory. Runs on a worker thread. */
   static fromPath(path: string, options?: LoadOptions | undefined | null): Promise<CspIndex>

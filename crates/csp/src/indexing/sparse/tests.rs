@@ -21,42 +21,42 @@ fn query(tokens: &[&str]) -> Vec<String> {
     tokens.iter().map(|s| s.to_string()).collect()
 }
 
-// --- enrich_for_bm25 (mirrors src/indexing/sparse.test.ts) ---
+// --- enrich_for_sparse (mirrors src/indexing/sparse.test.ts) ---
 
 #[test]
 fn enrich_appends_repeated_stem_and_dir_parts() {
     assert_eq!(
-        enrich_for_bm25(&chunk("src/utils/format.ts", "hello world")),
-        "hello world format format src utils"
+        enrich_for_sparse(&chunk("src/utils/format.ts", "hello world")),
+        "hello world format format format src utils"
     );
 }
 
 #[test]
 fn enrich_trims_to_last_3_dir_parts() {
     assert_eq!(
-        enrich_for_bm25(&chunk("a/b/c/d/foo.py", "x")),
-        "x foo foo b c d"
+        enrich_for_sparse(&chunk("a/b/c/d/foo.py", "x")),
+        "x foo foo foo b c d"
     );
 }
 
 #[test]
 fn enrich_handles_top_level_file() {
-    assert_eq!(enrich_for_bm25(&chunk("foo.py", "x")), "x foo foo ");
+    assert_eq!(enrich_for_sparse(&chunk("foo.py", "x")), "x foo foo foo ");
 }
 
 #[test]
 fn enrich_drops_dot_segments() {
     assert_eq!(
-        enrich_for_bm25(&chunk("./a/b/foo.ts", "x")),
-        "x foo foo a b"
+        enrich_for_sparse(&chunk("./a/b/foo.ts", "x")),
+        "x foo foo foo a b"
     );
 }
 
 #[test]
 fn enrich_normalizes_backslashes() {
     assert_eq!(
-        enrich_for_bm25(&chunk("src\\utils\\format.ts", "hello world")),
-        "hello world format format src utils"
+        enrich_for_sparse(&chunk("src\\utils\\format.ts", "hello world")),
+        "hello world format format format src utils"
     );
 }
 

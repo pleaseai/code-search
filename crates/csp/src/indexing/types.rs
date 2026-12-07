@@ -8,10 +8,10 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::indexing::sparse::Bm25Index;
+use crate::indexing::lexical::LexicalIndex;
 use crate::types::Chunk;
 
-/// Stable BM25 document id for a file chunk: `"{indexed_path}:{slot}"`.
+/// Stable sparse-index document id for a file chunk: `"{indexed_path}:{slot}"`.
 pub fn make_chunk_id(indexed_path: &str, slot: usize) -> String {
     format!("{indexed_path}:{slot}")
 }
@@ -46,21 +46,21 @@ pub struct PreviousIndex {
     /// L2-normalised rows, aligned with `chunks`.
     pub vectors: Vec<Vec<f32>>,
     pub files: FileManifest,
-    pub bm25_index: Bm25Index,
+    pub sparse_index: LexicalIndex,
 }
 
 impl PreviousIndex {
     /// Assemble a `PreviousIndex`, verifying that chunks, vectors, the file
-    /// manifest, and the BM25 document order all describe the same layout
+    /// manifest, and the sparse document order all describe the same layout
     /// (mirrors the alignment checks in upstream `load_previous_for_incremental`).
     pub fn try_new(
         chunks: Vec<Chunk>,
         vectors: Vec<Vec<f32>>,
         files: FileManifest,
-        bm25_index: Bm25Index,
+        sparse_index: LexicalIndex,
     ) -> Result<Self, String> {
         let chunk_count = chunks.len();
-        if chunk_count != vectors.len() || chunk_count != bm25_index.doc_order().len() {
+        if chunk_count != vectors.len() || chunk_count != sparse_index.doc_order().len() {
             return Err("Persisted index components have inconsistent document counts".into());
         }
         if files.is_empty() {
@@ -96,15 +96,15 @@ impl PreviousIndex {
         if next_start != chunk_count {
             return Err("File manifest does not cover every chunk".into());
         }
-        if bm25_index.doc_order() != expected_ids.as_slice() {
-            return Err("BM25 document order does not match the file manifest".into());
+        if sparse_index.doc_order() != expected_ids.as_slice() {
+            return Err("Sparse document order does not match the file manifest".into());
         }
 
         Ok(Self {
             chunks,
             vectors,
             files,
-            bm25_index,
+            sparse_index,
         })
     }
 }

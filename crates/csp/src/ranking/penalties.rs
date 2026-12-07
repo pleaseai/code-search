@@ -23,8 +23,8 @@ pub const MILD_PENALTY: f64 = 0.7;
 /// Maximum chunks from the same file before a saturation penalty applies.
 pub const FILE_SATURATION_THRESHOLD: usize = 1;
 /// Multiplicative penalty per extra chunk from the same file beyond the
-/// threshold.
-pub const FILE_SATURATION_DECAY: f64 = 0.5;
+/// threshold (0.5 before upstream #341).
+pub const FILE_SATURATION_DECAY: f64 = 0.3;
 
 /// Filenames that are re-export barrels or package-level metadata.
 const REEXPORT_FILENAMES: [&str; 2] = ["__init__.py", "package-info.java"];

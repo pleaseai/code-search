@@ -1,6 +1,6 @@
 //! Hybrid search pipeline. Port of semble `search.py`.
 //!
-//! semantic + BM25 → per-list RRF (`k=60`) → alpha-weighted combine → optional
+//! semantic + sparse (Shimmer, or the BM25 fallback) → per-list RRF (`k=60`) → alpha-weighted combine → optional
 //! rerank. The rerank stage mirrors the upstream `search.search` order:
 //! multi-chunk file boost (`boost_multi_chunk_files`), then query-type boost
 //! (`apply_query_boost`), then top-k with path penalties + file saturation
@@ -13,7 +13,6 @@ use crate::ranking::boosting::{apply_query_boost, boost_multi_chunk_files};
 use crate::ranking::penalties::rerank_top_k;
 use crate::ranking::weighting::resolve_alpha;
 use crate::ranking::Scores;
-use crate::tokens::tokenize;
 use crate::types::Chunk;
 
 /// Reciprocal Rank Fusion constant.
@@ -42,9 +41,10 @@ pub trait VectorBackend {
     ) -> Vec<Vec<(usize, f64)>>;
 }
 
-/// Sparse backend (parallels `bm25s.BM25`).
+/// Sparse backend (parallels upstream `SparseIndex.get_scores`): one score per
+/// document for a raw query, which the backend encodes or tokenizes itself.
 pub trait SparseBackend {
-    fn get_scores(&self, query_tokens: &[String], weight_mask: Option<&[u8]>) -> Vec<f32>;
+    fn get_scores(&self, query: &str, weight_mask: Option<&[u8]>) -> Vec<f32>;
 }
 
 impl EmbeddingModel for crate::indexing::dense::Model {
@@ -73,9 +73,22 @@ impl VectorBackend for crate::indexing::dense::SelectableBasicBackend {
     }
 }
 
+impl SparseBackend for crate::indexing::lexical::LexicalIndex {
+    fn get_scores(&self, query: &str, weight_mask: Option<&[u8]>) -> Vec<f32> {
+        crate::indexing::lexical::LexicalIndex::get_scores(self, query, weight_mask)
+    }
+}
+
+impl SparseBackend for crate::indexing::sparse_index::SparseIndex {
+    fn get_scores(&self, query: &str, weight_mask: Option<&[u8]>) -> Vec<f32> {
+        crate::indexing::sparse_index::SparseIndex::get_scores(self, query, weight_mask)
+    }
+}
+
 impl SparseBackend for crate::indexing::sparse::Bm25Index {
-    fn get_scores(&self, query_tokens: &[String], weight_mask: Option<&[u8]>) -> Vec<f32> {
-        crate::indexing::sparse::Bm25Index::get_scores(self, query_tokens, weight_mask)
+    fn get_scores(&self, query: &str, weight_mask: Option<&[u8]>) -> Vec<f32> {
+        let tokens = crate::tokens::tokenize(query);
+        crate::indexing::sparse::Bm25Index::get_scores(self, &tokens, weight_mask)
     }
 }
 
@@ -123,20 +136,19 @@ pub fn search_semantic(
         .collect()
 }
 
-/// BM25 search: chunks ranked by score, excluding zero/negative scores.
-pub fn search_bm25(
+/// Sparse search: chunks ranked by sparse score, excluding zero/negative scores.
+pub fn search_sparse(
     query: &str,
-    bm25_index: &impl SparseBackend,
+    sparse_index: &impl SparseBackend,
     chunks: &[Chunk],
     top_k: usize,
     selector: Option<&[u32]>,
 ) -> Vec<(usize, f64)> {
-    let tokens = tokenize(query);
-    if tokens.is_empty() {
+    if query.trim().is_empty() {
         return Vec::new();
     }
     let mask = selector_to_mask(selector, chunks.len());
-    let scores = bm25_index.get_scores(&tokens, mask.as_deref());
+    let scores = sparse_index.get_scores(query, mask.as_deref());
     let mut results = Vec::new();
     for i in sort_top_k(&scores, top_k) {
         let score = scores[i];
@@ -151,7 +163,7 @@ pub fn search_bm25(
 /// Search options.
 #[derive(Debug, Clone, Default)]
 pub struct SearchOptions {
-    /// Semantic weight (`1 - alpha` for BM25); `None` auto-detects by query type.
+    /// Semantic weight (`1 - alpha` for the sparse leg); `None` auto-detects by query type.
     pub alpha: Option<f64>,
     /// Chunk-index selector to filter candidates.
     pub selector: Option<Vec<u32>>,
@@ -159,13 +171,13 @@ pub struct SearchOptions {
     pub rerank: Option<bool>,
 }
 
-/// Hybrid search: alpha-weighted combination of RRF-normalised semantic and BM25
-/// scores, with optional code-tuned reranking.
+/// Hybrid search: alpha-weighted combination of RRF-normalised semantic and
+/// sparse scores, with optional code-tuned reranking.
 pub fn search(
     query: &str,
     model: &impl EmbeddingModel,
     semantic_index: &impl VectorBackend,
-    bm25_index: &impl SparseBackend,
+    sparse_index: &impl SparseBackend,
     chunks: &[Chunk],
     top_k: usize,
     options: &SearchOptions,
@@ -189,20 +201,20 @@ pub fn search(
         semantic_scores.insert(idx, score);
     }
 
-    let mut bm25_scores = Scores::new();
-    for (idx, score) in search_bm25(query, bm25_index, chunks, candidate_count, selector) {
+    let mut sparse_scores = Scores::new();
+    for (idx, score) in search_sparse(query, sparse_index, chunks, candidate_count, selector) {
         if score != 0.0 {
-            bm25_scores.insert(idx, score);
+            sparse_scores.insert(idx, score);
         }
     }
 
     let normalized_semantic = rrf_scores(&semantic_scores);
-    let normalized_bm25 = rrf_scores(&bm25_scores);
+    let normalized_sparse = rrf_scores(&sparse_scores);
 
     // Union, then sort by start_line to counteract hash-iteration nondeterminism.
     let mut seen: HashSet<usize> = HashSet::new();
     let mut union: Vec<usize> = Vec::new();
-    for &idx in normalized_semantic.keys().chain(normalized_bm25.keys()) {
+    for &idx in normalized_semantic.keys().chain(normalized_sparse.keys()) {
         if seen.insert(idx) {
             union.push(idx);
         }
@@ -212,7 +224,7 @@ pub fn search(
     let mut combined = Scores::new();
     for &idx in &union {
         let s = normalized_semantic.get(&idx).copied().unwrap_or(0.0);
-        let b = normalized_bm25.get(&idx).copied().unwrap_or(0.0);
+        let b = normalized_sparse.get(&idx).copied().unwrap_or(0.0);
         combined.insert(idx, alpha_weight * s + (1.0 - alpha_weight) * b);
     }
     // Drop chunks whose fused score is exactly 0.0 before ranking (parity with
@@ -222,7 +234,7 @@ pub fn search(
     let ranked: Vec<(usize, f64)> = if rerank {
         boost_multi_chunk_files(&mut combined, chunks);
         let boosted = apply_query_boost(&combined, query, chunks);
-        // Path penalties apply only when BM25 contributes (alpha_weight < 1.0).
+        // Path penalties apply only when the sparse leg contributes (alpha_weight < 1.0).
         rerank_top_k(&boosted, chunks, top_k, alpha_weight < 1.0)
     } else {
         let mut entries: Vec<(usize, f64)> = combined.iter().map(|(&i, &s)| (i, s)).collect();

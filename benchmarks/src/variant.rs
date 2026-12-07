@@ -5,14 +5,16 @@
 //! index it needs from the checkout ([`Variant::build`]) and answers queries
 //! from it ([`Searcher::search`]). The built-ins below differ only in the
 //! `SearchOptions` knobs csp already exposes (`alpha`, `rerank`), mirroring
-//! semble's `baselines/ablations.py` modes. A variant with its own retriever
-//! (e.g. a learned sparse index replacing BM25, #142) implements [`Variant`]
-//! and registers in [`resolve`]; nothing else in the harness changes.
+//! semble's `baselines/ablations.py` modes, plus `bm25`, which swaps the
+//! Shimmer sparse leg for csp's offline BM25 fallback (#142). A variant with
+//! its own retriever implements [`Variant`] and registers in [`resolve`];
+//! nothing else in the harness changes.
 
 use std::path::Path;
 
 use anyhow::{bail, Result};
 use csp::indexing::index::{CspIndex, LoadOptions, QueryOptions};
+use csp::indexing::lexical::Retriever;
 use csp::search::{search, SearchOptions, SearchResult};
 
 /// A ranking pipeline under evaluation.
@@ -29,6 +31,8 @@ pub trait Variant {
 pub trait Searcher {
     /// Number of indexed chunks (reported per repo).
     fn chunk_count(&self) -> usize;
+    /// Sparse retriever kind the index was built with (`shimmer` or `bm25`).
+    fn retriever(&self) -> &'static str;
     /// Top-`top_k` results for `query`, best first.
     fn search(&self, query: &str, top_k: usize) -> Vec<SearchResult>;
 }
@@ -39,6 +43,8 @@ pub struct CspVariant {
     name: String,
     alpha: Option<f64>,
     rerank: bool,
+    /// Index with the BM25 fallback instead of the Shimmer default.
+    bm25: bool,
 }
 
 impl Variant for CspVariant {
@@ -52,13 +58,23 @@ impl Variant for CspVariant {
             Some(a) => format!("{a} (fixed)"),
         };
         format!(
-            "csp hybrid search, alpha = {alpha}, rerank = {}",
+            "csp hybrid search, sparse = {}, alpha = {alpha}, rerank = {}",
+            if self.bm25 {
+                "BM25 fallback"
+            } else {
+                "Shimmer"
+            },
             if self.rerank { "on" } else { "off" }
         )
     }
 
     fn build(&self, dir: &Path, options: &LoadOptions) -> Result<Box<dyn Searcher>> {
-        let index = CspIndex::from_path(dir, options).map_err(anyhow::Error::msg)?;
+        let index = if self.bm25 {
+            CspIndex::from_path_with_retriever(dir, options, None, Retriever::Bm25)
+        } else {
+            CspIndex::from_path(dir, options)
+        }
+        .map_err(anyhow::Error::msg)?;
         Ok(Box::new(CspSearcher {
             index,
             alpha: self.alpha,
@@ -76,6 +92,10 @@ struct CspSearcher {
 impl Searcher for CspSearcher {
     fn chunk_count(&self) -> usize {
         self.index.chunks.len()
+    }
+
+    fn retriever(&self) -> &'static str {
+        self.index.sparse_index.kind()
     }
 
     fn search(&self, query: &str, top_k: usize) -> Vec<SearchResult> {
@@ -98,7 +118,7 @@ impl Searcher for CspSearcher {
             query,
             &idx.model,
             &idx.semantic_index,
-            &idx.bm25_index,
+            &idx.sparse_index,
             &idx.chunks,
             top_k,
             &SearchOptions {
@@ -115,6 +135,7 @@ fn csp_variant(name: &str, alpha: Option<f64>, rerank: bool) -> Box<dyn Variant>
         name: name.to_string(),
         alpha,
         rerank,
+        bm25: false,
     })
 }
 
@@ -127,6 +148,12 @@ pub fn builtin() -> Vec<Box<dyn Variant>> {
         csp_variant("semantic", Some(1.0), true),
         csp_variant("balanced", Some(0.5), true),
         csp_variant("unranked", None, false),
+        Box::new(CspVariant {
+            name: "bm25".to_string(),
+            alpha: None,
+            rerank: true,
+            bm25: true,
+        }),
     ]
 }
 

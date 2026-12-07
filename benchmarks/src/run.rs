@@ -15,11 +15,13 @@ use csp::indexing::dense::{load_model, Model, DEFAULT_MODEL_NAME};
 use csp::indexing::file_walker::walk_files;
 use csp::indexing::files::{detect_language, get_extensions};
 use csp::indexing::index::{LoadOptions, DEFAULT_CONTENT};
+use csp::indexing::lexical::{load_retriever, BM25};
+use csp::indexing::shimmer::SPARSE_MODEL_ENV;
 use serde::{Deserialize, Serialize};
 
 use crate::data::{RepoSpec, Task};
 use crate::metrics::{ndcg_at_k, target_rank};
-use crate::sync::MODEL_REVISION;
+use crate::sync::{MODEL_REVISION, SPARSE};
 use crate::variant::{Searcher, Variant};
 
 /// Upstream `_DIRECT_TOP_K`: results requested per query.
@@ -64,6 +66,11 @@ pub struct Report {
     pub variant: String,
     pub model: String,
     pub model_revision: String,
+    /// Sparse retriever the index scored with: `bm25`, or the pinned Shimmer
+    /// model as `name@revision`. Absent in results recorded before #142 (BM25).
+    /// Not part of [`check_comparable`]: comparing retrievers is the point.
+    #[serde(default)]
+    pub retriever: String,
     pub annotations: String,
     pub repo_count: usize,
     pub query_count: usize,
@@ -172,6 +179,20 @@ pub fn load_pinned_model(model_dir: &Path) -> Result<LoadOptions> {
     })
 }
 
+/// Point csp's sparse retriever at the pinned Shimmer directory and refuse to
+/// continue on csp's silent BM25 fallback, which would score a different
+/// retriever than the one being measured. Call before any thread starts.
+pub fn load_pinned_sparse_model(model_dir: &Path) -> Result<()> {
+    std::env::set_var(SPARSE_MODEL_ENV, model_dir);
+    if load_retriever().kind() == BM25 {
+        bail!(
+            "could not load the pinned sparse model from {}; refusing to score with the BM25 fallback",
+            model_dir.display()
+        );
+    }
+    Ok(())
+}
+
 /// Resolve every tree-sitter grammar the repo needs before indexing. A grammar
 /// that fails to download makes csp fall back to line chunking, which would
 /// change scores between runs; fail loudly instead.
@@ -211,6 +232,7 @@ pub fn run(
         "Repo", "Language", "Chunks", "Tokens", "index", "NDCG@5", "NDCG@10"
     );
     let mut repos = Vec::new();
+    let mut retrievers = BTreeSet::new();
     for (name, tasks) in groups {
         let spec = &specs[name];
         let dir = spec.benchmark_dir(root);
@@ -220,6 +242,7 @@ pub fn run(
             .build(&dir, options)
             .with_context(|| format!("indexing {name} at {}", dir.display()))?;
         let index_ms = started.elapsed().as_secs_f64() * 1000.0;
+        retrievers.insert(searcher.retriever());
         if verbose {
             eprintln!("\n--- {name} ---");
         }
@@ -240,7 +263,13 @@ pub fn run(
             by_category,
         });
     }
-    Ok(aggregate(variant.name(), repos))
+    let mut report = aggregate(variant.name(), repos);
+    report.retriever = match retrievers.into_iter().collect::<Vec<_>>().as_slice() {
+        [kind] if *kind == BM25 => BM25.to_string(),
+        [_] => SPARSE.label(),
+        kinds => bail!("repos were indexed with different sparse retrievers: {kinds:?}"),
+    };
+    Ok(report)
 }
 
 /// Upstream `_save_results` aggregation: the overall score and each language's
@@ -282,6 +311,7 @@ pub fn aggregate(variant: &str, repos: Vec<RepoResult>) -> Report {
         variant: variant.to_string(),
         model: DEFAULT_MODEL_NAME.to_string(),
         model_revision: MODEL_REVISION.to_string(),
+        retriever: String::new(),
         annotations: ANNOTATIONS_SOURCE.to_string(),
         repo_count: repos.len(),
         query_count: repos.iter().map(|r| r.queries).sum(),

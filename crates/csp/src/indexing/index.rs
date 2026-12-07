@@ -1,26 +1,25 @@
-//! `CspIndex` — the hybrid (dense + BM25) search orchestrator. Port of semble
+//! `CspIndex` — the hybrid (dense + sparse) search orchestrator. Port of semble
 //! `index/index.py`.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::process::Command;
 
-use serde::{Deserialize, Serialize};
-
 use crate::chunking::source::DESIRED_CHUNK_LENGTH_CHARS;
 use crate::indexing::cache::sha256_hex;
 use crate::indexing::create::{create_index_from_path, CreateIndexOptions};
 use crate::indexing::dense::{load_model, make_stub_model, Model, SelectableBasicBackend};
 use crate::indexing::file_sizes::{read_file_chars, FileSizes};
-use crate::indexing::sparse::Bm25Index;
+use crate::indexing::lexical::{load_retriever, retriever_for_manifest, LexicalIndex, Retriever};
 use crate::indexing::types::{FileManifest, PreviousIndex};
 use crate::search::{search as run_search, SearchOptions as RunSearchOptions, SearchResult};
 use crate::types::{chunk_from_dict, chunk_to_dict, Chunk, ChunkDict, ContentType, IndexStats};
 
 /// On-disk index schema version. Bump when the persisted layout changes so
-/// older caches are rebuilt rather than misread (v2: per-file `files` manifest
-/// + id-keyed `bm25.json`, upstream #225).
-pub const INDEX_SCHEMA_VERSION: u32 = 2;
+/// older caches are rebuilt rather than misread. v2: per-file `files` manifest
+/// and id-keyed `bm25.json` (upstream #225). v3: Shimmer `sparse_index.bin` or
+/// the BM25 fallback, recorded as `retriever` / `sparseModelId` (upstream #341).
+pub const INDEX_SCHEMA_VERSION: u32 = 3;
 
 /// Default content selection (code-only).
 pub const DEFAULT_CONTENT: &[ContentType] = &[ContentType::Code];
@@ -28,28 +27,8 @@ pub const DEFAULT_CONTENT: &[ContentType] = &[ContentType::Code];
 /// Default result count when `top_k` is omitted.
 const DEFAULT_TOP_K: usize = 5;
 
-/// Persisted index manifest tying the on-disk artifacts together.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct IndexManifest {
-    pub schema_version: u32,
-    pub content_hash: String,
-    pub source_id: Option<String>,
-    pub content: Vec<ContentType>,
-    pub model_id: String,
-    /// Runtime model implementation used to build vectors (`static` or `stub`).
-    /// Absent in legacy manifests, which are conservatively treated as stale.
-    pub model_kind: Option<String>,
-    /// Target chunk length the index was built with. Changing it alters every
-    /// chunk boundary, so a cache built with a different value must be rebuilt
-    /// (mirrors semble `_metadata_matches`). `None` = built before this field
-    /// existed → treated as a mismatch.
-    pub chunk_size: Option<u32>,
-    /// Per-file content hash + chunk range, used for incremental reindexing
-    /// (mirrors upstream metadata `files`; hash-keyed instead of `mtime_ns`).
-    #[serde(default)]
-    pub files: FileManifest,
-}
+mod manifest;
+pub use manifest::{parse_manifest, IndexManifest};
 
 /// Query options for [`CspIndex::search`] / [`CspIndex::find_related`].
 #[derive(Debug, Clone, Default)]
@@ -69,7 +48,9 @@ pub struct LoadOptions {
 /// Fully built index state.
 pub struct CspIndexState {
     pub model: Model,
-    pub bm25_index: Bm25Index,
+    pub sparse_index: LexicalIndex,
+    /// Sparse model of a Shimmer `sparse_index` (`None` for BM25).
+    pub sparse_model_id: Option<String>,
     pub semantic_index: SelectableBasicBackend,
     pub chunks: Vec<Chunk>,
     pub model_path: String,
@@ -79,11 +60,14 @@ pub struct CspIndexState {
     pub files: FileManifest,
 }
 
-/// Hybrid (dense + BM25) code search index.
+/// Hybrid (dense + sparse) code search index.
 #[derive(Debug)]
 pub struct CspIndex {
     pub model: Model,
-    pub bm25_index: Bm25Index,
+    /// The lexical leg: Shimmer, or the BM25 offline fallback.
+    pub sparse_index: LexicalIndex,
+    /// Sparse model of a Shimmer `sparse_index` (`None` for BM25).
+    pub sparse_model_id: Option<String>,
     pub semantic_index: SelectableBasicBackend,
     pub chunks: Vec<Chunk>,
     pub model_path: String,
@@ -107,7 +91,8 @@ impl CspIndex {
     pub fn new(state: CspIndexState) -> Self {
         Self {
             model: state.model,
-            bm25_index: state.bm25_index,
+            sparse_index: state.sparse_index,
+            sparse_model_id: state.sparse_model_id,
             semantic_index: state.semantic_index,
             chunks: state.chunks,
             model_path: state.model_path,
@@ -132,6 +117,18 @@ impl CspIndex {
         options: &LoadOptions,
         previous: Option<PreviousIndex>,
     ) -> Result<Self, String> {
+        Self::from_path_with_retriever(path, options, previous, load_retriever())
+    }
+
+    /// [`from_path_with_previous`](Self::from_path_with_previous) with an
+    /// explicit sparse retriever instead of the one `CSP_SPARSE_MODEL_NAME`
+    /// resolves to (e.g. to force the BM25 fallback).
+    pub fn from_path_with_retriever(
+        path: &Path,
+        options: &LoadOptions,
+        previous: Option<PreviousIndex>,
+        retriever: Retriever,
+    ) -> Result<Self, String> {
         let meta = std::fs::metadata(path)
             .map_err(|_| format!("Path does not exist: {}", path.display()))?;
         if !meta.is_dir() {
@@ -145,6 +142,7 @@ impl CspIndex {
             path,
             &CreateIndexOptions {
                 model: &model,
+                retriever: Some(&retriever),
                 extensions: None,
                 content: Some(content.clone()),
                 display_root: Some(path.to_path_buf()),
@@ -159,7 +157,8 @@ impl CspIndex {
         let root = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
         let mut index = Self::new(CspIndexState {
             model,
-            bm25_index: result.bm25_index,
+            sparse_index: result.sparse_index,
+            sparse_model_id: retriever.model_id().map(str::to_string),
             semantic_index: result.semantic_index,
             chunks: result.chunks,
             model_path,
@@ -197,7 +196,8 @@ impl CspIndex {
         // (the temp checkout is removed when `dir` drops).
         let mut rerooted = Self::new(CspIndexState {
             model: index.model,
-            bm25_index: index.bm25_index,
+            sparse_index: index.sparse_index,
+            sparse_model_id: index.sparse_model_id,
             semantic_index: index.semantic_index,
             chunks: index.chunks,
             model_path: index.model_path,
@@ -245,7 +245,7 @@ impl CspIndex {
             query,
             &self.model,
             &self.semantic_index,
-            &self.bm25_index,
+            &self.sparse_index,
             &self.chunks,
             top_k,
             &RunSearchOptions {
@@ -335,8 +335,8 @@ impl CspIndex {
         Some(indices)
     }
 
-    /// Persist the index to `dir` (chunks.json / bm25.json / vectors.bin /
-    /// args.json / manifest.json). `content_hash` overrides the manifest hash.
+    /// Persist the index to `dir` (chunks.json / sparse_index.bin or bm25.json /
+    /// vectors.bin / args.json / manifest.json). `content_hash` overrides the manifest hash.
     pub fn save(&self, dir: &Path, content_hash: Option<&str>) -> Result<(), String> {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
 
@@ -344,7 +344,7 @@ impl CspIndex {
         let chunks_json = serde_json::to_string(&serialized).map_err(|e| e.to_string())?;
         std::fs::write(dir.join("chunks.json"), &chunks_json).map_err(|e| e.to_string())?;
 
-        self.bm25_index.save(dir).map_err(|e| e.to_string())?;
+        self.sparse_index.save(dir).map_err(|e| e.to_string())?;
         self.semantic_index.save(dir).map_err(|e| e.to_string())?;
 
         let manifest = IndexManifest {
@@ -357,6 +357,8 @@ impl CspIndex {
             model_id: self.model_path.clone(),
             model_kind: Some(self.model.kind().to_string()),
             chunk_size: Some(DESIRED_CHUNK_LENGTH_CHARS as u32),
+            retriever: Some(self.sparse_index.kind().to_string()),
+            sparse_model_id: self.sparse_model_id.clone(),
             files: self.files.clone(),
         };
         let manifest_json = serde_json::to_string(&manifest).map_err(|e| e.to_string())?;
@@ -368,18 +370,10 @@ impl CspIndex {
         if !dir.exists() {
             return Err(format!("Index not found: {}", dir.display()));
         }
-        for name in [
-            "manifest.json",
-            "chunks.json",
-            "bm25.json",
-            "vectors.bin",
-            "args.json",
-        ] {
-            if !dir.join(name).exists() {
-                return Err(format!("Missing: {}", dir.join(name).display()));
-            }
+        let missing = |name: &str| format!("Missing: {}", dir.join(name).display());
+        if !dir.join("manifest.json").exists() {
+            return Err(missing("manifest.json"));
         }
-
         let raw = std::fs::read_to_string(dir.join("manifest.json")).map_err(|e| e.to_string())?;
         let value: serde_json::Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
         let version = value
@@ -392,11 +386,23 @@ impl CspIndex {
             ));
         }
         let manifest = parse_manifest(&value)?;
+        let kind = manifest.retriever.as_deref().unwrap_or("undefined");
+        for name in [
+            "chunks.json",
+            LexicalIndex::file_name(kind),
+            "vectors.bin",
+            "args.json",
+        ] {
+            if !dir.join(name).exists() {
+                return Err(missing(name));
+            }
+        }
 
+        let retriever = retriever_for_manifest(kind, manifest.sparse_model_id.as_deref())?;
         let chunks = read_chunks(dir)?;
-        let bm25_index = Bm25Index::load(dir).map_err(|e| e.to_string())?;
+        let sparse_index = LexicalIndex::load(dir, &retriever).map_err(|e| e.to_string())?;
         let semantic_index = SelectableBasicBackend::load(dir)?;
-        if chunks.len() != bm25_index.num_docs() || chunks.len() != semantic_index.vectors.len() {
+        if chunks.len() != sparse_index.num_docs() || chunks.len() != semantic_index.vectors.len() {
             return Err("Persisted index components have inconsistent document counts".to_string());
         }
 
@@ -410,7 +416,8 @@ impl CspIndex {
 
         let mut index = Self::new(CspIndexState {
             model,
-            bm25_index,
+            sparse_index,
+            sparse_model_id: retriever.model_id().map(str::to_string),
             semantic_index,
             chunks,
             model_path,
@@ -494,86 +501,6 @@ fn clone_shallow(url: &str, dir: &Path, git_ref: Option<&str>) -> Result<(), Str
         return Err(format!("git clone failed for {url}: {detail}"));
     }
     Ok(())
-}
-
-/// Parse and validate a persisted manifest (an on-disk trust boundary).
-pub fn parse_manifest(raw: &serde_json::Value) -> Result<IndexManifest, String> {
-    let obj = raw.as_object().ok_or("Invalid manifest: not an object")?;
-
-    let schema_version = obj
-        .get("schemaVersion")
-        .and_then(serde_json::Value::as_u64)
-        .ok_or("Invalid manifest: schemaVersion must be a number")?;
-    let content_hash = obj
-        .get("contentHash")
-        .and_then(serde_json::Value::as_str)
-        .ok_or("Invalid manifest: contentHash must be a string")?
-        .to_string();
-    let source_id = match obj.get("sourceId") {
-        None | Some(serde_json::Value::Null) => None,
-        Some(serde_json::Value::String(s)) => Some(s.clone()),
-        Some(_) => return Err("Invalid manifest: sourceId must be a string or null".to_string()),
-    };
-    let model_id = obj
-        .get("modelId")
-        .and_then(serde_json::Value::as_str)
-        .ok_or("Invalid manifest: modelId must be a string")?
-        .to_string();
-    let model_kind = match obj.get("modelKind") {
-        None | Some(serde_json::Value::Null) => None,
-        Some(serde_json::Value::String(kind)) if matches!(kind.as_str(), "static" | "stub") => {
-            Some(kind.clone())
-        }
-        Some(_) => {
-            return Err("Invalid manifest: modelKind must be 'static', 'stub', or null".to_string())
-        }
-    };
-    // Absent/null = built before the field existed → None (treated as a cache
-    // mismatch by `try_reuse`). A present-but-non-numeric value is malformed.
-    let chunk_size = obj
-        .get("chunkSize")
-        .filter(|v| !v.is_null())
-        .map(|v| {
-            v.as_u64()
-                .and_then(|n| u32::try_from(n).ok())
-                .ok_or("Invalid manifest: chunkSize must be a u32")
-        })
-        .transpose()?;
-    let content_arr = obj
-        .get("content")
-        .and_then(serde_json::Value::as_array)
-        .ok_or("Invalid manifest: content must be an array of ContentType")?;
-    let mut content = Vec::with_capacity(content_arr.len());
-    for item in content_arr {
-        let parsed: ContentType = serde_json::from_value(item.clone())
-            .map_err(|_| "Invalid manifest: content must be an array of ContentType".to_string())?;
-        content.push(parsed);
-    }
-
-    let files = parse_file_manifest(obj.get("files"))?;
-
-    Ok(IndexManifest {
-        schema_version: u32::try_from(schema_version)
-            .map_err(|_| "Invalid manifest: schemaVersion out of range")?,
-        content_hash,
-        source_id,
-        content,
-        model_id,
-        model_kind,
-        chunk_size,
-        files,
-    })
-}
-
-/// Parse the per-file manifest. Absent/null → empty (a manifest without one
-/// cannot seed an incremental rebuild); malformed → error. Deserialised through
-/// `FileManifest`'s derive, the same one `save` serialises with, so the two
-/// halves of the on-disk format cannot drift.
-fn parse_file_manifest(raw: Option<&serde_json::Value>) -> Result<FileManifest, String> {
-    let Some(raw) = raw.filter(|v| !v.is_null()) else {
-        return Ok(FileManifest::new());
-    };
-    serde_json::from_value(raw.clone()).map_err(|e| format!("Invalid manifest: files: {e}"))
 }
 
 pub use crate::indexing::cache_orchestrator::{
