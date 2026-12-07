@@ -65,7 +65,9 @@ fn stub_embed_is_unit_length() {
 #[test]
 fn load_model_defaults_path_via_seam() {
     // Offline: inject a loader so no network/model download happens.
-    let (model, path) = load_model_with(None, Instant::now, |_| Ok(make_stub_model(7)));
+    let (model, path) = load_model_with(None, Instant::now, |_| {
+        Ok(make_stub_model(DEFAULT_STUB_DIM))
+    });
     assert_eq!(path, DEFAULT_MODEL_NAME);
     assert!(model.dim() > 0);
 }
