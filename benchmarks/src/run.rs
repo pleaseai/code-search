@@ -315,8 +315,63 @@ pub fn print_summary(report: &Report) {
     }
 }
 
+/// Refuse to compare reports that did not score the same thing: the same
+/// repos with the same number of queries each, the same annotations, and the
+/// same model. A filtered run would otherwise pass a full-corpus gate.
+pub fn check_comparable(base: &Report, candidate: &Report) -> Result<()> {
+    let coverage = |r: &Report| -> Vec<(String, usize)> {
+        let mut repos: Vec<(String, usize)> = r
+            .repos
+            .iter()
+            .map(|x| (x.repo.clone(), x.queries))
+            .collect();
+        repos.sort();
+        repos
+    };
+    let mut problems = Vec::new();
+    let (a, b) = (coverage(base), coverage(candidate));
+    if a != b {
+        let only = |x: &[(String, usize)], y: &[(String, usize)]| -> Vec<String> {
+            x.iter()
+                .filter(|e| !y.contains(e))
+                .map(|(r, q)| format!("{r} ({q} queries)"))
+                .collect()
+        };
+        problems.push(format!(
+            "repos differ — only in base: [{}]; only in candidate: [{}]",
+            only(&a, &b).join(", "),
+            only(&b, &a).join(", ")
+        ));
+    }
+    if base.annotations != candidate.annotations {
+        problems.push(format!(
+            "annotations differ: {} vs {}",
+            base.annotations, candidate.annotations
+        ));
+    }
+    if (&base.model, &base.model_revision) != (&candidate.model, &candidate.model_revision) {
+        problems.push(format!(
+            "models differ: {}@{} vs {}@{}",
+            base.model, base.model_revision, candidate.model, candidate.model_revision
+        ));
+    }
+    if !problems.is_empty() {
+        bail!("reports are not comparable:\n  {}", problems.join("\n  "));
+    }
+    Ok(())
+}
+
+/// Overall NDCG@10 at full precision (the summary field is rounded for
+/// display, which could hide a small loss). Summed in repo-name order so the
+/// result does not depend on how the report lists its repos.
+fn exact_ndcg10(report: &Report) -> f64 {
+    let mut repos: Vec<&RepoResult> = report.repos.iter().collect();
+    repos.sort_by(|a, b| a.repo.cmp(&b.repo));
+    mean(repos.iter().map(|r| r.ndcg10))
+}
+
 /// Print the per-language and per-category deltas between two reports.
-/// Returns `true` when the candidate's overall NDCG@10 is lower.
+/// Returns `true` when the candidate's unrounded overall NDCG@10 is lower.
 pub fn print_comparison(base: &Report, candidate: &Report) -> bool {
     let row = |label: &str, a: Option<f64>, b: Option<f64>| {
         let fmt = |v: Option<f64>| v.map_or_else(|| "     -".to_string(), |v| format!("{v:.4}"));
@@ -332,6 +387,12 @@ pub fn print_comparison(base: &Report, candidate: &Report) -> bool {
         "overall",
         Some(base.summary.ndcg10),
         Some(candidate.summary.ndcg10),
+    );
+    let (exact_base, exact_cand) = (exact_ndcg10(base), exact_ndcg10(candidate));
+    println!(
+        "  {:<13} {exact_base:>8.6} {exact_cand:>8.6} {:>+8.6}",
+        "unrounded",
+        exact_cand - exact_base
     );
     println!("By category");
     let cats: BTreeSet<&String> = base
@@ -360,7 +421,7 @@ pub fn print_comparison(base: &Report, candidate: &Report) -> bool {
             candidate.by_language.get(lang).map(|s| s.ndcg10),
         );
     }
-    candidate.summary.ndcg10 < base.summary.ndcg10
+    exact_cand < exact_base
 }
 
 #[cfg(test)]
@@ -405,5 +466,30 @@ mod tests {
         assert!(print_comparison(&base, &worse));
         assert!(!print_comparison(&worse, &base));
         assert!(!print_comparison(&base, &base));
+    }
+
+    #[test]
+    fn comparison_uses_unrounded_scores() {
+        let base = aggregate("base", vec![repo("a", "go", 0.800_04, &[])]);
+        let worse = aggregate("cand", vec![repo("a", "go", 0.800_01, &[])]);
+        assert_eq!(base.summary.ndcg10, worse.summary.ndcg10);
+        assert!(print_comparison(&base, &worse));
+    }
+
+    #[test]
+    fn rejects_reports_over_different_corpora() {
+        let full = aggregate(
+            "base",
+            vec![repo("a", "go", 0.5, &[]), repo("b", "go", 0.5, &[])],
+        );
+        let partial = aggregate("cand", vec![repo("a", "go", 1.0, &[])]);
+        assert!(check_comparable(&full, &full).is_ok());
+        assert!(check_comparable(&full, &partial).is_err());
+        let mut other_model = full.clone();
+        other_model.model_revision = "other".into();
+        assert!(check_comparable(&full, &other_model).is_err());
+        let mut other_annotations = full.clone();
+        other_annotations.annotations = "other".into();
+        assert!(check_comparable(&full, &other_annotations).is_err());
     }
 }

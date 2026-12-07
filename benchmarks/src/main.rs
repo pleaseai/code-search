@@ -16,7 +16,7 @@ mod run;
 mod sync;
 mod variant;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use anyhow::{bail, Context, Result};
@@ -81,7 +81,7 @@ enum Command {
     },
 }
 
-fn read_report(path: &PathBuf) -> Result<run::Report> {
+fn read_report(path: &Path) -> Result<run::Report> {
     let raw =
         std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
     serde_json::from_str(&raw).with_context(|| format!("parsing {}", path.display()))
@@ -188,7 +188,9 @@ fn real_main() -> Result<ExitCode> {
             candidate,
             fail_on_regression,
         } => {
-            let regressed = run::print_comparison(&read_report(&base)?, &read_report(&candidate)?);
+            let (base, candidate) = (read_report(&base)?, read_report(&candidate)?);
+            run::check_comparable(&base, &candidate)?;
+            let regressed = run::print_comparison(&base, &candidate);
             if regressed && fail_on_regression {
                 eprintln!("csp-bench: candidate NDCG@10 is lower than the base");
                 return Ok(ExitCode::FAILURE);

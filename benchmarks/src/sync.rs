@@ -56,10 +56,44 @@ pub fn head_revision(dir: &Path) -> Option<String> {
         .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
-/// Problem with a local checkout (missing or at the wrong revision), if any.
+/// Local edits in a checkout: modified tracked files or untracked files that
+/// are not ignored (csp would index either). `None` when the tree is clean.
+fn local_changes(dir: &Path) -> Option<String> {
+    let out = match git(dir).args(["status", "--porcelain"]).output() {
+        Ok(out) if out.status.success() => out,
+        Ok(_) => return Some("`git status` failed".to_string()),
+        Err(e) => return Some(format!("`git status` failed: {e}")),
+    };
+    let changed: Vec<String> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(str::to_string)
+        .collect();
+    if changed.is_empty() {
+        return None;
+    }
+    let shown = changed
+        .iter()
+        .take(3)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join("; ");
+    Some(format!("{} local change(s): {shown}", changed.len()))
+}
+
+/// Problem with a local checkout (missing, at the wrong revision, or edited),
+/// if any. Edited checkouts are reported, never cleaned up: they may hold
+/// someone's work.
 pub fn check_repo(spec: &RepoSpec, root: &Path) -> Option<String> {
     let dir = spec.checkout_dir(root);
-    match head_revision(&dir) {
+    let head = head_revision(&dir);
+    if let Some(changes) = head.as_ref().and_then(|_| local_changes(&dir)) {
+        return Some(format!(
+            "{}: {changes} in {}; restore or remove the checkout",
+            spec.name,
+            dir.display()
+        ));
+    }
+    match head {
         None => Some(format!(
             "{}: missing checkout at {}",
             spec.name,
@@ -75,7 +109,14 @@ pub fn check_repo(spec: &RepoSpec, root: &Path) -> Option<String> {
 
 fn sync_repo(spec: &RepoSpec, root: &Path) -> Result<()> {
     let dir = spec.checkout_dir(root);
-    if head_revision(&dir).as_deref() == Some(spec.revision.as_str()) {
+    let head = head_revision(&dir);
+    if let Some(changes) = head.as_ref().and_then(|_| local_changes(&dir)) {
+        bail!(
+            "{changes} in {}; restore or remove the checkout",
+            dir.display()
+        );
+    }
+    if head.as_deref() == Some(spec.revision.as_str()) {
         eprintln!("{}: up to date @ {}", spec.name, &spec.revision[..12]);
         return Ok(());
     }

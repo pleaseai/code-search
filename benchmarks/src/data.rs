@@ -168,11 +168,18 @@ pub fn load_repo_specs(dir: &Path) -> Result<BTreeMap<String, RepoSpec>> {
 /// in sorted file order, items in file order.
 pub fn load_tasks(dir: &Path, specs: &BTreeMap<String, RepoSpec>) -> Result<Vec<Task>> {
     let annotations = dir.join("annotations");
-    let mut files: Vec<PathBuf> = std::fs::read_dir(&annotations)
+    let mut files: Vec<PathBuf> = Vec::new();
+    for entry in std::fs::read_dir(&annotations)
         .with_context(|| format!("reading {}", annotations.display()))?
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.extension().is_some_and(|e| e == "json"))
-        .collect();
+    {
+        // A failed entry would silently drop a repo's queries from the score.
+        let path = entry
+            .with_context(|| format!("reading {}", annotations.display()))?
+            .path();
+        if path.extension().is_some_and(|e| e == "json") {
+            files.push(path);
+        }
+    }
     files.sort();
 
     let mut tasks = Vec::new();

@@ -22,9 +22,10 @@ cargo run --release -p csp-bench -- run    # score the shipped ranking (~35 s on
 
 `sync` checks out each repo at its pinned revision under `~/.csp/bench/repos/`
 and downloads the pinned embedding model under `~/.csp/bench/models/` (about
-1.3 GB in total). Set `CSP_BENCH_ROOT` to use another directory. The corpus is
-never stored in this repository. `sync --check` verifies the checkouts and the
-model without touching the network.
+1.3 GB in total). Set `CSP_BENCH_ROOT` to use another directory. Only the
+annotations and `repos.json` are committed here; the repository checkouts and
+the model stay in that cache. `sync --check` verifies the checkouts (pinned
+revision, no local edits) and the model without touching the network.
 
 `run` prints a per-repo table, then the overall, per-language and per-category
 NDCG@10. A full run writes `benchmarks/results/csp-<variant>.json`. Filtered
@@ -56,7 +57,9 @@ cargo run --release -p csp-bench -- compare \
 
 `compare` prints overall, per-category and per-language deltas, and with
 `--fail-on-regression` exits non-zero when the candidate's overall NDCG@10 is
-lower than the base.
+lower than the base (compared unrounded). It refuses to compare reports that
+cover different repos or query counts, different annotations, or a different
+model, so a filtered run cannot pass a full-corpus gate.
 
 To evaluate a different retriever (for example a learned sparse index in place
 of BM25, #142), implement the `Variant` trait in `src/variant.rs`. A variant
@@ -148,7 +151,9 @@ The harness differs from upstream in three ways:
   pass so that results files are reproducible; use `crates/csp/benches` for
   speed.
 - **Strict corpus.** Upstream silently skips repos without a checkout. csp-bench
-  fails when a selected repo is missing or at the wrong revision.
+  fails when a selected repo is missing, at the wrong revision, or has local
+  edits (modified or untracked files). It reports edited checkouts and never
+  cleans them up.
 - **Strict environment.** The run fails instead of scoring a degraded index:
   when the pinned model can't load (csp would otherwise fall back to its stub
   embedder), or when a tree-sitter grammar the repo needs can't be resolved

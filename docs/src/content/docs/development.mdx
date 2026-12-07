@@ -28,7 +28,7 @@ mise run bench:quality   # fetch the pinned corpus into ~/.csp/bench, then score
 
 The same steps without mise are `cargo run --release -p csp-bench -- sync` followed by `cargo run --release -p csp-bench -- run`. A run prints the overall, per-language and per-category (architecture, semantic, symbol) NDCG@10 and writes `benchmarks/results/csp-default.json`. The committed baseline is 0.8500, and two runs of the same build give identical results.
 
-Score an alternative ranking with `--variant` (or `CSP_BENCH_VARIANT`), then compare two results files with `csp-bench compare BASE CANDIDATE --fail-on-regression`. See [`benchmarks/README.md`](https://github.com/pleaseai/code-search/blob/main/benchmarks/README.md) for the variants, the scoring rules, and how the baseline compares with semble's published numbers.
+Score an alternative ranking with `--variant` (or `CSP_BENCH_VARIANT`), then compare two results files with `cargo run --release -p csp-bench -- compare BASE CANDIDATE --fail-on-regression`, which refuses reports that cover different repos, annotations, or models. See [`benchmarks/README.md`](https://github.com/pleaseai/code-search/blob/main/benchmarks/README.md) for the variants, the scoring rules, and how the baseline compares with semble's published numbers.
 
 The benchmark needs the network for `sync` and never runs in `cargo test --workspace`.
 
