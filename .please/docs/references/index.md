@@ -28,7 +28,7 @@ drift, diff from that commit forward (`git log <baseline>..main` in the upstream
 |---|---|---|
 | semble | upstream `136b6f7` (2026-06-18); Rust port `2f2baa2` (PR #34) | Mapped to the Rust crates; beyond prior review baseline `eacbe43`; see semble.md §Divergences |
 | cocoindex-code | web docs + GitHub README, 2026-06-19 (no commit pinned); embedding benchmarks from model HF cards | Comparison/prior-art, **not a port** — no parity oracle. Drift = re-check vs. cocoindex's docs/README; benchmark row reflects published `potion-code-16M` (CoIR) vs. `arctic-embed-xs` (MTEB) figures. See cocoindex.md §2 + `[^bench]` |
-| model2vec | GitHub READMEs + HF cards, 2026-06-19; `model2vec-rs` `0.6.0` (no commit pinned; was `0.2.1` until #141) | **Direct dependency**, not a port — the dense leg. Drift = pin `model2vec-rs` crate version + `potion-code-16M` card revision when the stub is swapped for real weights. See model2vec.md §4–5 |
+| model2vec | GitHub READMEs + HF cards, 2026-06-19; `model2vec-rs` `0.6.0` (no commit pinned; was `0.2.1` until #141) | **Direct dependency**, not a port — the dense leg. Drift = pin `model2vec-rs` crate version + `blink-code-16M-int8` card revision; benchmark figures in model2vec.md still cite `potion-code-16M`. See model2vec.md §4–5 |
 
 ## How to add a new reference analysis
 
