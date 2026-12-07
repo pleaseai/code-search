@@ -136,10 +136,12 @@ mod tests {
     }
 
     /// Upstream #322: an unquoted `: ` in `description` made the frontmatter
-    /// invalid YAML, which skill loaders reject.
+    /// invalid YAML, which skill loaders reject. Line endings are normalized
+    /// so a CRLF checkout (Windows `core.autocrlf`) still finds the fences.
     #[test]
     fn skill_frontmatter_parses_as_yaml() {
-        let body = SKILL_TEMPLATE
+        let normalized = SKILL_TEMPLATE.replace("\r\n", "\n");
+        let body = normalized
             .strip_prefix("---\n")
             .expect("template starts with a frontmatter fence");
         let end = body.find("\n---\n").expect("closing frontmatter fence");
