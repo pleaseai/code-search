@@ -299,7 +299,7 @@ fn read_csr(bytes: &[u8]) -> Result<Csr, String> {
                 view.dtype()
             ));
         }
-        Ok(view.data().to_vec())
+        Ok(view.data())
     };
     let indptr = tensor("embeddings.indptr", Dtype::I64)?
         .chunks_exact(8)
