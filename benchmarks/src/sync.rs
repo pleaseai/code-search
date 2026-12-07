@@ -138,7 +138,7 @@ pub fn sync_repos(specs: &[&RepoSpec], root: &Path, jobs: usize) -> Result<()> {
     std::thread::scope(|scope| {
         for _ in 0..jobs.max(1).min(specs.len().max(1)) {
             scope.spawn(|| loop {
-                let i = next.fetch_add(1, Ordering::SeqCst);
+                let i = next.fetch_add(1, Ordering::Relaxed);
                 let Some(spec) = specs.get(i) else { break };
                 if let Err(e) = sync_repo(spec, root) {
                     failures

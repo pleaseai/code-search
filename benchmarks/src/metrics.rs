@@ -31,7 +31,10 @@ pub fn ndcg_at_k(relevant_ranks: &[usize], n_relevant: usize, k: usize) -> f64 {
             relevances[rank - 1] = 1.0;
         }
     }
-    let ideal = dcg(&vec![1.0; k.min(n_relevant)]);
+    // dcg() of `min(k, n_relevant)` ones, without building the list.
+    let ideal = (0..k.min(n_relevant))
+        .map(|i| 1.0 / ((i + 2) as f64).log2())
+        .sum::<f64>();
     if ideal > 0.0 {
         dcg(&relevances) / ideal
     } else {
