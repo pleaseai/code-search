@@ -152,6 +152,9 @@ Same contract as semble `tokens.py`:
 
 - Default-ignored dirs mirror semble (`.git/ node_modules/ dist/ build/ .next/ …`) with
   **`.csp/`** replacing semble's `.semble/`.
+- Applies the search root's `.git/info/exclude` (`load_git_info_exclude`, upstream #330
+  `aaeb5f6`), following a linked worktree's `.git` file and `commondir` to the shared git dir;
+  only the root's repo is considered, not nested repos.
 - Merges `.gitignore` **and `.cspignore`** per directory; skips symlinks; sorts entries for
   determinism. Files are yielded when the suffix matches the content-type extension set (plus the
   negation-pattern re-include rule from upstream).
@@ -469,6 +472,9 @@ Clean two-layer split:
   reuse in `create_index_from_path`, `load_previous_for_incremental` in the orchestrator,
   `INDEX_SCHEMA_VERSION` 1 → 2. See §4.7 / §4.8 / §4.9 / §4.14 and §6.1 items 9–10 for the
   two intentional deviations (hash vs mtime, scoring scale).
+- **`.git/info/exclude` (#330, `aaeb5f6`) — ported** ([#143](https://github.com/pleaseai/code-search/issues/143)):
+  `walk_files` applies the root repo's exclude file after the default dirs and before per-directory
+  ignore files, including from a linked worktree. See §4.4.
 
 ---
 

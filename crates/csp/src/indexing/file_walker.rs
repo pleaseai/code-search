@@ -142,6 +142,34 @@ pub fn load_ignore_for_dir(directory: &Path) -> Option<IgnoreSpec> {
     Some(build_spec(directory, &lines))
 }
 
+/// Resolve the git directory that holds `info/exclude` for the repo at `root`.
+/// A plain checkout has a `.git` directory. A linked worktree has a `.git` file
+/// whose `gitdir:` line points at `.git/worktrees/<name>`, and that directory's
+/// `commondir` points back at the shared git dir.
+fn resolve_common_git_dir(root: &Path) -> Option<PathBuf> {
+    let git = root.join(".git");
+    if git.is_dir() {
+        return Some(git);
+    }
+    let text = std::fs::read_to_string(&git).ok()?;
+    let gitdir = root.join(text.trim().strip_prefix("gitdir:")?.trim());
+    match std::fs::read_to_string(gitdir.join("commondir")) {
+        Ok(common) => Some(gitdir.join(common.trim())),
+        Err(_) => Some(gitdir),
+    }
+}
+
+/// Load `.git/info/exclude` for the repo rooted at `root` (following a linked
+/// worktree to its common git dir), or `None` when there is no exclude file.
+/// Mirrors semble's `_load_git_info_exclude`: only the search root's repo is
+/// considered, and a missing or unreadable file is skipped silently.
+pub fn load_git_info_exclude(root: &Path) -> Option<IgnoreSpec> {
+    let exclude = resolve_common_git_dir(root)?.join("info").join("exclude");
+    let text = std::fs::read_to_string(exclude).ok()?;
+    let lines: Vec<String> = text.split('\n').map(str::to_string).collect();
+    Some(build_spec(root, &lines))
+}
+
 /// Check whether a path is ignored by any of the provided specs (later matches
 /// override earlier ones — standard gitignore semantics).
 pub fn is_ignored(file_path: &Path, is_dir: bool, specs: &[&IgnoreSpec]) -> IgnoreCheck {
@@ -230,7 +258,8 @@ fn walk(
 
 /// Walk `root`, returning files whose extension is in `extensions`, skipping
 /// ignored paths. [`DEFAULT_IGNORED_DIRS`] plus any `extra` patterns are always
-/// applied, and `.gitignore`/`.cspignore` files are honoured recursively.
+/// applied, as are the root repository's `.git/info/exclude` patterns, and
+/// `.gitignore`/`.cspignore` files are honoured recursively.
 pub fn walk_files(root: &Path, extensions: &[&str], extra: &[&str]) -> Vec<PathBuf> {
     let extensions_set: HashSet<String> =
         extensions.iter().map(|e| e.to_ascii_lowercase()).collect();
@@ -241,8 +270,11 @@ pub fn walk_files(root: &Path, extensions: &[&str], extra: &[&str]) -> Vec<PathB
     dir_patterns.extend(extra.iter().map(|s| s.to_string()));
 
     let base_spec = build_spec(root, &dir_patterns);
+    let exclude_spec = load_git_info_exclude(root);
+    let mut specs = vec![&base_spec];
+    specs.extend(exclude_spec.as_ref());
     let mut out = Vec::new();
-    walk(root, &[&base_spec], &extensions_set, &mut out);
+    walk(root, &specs, &extensions_set, &mut out);
     out
 }
 

@@ -329,3 +329,17 @@ fn load_or_build_reuses_unchanged_files_on_incremental_rebuild() {
         load_previous_for_incremental(&cache_dir, DEFAULT_MODEL_NAME, DEFAULT_CONTENT).is_some()
     );
 }
+
+#[test]
+fn source_fingerprint_changes_when_git_info_exclude_grows() {
+    let src = tempdir().unwrap();
+    std::fs::write(src.path().join("a.ts"), "export const a = 1\n").unwrap();
+    std::fs::write(src.path().join("b.ts"), "export const b = 2\n").unwrap();
+    std::fs::create_dir_all(src.path().join(".git/info")).unwrap();
+    let src_str = src.path().to_string_lossy().into_owned();
+
+    let before = source_fingerprint(&src_str, &[ContentType::Code]).unwrap();
+    std::fs::write(src.path().join(".git/info/exclude"), "b.ts\n").unwrap();
+    let after = source_fingerprint(&src_str, &[ContentType::Code]).unwrap();
+    assert_ne!(before, after);
+}

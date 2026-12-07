@@ -58,7 +58,7 @@ Indexing reads, hashes, chunks, and tokenizes files in parallel, one worker per 
 
 ### Ignore rules
 
-The file walker respects `.gitignore` and a repo-local `.cspignore`. Directories such as `.git`, `node_modules`, `dist`, `build`, `.next`, and `.csp` are ignored by default.
+The file walker respects `.gitignore`, a repo-local `.cspignore`, and the repository's `.git/info/exclude` (also when the search root is a linked `git worktree`). Directories such as `.git`, `node_modules`, `dist`, `build`, `.next`, and `.csp` are ignored by default.
 
 ## Savings
 

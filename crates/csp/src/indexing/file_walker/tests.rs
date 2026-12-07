@@ -219,3 +219,59 @@ fn preserves_outer_ignored_state_across_specs() {
     let check = is_ignored(&sub.join("foo.log"), false, &[&outer_spec, &inner_spec]);
     assert!(check.ignored);
 }
+
+#[test]
+fn git_info_exclude_skips_matching_files() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir_all(root.join(".git/info")).unwrap();
+    fs::write(root.join(".git/info/exclude"), "# local\nsecret.ts\n").unwrap();
+    fs::write(root.join("a.ts"), "a").unwrap();
+    fs::write(root.join("secret.ts"), "s").unwrap();
+
+    let results = walk_files(root, &[".ts"], &[]);
+    assert_eq!(rel_sorted(root, &results), ["a.ts"]);
+}
+
+#[test]
+fn git_info_exclude_followed_from_linked_worktree() {
+    let dir = tempdir().unwrap();
+    let main = dir.path().join("main");
+    let gitdir = main.join(".git/worktrees/wt");
+    fs::create_dir_all(main.join(".git/info")).unwrap();
+    fs::create_dir_all(&gitdir).unwrap();
+    fs::write(main.join(".git/info/exclude"), "local.ts\n").unwrap();
+    fs::write(gitdir.join("commondir"), "../..\n").unwrap();
+
+    let wt = dir.path().join("wt");
+    fs::create_dir(&wt).unwrap();
+    fs::write(wt.join(".git"), format!("gitdir: {}\n", gitdir.display())).unwrap();
+    fs::write(wt.join("keep.ts"), "k").unwrap();
+    fs::write(wt.join("local.ts"), "l").unwrap();
+
+    let results = walk_files(&wt, &[".ts"], &[]);
+    assert_eq!(rel_sorted(&wt, &results), ["keep.ts"]);
+}
+
+#[test]
+fn missing_exclude_or_invalid_git_file_walks_normally() {
+    let dir = tempdir().unwrap();
+    let no_exclude = dir.path().join("no_exclude");
+    fs::create_dir_all(no_exclude.join(".git/info")).unwrap();
+    fs::write(no_exclude.join("a.ts"), "a").unwrap();
+    assert!(load_git_info_exclude(&no_exclude).is_none());
+    assert_eq!(
+        rel_sorted(&no_exclude, &walk_files(&no_exclude, &[".ts"], &[])),
+        ["a.ts"]
+    );
+
+    let bad_git_file = dir.path().join("bad_git_file");
+    fs::create_dir(&bad_git_file).unwrap();
+    fs::write(bad_git_file.join(".git"), "not a gitdir line\n").unwrap();
+    fs::write(bad_git_file.join("a.ts"), "a").unwrap();
+    assert!(load_git_info_exclude(&bad_git_file).is_none());
+    assert_eq!(
+        rel_sorted(&bad_git_file, &walk_files(&bad_git_file, &[".ts"], &[])),
+        ["a.ts"]
+    );
+}
