@@ -423,6 +423,21 @@ Indexing reads, hashes, chunks, and tokenizes files in parallel, one worker per 
 Lexical matching uses the [Shimmer](https://huggingface.co/minishlab/shimmer) learned sparse model, downloaded once from the Hugging Face Hub and cached like the embedding model. Set `CSP_SPARSE_MODEL_NAME` to another Hub id or a local model directory to use a different Shimmer model. If the model can't be loaded while building an index (for example, offline on the first run), `csp` prints a warning and falls back to BM25 for lexical matching. An auto-cached index built that way is rebuilt with Shimmer on a later run once the model is available. An index saved with `csp index -o` keeps the retriever it was built with: loading a Shimmer index through `--index` needs its model and fails without it, and a BM25 index stays BM25 until you rebuild it.
 
 <details>
+<summary>File types</summary>
+
+`csp file-types` prints the file extensions `csp` indexes for each content type, as JSON. Use it to see why a file was or wasn't indexed under a given `--content`:
+
+```bash
+csp file-types                        # {"code": [...], "docs": [...], "config": [...]}
+csp file-types --content docs         # {"docs": [...]}
+csp file-types --content code config  # {"code": [...], "config": [...]}
+```
+
+`--content` takes the same values as on `search` and `index` but defaults to `all`. Keys are the lowercase content type names, and each list holds that type's extensions with a leading dot (`".rs"`), the same list the indexer selects files by.
+
+</details>
+
+<details>
 <summary>Savings</summary>
 
 `csp savings` shows how many tokens `csp` has saved across all your searches:
