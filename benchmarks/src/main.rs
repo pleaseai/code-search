@@ -13,6 +13,7 @@
 mod data;
 mod metrics;
 mod run;
+mod strict;
 mod sync;
 mod variant;
 
@@ -158,8 +159,8 @@ fn real_main() -> Result<ExitCode> {
             if !problems.is_empty() {
                 bail!("{}\nrun `csp-bench sync` first", problems.join("\n"));
             }
-            let options = run::load_pinned_model(&sync::require_model(&root, sync::DENSE)?)?;
-            run::load_pinned_sparse_model(&sync::require_model(&root, sync::SPARSE)?)?;
+            let options = strict::load_pinned_model(&sync::require_model(&root, sync::DENSE)?)?;
+            strict::load_pinned_sparse_model(&sync::require_model(&root, sync::SPARSE)?)?;
             let report = run::run(variant.as_ref(), &groups, &specs, &root, &options, verbose)?;
             run::print_summary(&report);
 

@@ -16,7 +16,6 @@
 //! the manifest, and sparse document order are identical to a serial build.
 
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 
 use rayon::prelude::*;
 
@@ -25,12 +24,22 @@ use crate::indexing::cache::sha256_hex;
 use crate::indexing::dense::{embed_chunk_refs, Model, SelectableBasicBackend};
 use crate::indexing::file_walker::walk_files;
 use crate::indexing::files::{
-    detect_language, get_extensions, get_max_file_bytes, DEFAULT_MAX_FILE_BYTES, MAX_FILE_BYTES_ENV,
+    detect_language, get_extensions, get_max_file_bytes, DEFAULT_MAX_FILE_BYTES,
 };
 use crate::indexing::lexical::{load_retriever, LexicalDoc, LexicalIndex, Retriever};
 use crate::indexing::sparse::enrich_for_sparse;
 use crate::indexing::types::{make_chunk_id, FileManifest, FileManifestEntry, PreviousIndex};
 use crate::types::{Chunk, ContentType};
+
+mod diagnostics;
+mod workers;
+
+use diagnostics::escape_control;
+pub(crate) use diagnostics::skipped_large_warning;
+use workers::index_pool;
+#[cfg(test)]
+use workers::parse_index_workers;
+pub use workers::{get_index_workers, INDEX_WORKERS_ENV};
 
 /// 1 MB max file size to read and index.
 #[deprecated(
@@ -39,11 +48,6 @@ use crate::types::{Chunk, ContentType};
             (the limit is now overridable via `CSP_MAX_FILE_BYTES`)"
 )]
 pub const MAX_FILE_BYTES: u64 = DEFAULT_MAX_FILE_BYTES;
-
-/// Environment variable setting the number of indexing worker threads
-/// (upstream `SEMBLE_INDEX_WORKERS`). `1` indexes serially on the calling
-/// thread; unset or invalid uses rayon's default (one per CPU).
-pub const INDEX_WORKERS_ENV: &str = "CSP_INDEX_WORKERS";
 
 /// Files prepared in parallel per batch, bounding how many files' bytes and
 /// chunks are held in memory at once (upstream's 256 in flight).
@@ -92,35 +96,6 @@ impl<'a> CreateIndexOptions<'a> {
     }
 }
 
-/// Parse a raw [`INDEX_WORKERS_ENV`] value: a positive integer, else `None`
-/// (unset, malformed, and zero all fall back to rayon's default).
-fn parse_index_workers(raw: Option<&str>) -> Option<usize> {
-    raw?.trim().parse::<usize>().ok().filter(|&n| n > 0)
-}
-
-/// The indexing worker count from [`INDEX_WORKERS_ENV`], read once per process,
-/// or `None` for rayon's default.
-pub fn get_index_workers() -> Option<usize> {
-    static INDEX_WORKERS: OnceLock<Option<usize>> = OnceLock::new();
-    *INDEX_WORKERS.get_or_init(|| {
-        let raw = std::env::var_os(INDEX_WORKERS_ENV);
-        parse_index_workers(raw.as_deref().map(|s| s.to_string_lossy()).as_deref())
-    })
-}
-
-/// The pool for the parallel phase, or `None` to run it serially on the
-/// calling thread (one worker, or a pool that failed to start). A local pool
-/// leaves the global rayon configuration to the embedding application.
-fn index_pool(workers: Option<usize>) -> Option<rayon::ThreadPool> {
-    if workers == Some(1) {
-        return None;
-    }
-    rayon::ThreadPoolBuilder::new()
-        .num_threads(workers.unwrap_or(0))
-        .build()
-        .ok()
-}
-
 /// Result of [`create_index_from_path`].
 #[derive(Debug)]
 pub struct CreateIndexResult {
@@ -129,51 +104,6 @@ pub struct CreateIndexResult {
     pub chunks: Vec<Chunk>,
     /// Per-file content hash + chunk range, for the next incremental reindex.
     pub files: FileManifest,
-}
-
-/// A repository-controlled path rendered for a stderr diagnostic, with control
-/// characters (ANSI escapes, newlines) escaped so a hostile file name in a
-/// cloned repo cannot rewrite the terminal or forge diagnostic lines.
-fn escape_control(path: &str) -> String {
-    let mut out = String::with_capacity(path.len());
-    for c in path.chars() {
-        if c.is_control() {
-            out.extend(c.escape_default());
-        } else {
-            out.push(c);
-        }
-    }
-    out
-}
-
-/// The warning for files skipped for exceeding `max_file_bytes` — the count
-/// plus the first five paths — or `None` when nothing was skipped. Port of
-/// upstream `_warn_skipped_large` (semble #252): a silent skip left unexplained
-/// gaps in results. `from_env` selects the hint: the env var when the limit
-/// was resolved from it, else the `max_file_bytes` option the caller pinned.
-pub(crate) fn skipped_large_warning(
-    skipped: &[String],
-    max_file_bytes: u64,
-    from_env: bool,
-) -> Option<String> {
-    if skipped.is_empty() {
-        return None;
-    }
-    let shown: Vec<String> = skipped.iter().take(5).map(|p| escape_control(p)).collect();
-    let knob = if from_env {
-        MAX_FILE_BYTES_ENV
-    } else {
-        "max_file_bytes"
-    };
-    Some(format!(
-        "Skipped {} file(s) exceeding the maximum file size of {} bytes \
-         (raise {} to include them): {}{}",
-        skipped.len(),
-        max_file_bytes,
-        knob,
-        shown.join(", "),
-        if skipped.len() > 5 { " ..." } else { "" },
-    ))
 }
 
 /// Replace a file's sparse postings: remove its old slots (if any), then add
