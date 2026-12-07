@@ -40,7 +40,7 @@ Your agent queries `csp` in natural language (e.g. `"How is authentication handl
 
 - **[MCP server](#mcp-server)**: an MCP server for your agent.
 - **[AGENTS.md](#agentsmd)**: an AGENTS.md snippet with instructions for calling `csp` via the CLI.
-- **[Sub-agent](#sub-agent-setup)**: a dedicated `csp-search` sub-agent for harnesses that support it.
+- **[Sub-agent](#sub-agent-setup)**: a dedicated `csp-search` sub-agent for harnesses that support it, or the `csp-search` [skill](#skill) with `csp init --skill`.
 
 ### MCP
 
@@ -386,6 +386,17 @@ csp init --agent reasonix     # Reasonix     → .reasonix/agents/csp-search.md
 ```
 
 If `csp` is not on `$PATH`, prefix the command with `bunx @pleaseai/csp`.
+
+### Skill
+
+For agents that support [Agent Skills](https://agentskills.io), `csp init --skill` installs the `csp-search` skill instead of the sub-agent. It is the same `SKILL.md` the [plugin](#plugin-claude-code--codex) ships:
+
+```bash
+csp init --skill                 # → .agents/skills/csp-search/SKILL.md
+csp init --skill --agent claude  # → .agents/skills/csp-search/SKILL.md and .claude/skills/csp-search/SKILL.md
+```
+
+`.agents/skills/` is the cross-agent skills directory that Codex, Cursor, Gemini CLI, GitHub Copilot, OpenCode, and Pi read. Claude Code reads `.claude/skills/` instead, so `--agent claude` writes both; other `--agent` values add nothing beyond `.agents/skills/`. `csp init --skill` prints each path it writes and refuses to overwrite an existing file unless you pass `--force`. It checks every target before writing, so a refusal leaves nothing half-written.
 
 ## CLI
 

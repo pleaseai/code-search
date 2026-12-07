@@ -91,6 +91,8 @@ cli = [
 # client stack never reaches the shipped binary).
 rmcp = { workspace = true, features = ["client", "transport-streamable-http-client-reqwest"] }
 criterion = { version = "5.0.1", package = "codspeed-criterion-compat" }
+# Parses the `csp init --skill` template's frontmatter in a test (upstream #322).
+serde_norway = "0.9.42"
 
 [[bin]]
 name = "csp"

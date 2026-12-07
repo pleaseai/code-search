@@ -5,6 +5,7 @@
 //! persists, savings/clear drive telemetry, and init writes an agent file.
 
 mod file_types;
+mod init_skill;
 mod mcp_http;
 mod mcp_server;
 
@@ -115,12 +116,19 @@ enum Command {
         #[arg(long, requires = "http", value_name = "PORT")]
         port: Option<u16>,
     },
-    /// Write a csp sub-agent file for your coding agent.
+    /// Write a csp sub-agent file (or, with --skill, the csp-search skill)
+    /// for your coding agent.
     Init {
         #[arg(long, short = 'a', value_enum)]
         agent: Option<Agent>,
         #[arg(long)]
         force: bool,
+        /// Install the csp-search skill instead of the sub-agent: writes
+        /// .agents/skills/csp-search/SKILL.md, plus
+        /// .claude/skills/csp-search/SKILL.md with --agent claude (other
+        /// agents add nothing beyond .agents/skills/).
+        #[arg(long)]
+        skill: bool,
     },
     /// List the file extensions indexed per content type.
     #[command(name = "file-types")]
@@ -412,12 +420,22 @@ fn dispatch(command: Command) -> u8 {
 /// untouched).
 fn dispatch_with_stats(command: Command, stats_file: &Path) -> u8 {
     match command {
-        Command::Init { agent, force } => {
-            let agent = agent.unwrap_or(Agent::Claude);
+        Command::Init {
+            agent,
+            force,
+            skill,
+        } => {
             let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-            match run_init(agent, force, &cwd) {
-                Ok(rel) => {
-                    println!("Created {rel}");
+            let written = if skill {
+                init_skill::run_init_skill(agent, force, &cwd)
+            } else {
+                run_init(agent.unwrap_or(Agent::Claude), force, &cwd).map(|rel| vec![rel])
+            };
+            match written {
+                Ok(paths) => {
+                    for rel in paths {
+                        println!("Created {rel}");
+                    }
                     EXIT_SUCCESS
                 }
                 Err(e) => {
@@ -917,10 +935,14 @@ mod tests {
         let code = dispatch(Command::Init {
             agent: Some(Agent::Claude),
             force: false,
+            skill: false,
         });
         std::env::set_current_dir(original).unwrap();
 
         assert_eq!(code, EXIT_SUCCESS);
         assert!(dir.path().join(".claude/agents/csp-search.md").exists());
+        // Without --skill, init writes only the sub-agent file.
+        assert!(!dir.path().join(".agents").exists());
+        assert!(!dir.path().join(".claude/skills").exists());
     }
 }

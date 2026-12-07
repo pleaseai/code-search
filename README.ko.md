@@ -40,7 +40,7 @@
 
 - **[MCP 서버](#mcp-서버)**: 에이전트가 호출할 수 있는 MCP 서버.
 - **[AGENTS.md](#agentsmd)**: CLI 호출 지침을 담은 `AGENTS.md` 스니펫.
-- **[서브 에이전트](#서브-에이전트-설정)**: 지원 하니스를 위한 전용 `csp-search` 서브 에이전트.
+- **[서브 에이전트](#서브-에이전트-설정)**: 지원 하니스를 위한 전용 `csp-search` 서브 에이전트. `csp init --skill`로 `csp-search` [스킬](#스킬)을 설치할 수도 있습니다.
 
 ### MCP
 
@@ -386,6 +386,17 @@ csp init --agent reasonix     # Reasonix     → .reasonix/agents/csp-search.md
 ```
 
 `csp`가 `$PATH`에 없다면 명령 앞에 `bunx @pleaseai/csp`를 붙이세요.
+
+### 스킬
+
+[Agent Skills](https://agentskills.io)를 지원하는 에이전트라면 서브 에이전트 대신 `csp init --skill`로 `csp-search` 스킬을 설치할 수 있습니다. [플러그인](#플러그인-claude-code--codex)에 들어 있는 것과 같은 `SKILL.md`입니다.
+
+```bash
+csp init --skill                 # → .agents/skills/csp-search/SKILL.md
+csp init --skill --agent claude  # → .agents/skills/csp-search/SKILL.md, .claude/skills/csp-search/SKILL.md
+```
+
+`.agents/skills/`는 Codex, Cursor, Gemini CLI, GitHub Copilot, OpenCode, Pi가 함께 읽는 스킬 디렉터리입니다. Claude Code는 `.claude/skills/`를 읽기 때문에 `--agent claude`를 주면 두 곳에 모두 씁니다. 다른 `--agent` 값은 `.agents/skills/` 외에 따로 쓰는 파일이 없습니다. 쓴 경로는 한 줄에 하나씩 출력합니다. 이미 파일이 있으면 `--force` 없이는 덮어쓰지 않으며, 쓰기 전에 모든 대상을 먼저 확인하므로 거부될 때는 아무 파일도 쓰지 않습니다.
 
 ## CLI
 
