@@ -213,6 +213,24 @@ fn try_reuse_rejects_a_schema_2_cache() {
 
 // --- load_or_build_index (cache.ts loadOrBuildIndex parity) ---
 
+/// A missing local source fails with the path error before anything is
+/// created or loaded.
+#[test]
+fn load_or_build_rejects_a_missing_local_path() {
+    let home = tempdir().unwrap();
+    let missing = home.path().join("no-such-dir");
+    let opts = LoadOrBuildOptions {
+        base_dir: Some(home.path().join("cache")),
+        ..Default::default()
+    };
+    let err = load_or_build_index(&missing.to_string_lossy(), &opts).unwrap_err();
+    assert!(err.starts_with("Path does not exist"), "{err}");
+    assert!(
+        !home.path().join("cache").exists(),
+        "a cache dir was created"
+    );
+}
+
 #[test]
 fn load_or_build_miss_then_hit_then_invalidate() {
     let home = tempdir().unwrap();

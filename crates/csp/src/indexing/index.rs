@@ -519,7 +519,7 @@ pub use crate::indexing::cache_orchestrator::{
 };
 
 /// Errors unless `path` is an existing directory.
-fn ensure_dir(path: &Path) -> Result<(), String> {
+pub(crate) fn ensure_dir(path: &Path) -> Result<(), String> {
     let meta =
         std::fs::metadata(path).map_err(|_| format!("Path does not exist: {}", path.display()))?;
     if !meta.is_dir() {
