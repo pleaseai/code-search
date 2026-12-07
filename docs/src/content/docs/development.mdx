@@ -18,12 +18,27 @@ Run the CLI from source:
 cargo run -p code-search-please -- search "query" .
 ```
 
+## Retrieval-quality benchmark
+
+`csp-bench` scores the ranking with NDCG@10 on semble's annotated corpus: 1,251 queries over 63 repositories in 19 languages, each pinned to an exact commit. Ranking changes are gated on it: a change should not lower the score.
+
+```bash
+mise run bench:quality   # fetch the pinned corpus into ~/.csp/bench, then score
+```
+
+The same steps without mise are `cargo run --release -p csp-bench -- sync` followed by `cargo run --release -p csp-bench -- run`. A run prints the overall, per-language and per-category (architecture, semantic, symbol) NDCG@10 and writes `benchmarks/results/csp-default.json`. The committed baseline is 0.8500, and two runs of the same build give identical results.
+
+Score an alternative ranking with `--variant` (or `CSP_BENCH_VARIANT`), then compare two results files with `csp-bench compare BASE CANDIDATE --fail-on-regression`. See [`benchmarks/README.md`](https://github.com/pleaseai/code-search/blob/main/benchmarks/README.md) for the variants, the scoring rules, and how the baseline compares with semble's published numbers.
+
+The benchmark needs the network for `sync` and never runs in `cargo test --workspace`.
+
 ## Repository layout
 
 | Path | Contents |
 |------|----------|
 | `crates/csp` | The Rust library and the `csp` binary (CLI + MCP server). |
 | `crates/csp-node` | napi-rs bindings, shipped as `@pleaseai/csp-sdk`. |
+| `benchmarks/` | `csp-bench`, the retrieval-quality (NDCG@10) benchmark, with semble's vendored annotations. |
 | `npm/` | The `@pleaseai/csp` npm launcher that execs the platform binary. |
 | `plugins/csp` | The Claude Code / Codex plugin (`csp-search` sub-agent and skill; MCP server on Codex). |
 | `plugins/csp-mcp` | The Claude Code plugin that registers the MCP server. |
