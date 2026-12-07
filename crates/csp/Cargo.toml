@@ -54,12 +54,38 @@ tokio = { workspace = true, optional = true }
 rmcp = { workspace = true, optional = true }
 schemars = { workspace = true, optional = true }
 anyhow = { workspace = true, optional = true }
+hyper = { workspace = true, optional = true }
+hyper-util = { workspace = true, optional = true }
+http-body-util = { workspace = true, optional = true }
+tokio-util = { workspace = true, optional = true }
+tower-service = { workspace = true, optional = true }
+getrandom = { workspace = true, optional = true }
 
 [features]
 default = ["cli"]
-cli = ["dep:clap", "dep:tokio", "dep:rmcp", "dep:schemars", "dep:anyhow"]
+cli = [
+  "dep:clap",
+  "dep:tokio",
+  "dep:rmcp",
+  "dep:schemars",
+  "dep:anyhow",
+  # `csp mcp --http` (#144): rmcp's streamable HTTP server on hyper.
+  "rmcp/transport-streamable-http-server",
+  "tokio/net",
+  "tokio/signal",
+  "tokio/time",
+  "dep:hyper",
+  "dep:hyper-util",
+  "dep:http-body-util",
+  "dep:tokio-util",
+  "dep:tower-service",
+  "dep:getrandom",
+]
 
 [dev-dependencies]
+# Streamable HTTP client for the `csp mcp --http` e2e test (dev-only, so the
+# client stack never reaches the shipped binary).
+rmcp = { workspace = true, features = ["client", "transport-streamable-http-client-reqwest"] }
 criterion = { version = "5.0.1", package = "codspeed-criterion-compat" }
 
 [[bin]]

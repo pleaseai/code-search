@@ -37,7 +37,7 @@ csp find-related src/auth.ts 42 ./my-project
 | `csp search <query> [path]` | Search a local path or git URL. Flags: `--top-k`, `--content`, `--index`, `--max-snippet-lines`. |
 | `csp index <path> -o <dir>` | Build an index and persist it to an explicit directory. |
 | `csp find-related <file> <line> [path]` | Return chunks semantically similar to the code at that location. |
-| `csp mcp` | Run the [MCP server](/mcp-server) over stdio. |
+| `csp mcp` | Run the [MCP server](/mcp-server) over stdio, or over streamable HTTP on `127.0.0.1` with `--http [--port 8000]` (bearer token from `CSP_MCP_TOKEN`, or generated and printed to stderr when unset). |
 | `csp init [--agent <name>]` | Install the [`csp-search` sub-agent](/sub-agent). |
 | `csp savings` | Show tokens saved across all searches. |
 | `csp clear <target>` | Remove cached data. |
