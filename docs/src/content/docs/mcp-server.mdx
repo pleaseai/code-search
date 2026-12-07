@@ -162,7 +162,7 @@ csp mcp --http              # serves http://127.0.0.1:8000/mcp
 csp mcp --http --port 9000  # pick another port
 ```
 
-All clients then share one process, with one warm embedding model and one in-memory index cache, so a repo one agent has indexed is ready for the next. Point each agent at the URL and send the token. In Claude Code:
+All clients then share one process, with one warm embedding model and one in-memory index cache, so a repo one agent has indexed is ready for the next. Point each agent at the URL and send the token. The server runs in the foreground, so register clients from another terminal that has the same `CSP_MCP_TOKEN` exported. In Claude Code:
 
 ```bash
 claude mcp add --transport http csp http://127.0.0.1:8000/mcp \
