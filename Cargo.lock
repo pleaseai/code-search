@@ -363,6 +363,7 @@ dependencies = [
  "clap",
  "codspeed-criterion-compat",
  "fancy-regex",
+ "getrandom 0.3.4",
  "http-body-util",
  "hyper",
  "hyper-util",

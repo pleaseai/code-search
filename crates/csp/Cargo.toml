@@ -59,6 +59,7 @@ hyper-util = { workspace = true, optional = true }
 http-body-util = { workspace = true, optional = true }
 tokio-util = { workspace = true, optional = true }
 tower-service = { workspace = true, optional = true }
+getrandom = { workspace = true, optional = true }
 
 [features]
 default = ["cli"]
@@ -78,6 +79,7 @@ cli = [
   "dep:http-body-util",
   "dep:tokio-util",
   "dep:tower-service",
+  "dep:getrandom",
 ]
 
 [dev-dependencies]

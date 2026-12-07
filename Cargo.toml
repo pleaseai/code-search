@@ -35,6 +35,7 @@ hyper-util = { version = "0.1", features = ["tokio"] }
 http-body-util = "0.1"
 tokio-util = "0.7"
 tower-service = "0.3"
+getrandom = "0.3"       # `csp mcp --http` bearer token (already in the tree)
 schemars = "1.0"       # Phase 6 — MCP tool parameter JSON schemas
 clap = { version = "4", features = ["derive"] }  # Phase 5 — CLI
 serde = { version = "1", features = ["derive"] }
