@@ -5,7 +5,7 @@
 # it is retired and this becomes the primary tree.
 [workspace]
 resolver = "2"
-members = ["crates/csp", "crates/csp-node"]
+members = ["crates/csp", "crates/csp-node", "benchmarks"]
 
 [workspace.package]
 version = "0.1.11" # x-release-please-version
