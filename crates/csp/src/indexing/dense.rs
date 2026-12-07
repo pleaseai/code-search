@@ -20,10 +20,10 @@ use model2vec_rs::model::StaticModel;
 use crate::types::Chunk;
 
 /// Default Model2Vec model name (kept identical to semble for parity;
-/// semble#219 bumped this to the `-v2` weights).
-pub const DEFAULT_MODEL_NAME: &str = "minishlab/potion-code-16M-v2";
+/// semble#332/#333 moved from `potion-code-16M-v2` to the int8 `blink` weights).
+pub const DEFAULT_MODEL_NAME: &str = "minishlab/blink-code-16M-int8";
 
-/// Stub embedding dimension (the real `potion-code-16M-v2` emits 256-dim vectors).
+/// Stub embedding dimension (the real `blink-code-16M-int8` emits 256-dim vectors).
 const DEFAULT_STUB_DIM: usize = 256;
 
 /// Deterministic 32-bit FNV-1a over UTF-16 code units (matches JS `charCodeAt`).

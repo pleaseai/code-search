@@ -3,7 +3,7 @@ title: How it works
 description: Tree-sitter chunking, Model2Vec embeddings plus BM25 fused with RRF, and the code-aware ranking signals.
 ---
 
-`csp` splits each file into code-aware chunks using [tree-sitter](https://tree-sitter.github.io/), then scores every query against the chunks with two complementary retrievers: static [Model2Vec](https://github.com/MinishLab/model2vec) embeddings using the code-specialized `potion-code-16M-v2` model for semantic similarity, and BM25 for lexical matches on identifiers and API names. The two score lists are fused with Reciprocal Rank Fusion (RRF).
+`csp` splits each file into code-aware chunks using [tree-sitter](https://tree-sitter.github.io/), then scores every query against the chunks with two complementary retrievers: static [Model2Vec](https://github.com/MinishLab/model2vec) embeddings using the code-specialized [`blink-code-16M-int8`](https://huggingface.co/minishlab/blink-code-16M-int8) model for semantic similarity, and BM25 for lexical matches on identifiers and API names. The two score lists are fused with Reciprocal Rank Fusion (RRF).
 
 Because the embedding model is static with no transformer forward pass at query time, all of this runs in milliseconds on CPU.
 
@@ -13,7 +13,7 @@ Files are parsed with tree-sitter and split along AST boundaries, targeting abou
 
 ## Retrieval
 
-- **Dense**: Model2Vec `potion-code-16M-v2` embeddings, compared by cosine similarity.
+- **Dense**: Model2Vec `blink-code-16M-int8` embeddings, compared by cosine similarity.
 - **Sparse**: BM25 over identifier-aware tokens. `camelCase`, `PascalCase`, and `snake_case` identifiers are split into sub-tokens plus the original lowercased compound, so `parseConfig` matches both `parse` and `parseconfig`.
 - **Path enrichment**: before tokenization each chunk is augmented with its file stem (twice) and the last three directory names, so queries that name a file or module rank its chunks higher.
 - **Fusion**: the two ranked lists are merged with Reciprocal Rank Fusion (`k = 60`) rather than raw-score blending.
