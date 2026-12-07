@@ -4,7 +4,7 @@
 //! per-file content hash instead, matching the whole-tree content-hash oracle
 //! `cache_orchestrator` already uses (see ADR-0005).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -66,39 +66,7 @@ impl PreviousIndex {
         if files.is_empty() {
             return Err("Persisted index has no file manifest".into());
         }
-
-        // Entries must tile [0, chunk_count) exactly, in ascending `start` order.
-        // A file that produced no chunks shares its `start` with the next file
-        // that did, so ties are broken by `count` to place the empty entries
-        // first — `files` is path-keyed and path order is not walk order
-        // (`pkg.ts` sorts before `pkg/z.ts`, but `pkg/` is walked first).
-        let mut entries: Vec<(&String, &FileManifestEntry)> = files.iter().collect();
-        entries.sort_by_key(|(_, entry)| (entry.start, entry.count));
-        let mut expected_ids: Vec<String> = Vec::with_capacity(chunk_count);
-        let mut next_start = 0usize;
-        for (indexed_path, entry) in entries {
-            if entry.start != next_start || entry.end() > chunk_count {
-                return Err(format!(
-                    "File manifest entry for {indexed_path} does not tile the chunk list"
-                ));
-            }
-            if chunks[entry.start..entry.end()]
-                .iter()
-                .any(|chunk| chunk.file_path != *indexed_path)
-            {
-                return Err(format!(
-                    "Chunks in the range recorded for {indexed_path} belong to another file"
-                ));
-            }
-            expected_ids.extend((0..entry.count).map(|slot| make_chunk_id(indexed_path, slot)));
-            next_start = entry.end();
-        }
-        if next_start != chunk_count {
-            return Err("File manifest does not cover every chunk".into());
-        }
-        if sparse_index.doc_order() != expected_ids.as_slice() {
-            return Err("Sparse document order does not match the file manifest".into());
-        }
+        validate_layout(&chunks, &files, sparse_index.doc_order())?;
 
         Ok(Self {
             chunks,
@@ -107,4 +75,91 @@ impl PreviousIndex {
             sparse_index,
         })
     }
+}
+
+/// Check that a persisted index's chunks, file manifest, and sparse document
+/// order describe one layout. Shared by [`PreviousIndex::try_new`] and
+/// `CspIndex::load_from_disk`; callers check the component counts first.
+///
+/// Every index: each file's chunks form one contiguous run, in non-decreasing
+/// `start_line` order. When `files` is non-empty it must also tile the chunk
+/// list exactly, each range must hold only its file's chunks, and `doc_order`
+/// must equal the [`make_chunk_id`] ids the manifest implies. An empty manifest
+/// (a hand-assembled index) skips the manifest and id checks.
+pub(crate) fn validate_layout(
+    chunks: &[Chunk],
+    files: &FileManifest,
+    doc_order: &[String],
+) -> Result<(), String> {
+    if !files.is_empty() {
+        validate_manifest(chunks, files, doc_order)?;
+    }
+    validate_chunk_order(chunks)
+}
+
+fn validate_manifest(
+    chunks: &[Chunk],
+    files: &FileManifest,
+    doc_order: &[String],
+) -> Result<(), String> {
+    let chunk_count = chunks.len();
+    // Entries must tile [0, chunk_count) exactly, in ascending `start` order.
+    // A file that produced no chunks shares its `start` with the next file
+    // that did, so ties are broken by `count` to place the empty entries
+    // first — `files` is path-keyed and path order is not walk order
+    // (`pkg.ts` sorts before `pkg/z.ts`, but `pkg/` is walked first).
+    let mut entries: Vec<(&String, &FileManifestEntry)> = files.iter().collect();
+    entries.sort_by_key(|(_, entry)| (entry.start, entry.count));
+    let mut expected_ids: Vec<String> = Vec::with_capacity(chunk_count);
+    let mut next_start = 0usize;
+    for (indexed_path, entry) in entries {
+        if entry.start != next_start || entry.end() > chunk_count {
+            return Err(format!(
+                "File manifest entry for {indexed_path} does not tile the chunk list"
+            ));
+        }
+        if chunks[entry.start..entry.end()]
+            .iter()
+            .any(|chunk| chunk.file_path != *indexed_path)
+        {
+            return Err(format!(
+                "Chunks in the range recorded for {indexed_path} belong to another file"
+            ));
+        }
+        expected_ids.extend((0..entry.count).map(|slot| make_chunk_id(indexed_path, slot)));
+        next_start = entry.end();
+    }
+    if next_start != chunk_count {
+        return Err("File manifest does not cover every chunk".into());
+    }
+    if doc_order != expected_ids.as_slice() {
+        return Err("Sparse document order does not match the file manifest".into());
+    }
+    Ok(())
+}
+
+/// Each file's chunks are one contiguous run with non-decreasing `start_line`,
+/// as every index build emits them (walk order, then chunk order).
+fn validate_chunk_order(chunks: &[Chunk]) -> Result<(), String> {
+    let mut finished: HashSet<&str> = HashSet::new();
+    for pair in chunks.windows(2) {
+        let (prev, next) = (&pair[0], &pair[1]);
+        if prev.file_path == next.file_path {
+            if next.start_line < prev.start_line {
+                return Err(format!(
+                    "Chunks of {} are out of line order (line {} follows line {})",
+                    next.file_path, next.start_line, prev.start_line
+                ));
+            }
+            continue;
+        }
+        finished.insert(&prev.file_path);
+        if finished.contains(next.file_path.as_str()) {
+            return Err(format!(
+                "Chunks of {} are not contiguous in the chunk list",
+                next.file_path
+            ));
+        }
+    }
+    Ok(())
 }

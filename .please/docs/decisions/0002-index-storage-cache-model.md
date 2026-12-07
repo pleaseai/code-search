@@ -113,3 +113,30 @@ paths honored verbatim.**
 `.csp/`-as-ignored-dir guidance remains valid for any repo-local artifacts a user may create
 (and `.csp/` stays in the default-ignore list), but the canonical index cache location is
 `~/.csp/index/`. `CLAUDE.md` and both READMEs are updated accordingly (track task T015).
+
+## Amendment (2026-12-07): load-time layout validation (#160)
+
+`CspIndex::load_from_disk` used to check only that `chunks.json`, the vectors, and the sparse
+index have the same row count, which is the same check upstream semble's
+`SembleIndex.load_from_disk` makes. A same-sized but reordered or corrupted `chunks.json`
+therefore loaded and served sparse scores for the wrong chunks. Loading now also validates the
+persisted layout through `indexing::types::validate_layout`. `PreviousIndex::try_new` (the
+incremental seed) uses the same helper.
+
+- **Every index:** each file's chunks form one contiguous run, in non-decreasing `start_line`
+  order.
+- **When `manifest.json` carries a `files` manifest** (every index that `from_path`,
+  `from_git`, and the cache write), the manifest must tile the chunk list exactly. Each range
+  must hold only that file's chunks, and the sparse document order must equal the
+  `make_chunk_id(path, slot)` ids it implies.
+- **The file manifest stays optional.** An index assembled through the public `CspIndexState`
+  with an empty `files` field, such as a fixture built with the positional-id
+  `Bm25Index::build`, gets only the count and order checks. `PreviousIndex::try_new` still
+  requires a non-empty manifest, because incremental reuse depends on it.
+- **On failure:** a cached index under `~/.csp/index/` is rebuilt, because `try_reuse` treats
+  a load error as a cache miss. An explicit `--index <path>` returns an error that names the
+  mismatch.
+
+**Known weakness:** deleting `files` from `manifest.json` downgrades an index to the weaker
+manifest-less checks. Two chunks of one file that share a `start_line` can also be swapped
+without detection. Neither case comes from a normal build.
