@@ -1,6 +1,7 @@
 # ADR 0004 — Rust grammar coverage via `tree-sitter-language-pack` (downloaded parsers)
 
 - **Status**: Accepted
+  - Amended by [ADR-0007](0007-static-grammars-in-musl-binary.md). The musl release binary statically links a curated set of grammars instead of downloading them; the rest of its languages fall back to line chunking there. For every other target the rest still holds.
 - **Date**: 2026-06-20
 - **Deciders**: csp maintainers
 - **Relates to**: [ADR 0001](0001-native-tree-sitter.md) (native tree-sitter bindings, the TS side), [ADR 0003](0003-rewrite-in-rust.md) (Rust rewrite & single-binary distribution)
