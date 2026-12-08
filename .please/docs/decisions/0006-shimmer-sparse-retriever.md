@@ -118,3 +118,11 @@ through chunking (`benchmarks/README.md`).
   evicted (#166). `load_or_build_index` resolves each model once per call, so one build never
   mixes fallback and recovered vectors. Upstream's `functools.cache` does not cache exceptions, so
   upstream retries on every call; it can, because it raises instead of falling back.
+- **2026-12-08, #166: indexes built with a fallback are rebuilt or rejected.** The `csp mcp`
+  session cache now compares each entry's dense model kind, retriever, and sparse model id with
+  the models a build would use now, under the same cooldown as the source-fingerprint check (git
+  URL entries included), and rebuilds an entry that differs. So an index built offline is rebuilt
+  once the retry loads the models. `CspIndex::load_from_disk` compares the manifest's `modelKind`
+  with the query model's kind and fails on a mismatch, telling the user to rebuild with
+  `csp index`; a cached index that fails it is rebuilt by `load_or_build_index`. A manifest
+  without `modelKind` is not checked.
