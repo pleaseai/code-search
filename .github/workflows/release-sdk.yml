@@ -43,7 +43,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-14 # Apple Silicon
+          - os: macos-15 # Apple Silicon (macos-14 retired: "not supported")
             target: aarch64-apple-darwin
           - os: macos-15-intel # Intel
             target: x86_64-apple-darwin
@@ -158,7 +158,7 @@ jobs:
       - name: Assemble platform packages
         working-directory: crates/csp-node
         run: |
-          bunx napi create-npm-dir
+          bunx napi create-npm-dir -t .
           bunx napi artifacts --dir artifacts
           ls -R npm
 
