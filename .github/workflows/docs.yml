@@ -84,9 +84,12 @@ jobs:
 
       # wrangler-action picks the package manager from docs/bun.lock, so bun
       # must exist here too; installing deps lets it reuse the pinned wrangler
-      # instead of fetching a floating one.
+      # instead of fetching a floating one. No cache: this job deploys, so it
+      # must not restore anything a less trusted run could have written.
       - name: Setup mise (node, bun)
         uses: jdx/mise-action@e6a8b3978addb5a52f2b4cd9d91eafa7f0ab959d # v4.2.0
+        with:
+          cache: false
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
