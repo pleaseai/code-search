@@ -522,4 +522,5 @@ fn load_from_disk_has_no_file_sizes_when_source_is_gone() {
 }
 
 mod layout;
+mod model_kind;
 mod retriever;

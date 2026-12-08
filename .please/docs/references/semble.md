@@ -256,7 +256,7 @@ The public façade (parallels `SembleIndex`):
   `sparse_index.bin` or `bm25.json` + semantic + `manifest.json` incl. the per-file `files`
   manifest and `retriever` / `sparseModelId`; `INDEX_SCHEMA_VERSION = 3`; load rejects other
   versions and chunk/vector/sparse-order count mismatches, and loads the model the manifest
-  names). `from_path_with_retriever` is the seam tests use to pin a retriever.
+  names, failing when its kind differs from the manifest's `modelKind` — csp-only, #166). `from_path_with_retriever` is the seam tests use to pin a retriever.
 - `load_or_build_index` (`LoadOrBuildOptions`) — the cache-aware entry the CLI/MCP use: load from
   `~/.csp/index/<hash>` on a validated hit; on a miss for a local path, seed the rebuild with
   `load_previous_for_incremental` so unchanged files are reused (ADR-0005), then persist.
@@ -389,7 +389,9 @@ Ported faithfully (`LazyLock<Regex>` for the static patterns, `RefCell<HashMap>`
 Clean two-layer split:
 - **`csp::mcp`** (lib) — the unit-tested tool **core**: `search` / `find_related` handler logic,
   in-process LRU `IndexCache` (`CACHE_MAX_SIZE = 10`, `Arc<CspIndex>` so indexes are `Send`
-  across tasks), `_get_index` with git-transport guards.
+  across tasks), `_get_index` with git-transport guards. Past its revalidation cooldown an entry
+  is also checked against the live model kinds (`ModelSignature`, csp-only, #166), so an index
+  built with the stub / BM25 fallback is rebuilt once the models recover.
 - **Per-call `content`** (upstream #247): both tools take `content: Option<ContentSelection>`
   (`code | docs | config | all`); `resolve_content_selection` maps `None` → the server's
   `--content` default and `all` → every `ContentType` (upstream `_resolve_content_selection`).

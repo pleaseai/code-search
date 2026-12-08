@@ -13,7 +13,7 @@ pub mod file_walker;
 pub mod files;
 pub mod index;
 pub mod lexical;
-mod model_cache;
+pub(crate) mod model_cache;
 pub mod shimmer;
 pub mod sparse;
 pub mod sparse_index;
