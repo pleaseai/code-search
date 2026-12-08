@@ -158,7 +158,7 @@ jobs:
       - name: Assemble platform packages
         working-directory: crates/csp-node
         run: |
-          bunx napi create-npm-dir
+          bunx napi create-npm-dir -t .
           bunx napi artifacts --dir artifacts
           ls -R npm
 
