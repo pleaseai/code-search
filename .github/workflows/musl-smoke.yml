@@ -1,0 +1,68 @@
+# PR guard for the musl release binary (#83).
+#
+# The musl asset is a fully static binary, which cannot dlopen the grammar
+# libraries tree-sitter-language-pack downloads at runtime, so release-rust.yml
+# compiles every grammar into it. This workflow builds the musl binary exactly
+# like the release leg and runs scripts/smoke-grammars.sh on it, so a change to
+# the release build, the toolchain, or the dependency set that breaks grammar
+# loading fails the PR instead of shipping a binary that silently falls back to
+# line chunking. Path-filtered because the build takes a while.
+
+name: musl smoke
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/release-rust.yml
+      - .github/workflows/musl-smoke.yml
+      - scripts/build-musl.sh
+      - scripts/smoke-grammars.sh
+      - rust-toolchain.toml
+      - Cargo.toml
+      - Cargo.lock
+      - crates/csp/Cargo.toml
+      - crates/csp/src/chunking/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: musl-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  musl:
+    runs-on: ubuntu-latest
+    env:
+      TARGET: x86_64-unknown-linux-musl
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+
+      - name: Add target
+        run: rustup target add "$TARGET"
+
+      # Mirrors release-rust.yml: zig is minisign-verified against the official
+      # key before it is extracted and run.
+      - name: Set up cargo-zigbuild
+        run: |
+          ZIG_VERSION=0.13.0
+          ZIG_PUBKEY="RWSGOq2NVecA2UPNdBUZykf1CCb147pkmdtYxgb3Ti+JO/wCYvhbAb/U"
+          TARBALL="zig-linux-x86_64-${ZIG_VERSION}.tar.xz"
+          sudo apt-get update && sudo apt-get install -y minisign
+          curl -fsSLO "https://ziglang.org/download/${ZIG_VERSION}/${TARBALL}"
+          curl -fsSLO "https://ziglang.org/download/${ZIG_VERSION}/${TARBALL}.minisig"
+          minisign -Vm "${TARBALL}" -P "${ZIG_PUBKEY}"
+          tar -xJf "${TARBALL}" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/zig-linux-x86_64-${ZIG_VERSION}" >> "$GITHUB_PATH"
+          cargo install --locked cargo-zigbuild --version '^0.19'
+
+      # The same script the musl leg of release-rust.yml runs.
+      - name: Build musl binary
+        run: scripts/build-musl.sh "$TARGET"
+
+      - name: Grammar smoke test
+        run: scripts/smoke-grammars.sh "target/$TARGET/release/csp"
