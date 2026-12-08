@@ -86,7 +86,7 @@ pub(crate) fn find_related_output(
         return Err(format!("No chunk found at {file}:{line_num}."));
     };
     let related = index.find_related(
-        &chunk.clone(),
+        chunk,
         &QueryOptions {
             top_k: Some(top_k),
             ..Default::default()
