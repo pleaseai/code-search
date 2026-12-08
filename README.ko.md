@@ -436,7 +436,7 @@ csp init --skill --global --pointer --agent claude  # → ~/.claude/CLAUDE.md
 | `commandcode` | `~/.commandcode/AGENTS.md` |
 | `reasonix` | `~/.config/reasonix/REASONIX.md` |
 
-Cursor, GitHub Copilot, Pi는 사용자 단위 지침 파일이 없어서 `--global --pointer`를 주면 오류로 끝납니다. 파일이 없으면 새로 만들고, 있으면 블록을 끝에 덧붙입니다. 다시 실행해도 블록은 하나만 남고, 마커 바깥의 내용은 건드리지 않습니다. 마커 사이에 포인터가 아닌 다른 내용이 있으면 경고만 하고 파일은 그대로 둡니다. 포인터는 `--force` 없이도 씁니다. 지우려면 `<!-- CSP_START -->`부터 `<!-- CSP_END -->`까지 줄을 삭제하세요.
+Cursor, GitHub Copilot, Pi는 사용자 단위 지침 파일이 없어서 `--global --pointer`를 주면 오류로 끝납니다. 파일이 없으면 새로 만들고, 있으면 블록을 끝에 덧붙입니다. 다시 실행해도 블록은 하나만 남고, 마커 바깥의 내용은 건드리지 않습니다. 마커 사이에 포인터가 아닌 다른 내용이 있으면 경고만 하고 파일은 그대로 둡니다. 포인터 블록 자체는 `--force`가 필요 없지만, 스킬 파일이 이미 있으면 명령 전체가 거부되므로 기존 설치에 포인터만 더하려면 `--force`를 함께 주세요. 지우려면 `<!-- CSP_START -->`부터 `<!-- CSP_END -->`까지 줄을 삭제하세요.
 
 ## CLI
 

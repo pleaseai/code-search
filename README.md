@@ -436,7 +436,7 @@ Without `--global`, the pointer goes into the project's `AGENTS.md`, plus `CLAUD
 | `commandcode` | `~/.commandcode/AGENTS.md` |
 | `reasonix` | `~/.config/reasonix/REASONIX.md` |
 
-Cursor, GitHub Copilot, and Pi have no user-level instructions file, so `--global --pointer` exits with an error for them. The file is created if it is missing; otherwise the block is appended, and running the command again leaves exactly one block. Text outside the markers is never changed. If the markers already hold something other than the pointer, csp warns and leaves the file alone. The pointer needs no `--force`. To remove it, delete the lines from `<!-- CSP_START -->` through `<!-- CSP_END -->`.
+Cursor, GitHub Copilot, and Pi have no user-level instructions file, so `--global --pointer` exits with an error for them. The file is created if it is missing; otherwise the block is appended, and running the command again leaves exactly one block. Text outside the markers is never changed. If the markers already hold something other than the pointer, csp warns and leaves the file alone. The pointer block itself needs no `--force`, but the command still refuses without `--force` when the skill files already exist, so add `--force` to add the pointer to an existing install. To remove it, delete the lines from `<!-- CSP_START -->` through `<!-- CSP_END -->`.
 
 ## CLI
 
