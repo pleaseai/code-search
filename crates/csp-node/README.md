@@ -58,7 +58,7 @@ Cross-compilation targets mirror the binary release (`release-rust.yml`): darwin
 
 Cross-compilation and publishing run in [`release-sdk.yml`](../../.github/workflows/release-sdk.yml). It runs when `release-please.yml` creates a release (`workflow_call`), or by manual dispatch with `publish: true`.
 
-1. A per-target build matrix produces the `csp-sdk.<triple>.node` artifacts. One leg also uploads the generated JS loader (`index.js`), which is gitignored and identical for every target.
+1. A per-target build matrix produces the `csp-sdk.<triple>.node` artifacts. Each leg also uploads the generated JS loader (`index.js`), which is gitignored and identical for every target. The publish job takes it from any leg that built, after checking that the copies match.
 2. The publish job runs `napi create-npm-dir -t .` and `napi artifacts` to place each addon in its `npm/<platform>/` package.
 3. It publishes each platform package that has an addon with `npm publish --access public`.
 4. It sets the wrapper's `optionalDependencies` to exactly those packages at the release version. The committed `0.0.0` values are placeholders.
