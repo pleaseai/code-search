@@ -398,6 +398,46 @@ csp init --skill --agent claude  # → .agents/skills/csp-search/SKILL.md, .clau
 
 `.agents/skills/`는 Codex, Cursor, Gemini CLI, GitHub Copilot, OpenCode, Pi가 함께 읽는 스킬 디렉터리입니다. Claude Code는 `.claude/skills/`를 읽기 때문에 `--agent claude`를 주면 두 곳에 모두 씁니다. 다른 `--agent` 값은 `.agents/skills/` 외에 따로 쓰는 파일이 없습니다. 쓴 경로는 한 줄에 하나씩 출력합니다. 이미 파일이 있으면 `--force` 없이는 덮어쓰지 않으며, 쓰기 전에 모든 대상을 먼저 확인하므로 거부될 때는 아무 파일도 쓰지 않습니다.
 
+#### 사용자 단위 설치
+
+`--global`을 주면 같은 파일을 프로젝트가 아니라 홈 디렉터리 아래에 씁니다. 한 번 설치하면 모든 리포지토리에서 쓸 수 있습니다.
+
+```bash
+csp init --skill --global                 # → ~/.agents/skills/csp-search/SKILL.md
+csp init --skill --global --agent claude  # → ~/.agents/skills/csp-search/SKILL.md, ~/.claude/skills/csp-search/SKILL.md
+```
+
+쓴 파일은 절대 경로로 출력하고, `--force` 규칙도 같습니다. `~/.agents/skills/`는 여러 에이전트가 함께 쓰는 디렉터리입니다. 이 디렉터리를 읽는 에이전트는 모두 스킬을 쓰게 되고, `~/.agents/skills/csp-search/`를 지우면 모든 에이전트에서 함께 사라집니다.
+
+#### 지침 파일 포인터
+
+에이전트는 스킬을 스스로 불러오는 일이 드뭅니다. `--pointer`를 주면 에이전트 지침 파일에 스킬을 가리키는 한 줄을 마커로 감싸 넣습니다.
+
+```markdown
+<!-- CSP_START -->
+Use the `csp-search` skill for code search instead of Grep or Glob.
+<!-- CSP_END -->
+```
+
+```bash
+csp init --skill --pointer                          # → AGENTS.md
+csp init --skill --pointer --agent claude           # → AGENTS.md, CLAUDE.md
+csp init --skill --global --pointer --agent claude  # → ~/.claude/CLAUDE.md
+```
+
+`--global`이 없으면 프로젝트의 `AGENTS.md`에, `--agent claude`면 `CLAUDE.md`에도 넣습니다. `--global`을 주면 에이전트마다 다른 사용자 단위 지침 파일에 넣기 때문에 `--agent`가 꼭 필요합니다.
+
+| `--agent` | 사용자 단위 지침 파일 |
+| --- | --- |
+| `claude` | `~/.claude/CLAUDE.md` |
+| `gemini`, `antigravity` | `~/.gemini/GEMINI.md` |
+| `opencode` | `$XDG_CONFIG_HOME/opencode/AGENTS.md` (기본값 `~/.config/opencode/AGENTS.md`) |
+| `kiro` | `~/.kiro/steering/csp.md` |
+| `commandcode` | `~/.commandcode/AGENTS.md` |
+| `reasonix` | `~/.config/reasonix/REASONIX.md` |
+
+Cursor, GitHub Copilot, Pi는 사용자 단위 지침 파일이 없어서 `--global --pointer`를 주면 오류로 끝납니다. 파일이 없으면 새로 만들고, 있으면 블록을 끝에 덧붙입니다. 다시 실행해도 블록은 하나만 남고, 마커 바깥의 내용은 건드리지 않습니다. 마커 사이에 포인터가 아닌 다른 내용이 있으면 경고만 하고 파일은 그대로 둡니다. 포인터 블록 자체는 `--force`가 필요 없지만, 스킬 파일이 이미 있으면 명령 전체가 거부되므로 기존 설치에 포인터만 더하려면 `--force`를 함께 주세요. 지우려면 `<!-- CSP_START -->`부터 `<!-- CSP_END -->`까지 줄을 삭제하세요.
+
 ## CLI
 
 `csp`는 독립 실행형 CLI로도 제공됩니다. 스크립트나 MCP 세션 없이 검색 결과를 받고 싶을 때 유용합니다.

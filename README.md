@@ -398,6 +398,46 @@ csp init --skill --agent claude  # → .agents/skills/csp-search/SKILL.md and .c
 
 `.agents/skills/` is the cross-agent skills directory that Codex, Cursor, Gemini CLI, GitHub Copilot, OpenCode, and Pi read. Claude Code reads `.claude/skills/` instead, so `--agent claude` writes both; other `--agent` values add nothing beyond `.agents/skills/`. `csp init --skill` prints each path it writes and refuses to overwrite an existing file unless you pass `--force`. It checks every target before writing, so a refusal leaves nothing half-written.
 
+#### User-level install
+
+`--global` writes the same files under your home directory instead of the project, so one install covers every repository:
+
+```bash
+csp init --skill --global                 # → ~/.agents/skills/csp-search/SKILL.md
+csp init --skill --global --agent claude  # → ~/.agents/skills/csp-search/SKILL.md and ~/.claude/skills/csp-search/SKILL.md
+```
+
+It prints the absolute paths it writes and follows the same `--force` rule. `~/.agents/skills/` is shared: every agent that reads it picks up the skill, and deleting `~/.agents/skills/csp-search/` removes it for all of them.
+
+#### Instructions pointer
+
+Agents rarely load a skill on their own. `--pointer` adds a marked line that points to it in the agent's instructions file:
+
+```markdown
+<!-- CSP_START -->
+Use the `csp-search` skill for code search instead of Grep or Glob.
+<!-- CSP_END -->
+```
+
+```bash
+csp init --skill --pointer                          # → AGENTS.md
+csp init --skill --pointer --agent claude           # → AGENTS.md and CLAUDE.md
+csp init --skill --global --pointer --agent claude  # → ~/.claude/CLAUDE.md
+```
+
+Without `--global`, the pointer goes into the project's `AGENTS.md`, plus `CLAUDE.md` with `--agent claude`. With `--global`, it goes into the agent's user-level instructions file, so `--agent` is required:
+
+| `--agent` | User-level instructions file |
+| --- | --- |
+| `claude` | `~/.claude/CLAUDE.md` |
+| `gemini`, `antigravity` | `~/.gemini/GEMINI.md` |
+| `opencode` | `$XDG_CONFIG_HOME/opencode/AGENTS.md` (default `~/.config/opencode/AGENTS.md`) |
+| `kiro` | `~/.kiro/steering/csp.md` |
+| `commandcode` | `~/.commandcode/AGENTS.md` |
+| `reasonix` | `~/.config/reasonix/REASONIX.md` |
+
+Cursor, GitHub Copilot, and Pi have no user-level instructions file, so `--global --pointer` exits with an error for them. The file is created if it is missing; otherwise the block is appended, and running the command again leaves exactly one block. Text outside the markers is never changed. If the markers already hold something other than the pointer, csp warns and leaves the file alone. The pointer block itself needs no `--force`, but the command still refuses without `--force` when the skill files already exist, so add `--force` to add the pointer to an existing install. To remove it, delete the lines from `<!-- CSP_START -->` through `<!-- CSP_END -->`.
+
 ## CLI
 
 `csp` also ships as a standalone CLI. This is useful in scripts or anywhere you want search results without an MCP session.

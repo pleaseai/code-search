@@ -7,12 +7,13 @@
 mod clear;
 mod file_types;
 mod init;
+mod init_pointer;
 mod init_skill;
 mod mcp_http;
 mod mcp_server;
 mod search;
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand, ValueEnum};
@@ -127,6 +128,16 @@ enum Command {
         /// agents add nothing beyond .agents/skills/).
         #[arg(long)]
         skill: bool,
+        /// With --skill: install under the home directory instead of the
+        /// project (~/.agents/skills/, plus ~/.claude/skills/ with --agent
+        /// claude). ~/.agents/skills/ is shared by every agent that reads it.
+        #[arg(long, requires = "skill")]
+        global: bool,
+        /// With --skill: add a marked one-line pointer to the skill in the
+        /// agent's instructions file (AGENTS.md, plus CLAUDE.md with --agent
+        /// claude; with --global, the agent's user-level file).
+        #[arg(long, requires = "skill")]
+        pointer: bool,
     },
     /// List the file extensions indexed per content type.
     #[command(name = "file-types")]
@@ -196,26 +207,15 @@ fn dispatch_with_stats(command: Command, stats_file: &Path) -> u8 {
             agent,
             force,
             skill,
-        } => {
-            let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-            let written = if skill {
-                init_skill::run_init_skill(agent, force, &cwd)
-            } else {
-                init::run_init(agent.unwrap_or(Agent::Claude), force, &cwd).map(|rel| vec![rel])
-            };
-            match written {
-                Ok(paths) => {
-                    for rel in paths {
-                        println!("Created {rel}");
-                    }
-                    EXIT_SUCCESS
-                }
-                Err(e) => {
-                    eprintln!("{e}");
-                    EXIT_FAILURE
-                }
-            }
-        }
+            global,
+            pointer,
+        } => init::dispatch_init(init::InitArgs {
+            agent,
+            force,
+            skill,
+            global,
+            pointer,
+        }),
         Command::Savings { verbose } => {
             print!(
                 "{}",

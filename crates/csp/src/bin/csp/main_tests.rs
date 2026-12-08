@@ -161,6 +161,8 @@ fn dispatch_init_writes_agent_file() {
         agent: Some(Agent::Claude),
         force: false,
         skill: false,
+        global: false,
+        pointer: false,
     });
     std::env::set_current_dir(original).unwrap();
 
