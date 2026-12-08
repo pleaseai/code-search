@@ -7,6 +7,17 @@
 
 use std::path::Path;
 
+/// The model that embeds queries for a persisted index.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum QueryModel {
+    /// The model that loaded.
+    Loaded,
+    /// A stub of the index's dimension, standing in for a loaded model of
+    /// another dimension. Consistent only with stub vectors, or with vectors
+    /// whose kind is unrecorded.
+    StubOfIndexDim,
+}
+
 /// Decide how queries are embedded for a persisted index whose vectors were
 /// embedded by a `built_with` model (the manifest's `modelKind`) when the
 /// manifest's model loaded as a `query_kind` model
@@ -21,17 +32,6 @@ use std::path::Path;
 /// whatever that model's dimension. `modelKind` is optional in the manifest,
 /// and an index without it can't be checked, so `None` keeps the old
 /// dimension-only alignment.
-/// The model that embeds queries for a persisted index.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum QueryModel {
-    /// The model that loaded.
-    Loaded,
-    /// A stub of the index's dimension, standing in for a loaded model of
-    /// another dimension. Consistent only with stub vectors, or with vectors
-    /// whose kind is unrecorded.
-    StubOfIndexDim,
-}
-
 pub(super) fn check_query_model(
     dir: &Path,
     model_id: &str,
