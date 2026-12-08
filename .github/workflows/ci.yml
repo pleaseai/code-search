@@ -39,3 +39,8 @@ jobs:
 
       - name: Lint
         run: bun run lint
+
+      # Fake-npm tests for the release workflows' publish script (#189); no
+      # registry access.
+      - name: Test npm publish script
+        run: scripts/test-npm-publish-resumable.sh

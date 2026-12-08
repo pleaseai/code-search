@@ -205,21 +205,29 @@ jobs:
       # the wrapper at exactly the platform packages published here, at this
       # release's version (napi prepublish used to do this, but it also
       # re-published every platform package and failed the wrapper publish).
+      # The script skips versions already on the registry and retries transient
+      # failures, so a re-run after a partial publish only publishes what is
+      # missing (#189); the wrapper goes out only once every platform package is up.
       - name: Publish to npm
         working-directory: crates/csp-node
         run: |
           set -euo pipefail
           test -f index.js || { echo "::error::index.js (JS loader) is missing" >&2; exit 1; }
+          dirs=()
           published=()
           for dir in npm/*/; do
             if compgen -G "$dir/*.node" > /dev/null; then
-              echo "publishing platform package: $dir"
-              npm publish "$dir" --access public
+              dirs+=("$dir")
               published+=("$(node -p "require('./${dir}package.json').name")")
             else
               echo "skipping $dir (no addon built for this target)"
             fi
           done
+          if [ "${#dirs[@]}" -eq 0 ]; then
+            echo "::error::no platform package has an addon" >&2
+            exit 1
+          fi
+          "$GITHUB_WORKSPACE/scripts/npm-publish-resumable.sh" "${dirs[@]}"
           node -e '
             const fs = require("fs")
             const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"))
@@ -227,5 +235,4 @@ jobs:
             fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n")
             console.log("wrapper optionalDependencies:", pkg.optionalDependencies)
           ' "${published[@]}"
-          echo "publishing wrapper: @pleaseai/csp-sdk"
-          npm publish --access public
+          "$GITHUB_WORKSPACE/scripts/npm-publish-resumable.sh" .

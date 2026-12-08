@@ -96,6 +96,8 @@ startup win. bun users who want the fast path add `@pleaseai/csp` to
    materializes `npm/dist/<pkg>/` for each platform (and the wrapper, with the
    repo-root `README.md` + `LICENSE` copied in).
 3. Publish each platform package, then the wrapper, with
-   `npm publish ./<pkg> --access public` (CI: `id-token: write`). Auth is npm
-   Trusted Publishing (OIDC) — no token, and provenance is generated
-   automatically, so no `--provenance` flag is needed.
+   `scripts/npm-publish-resumable.sh` (`npm publish ./<pkg> --access public`;
+   CI: `id-token: write`). It skips versions already on npm and retries
+   transient failures, so re-running a partly failed publish only publishes
+   what is missing. Auth is npm Trusted Publishing (OIDC) — no token, and
+   provenance is generated automatically, so no `--provenance` flag is needed.
