@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::init_pointer::PointerOutcome;
-use crate::init_skill::{install_skill, InstallReport, Target, UserDirs};
+use crate::init_skill::{install_skill, InstallError, InstallReport, Target, UserDirs};
 use crate::{Agent, EXIT_FAILURE, EXIT_SUCCESS};
 
 /// Parsed `csp init` flags.
@@ -26,12 +26,16 @@ pub(crate) fn dispatch_init(args: InitArgs) -> u8 {
         } else {
             Ok(Target::Project(cwd))
         };
-        target.and_then(|t| install_skill(args.agent, args.force, args.pointer, &t))
+        target
+            .map_err(InstallError::from)
+            .and_then(|t| install_skill(args.agent, args.force, args.pointer, &t))
     } else {
-        run_init(args.agent.unwrap_or(Agent::Claude), args.force, &cwd).map(|rel| InstallReport {
-            skills: vec![PathBuf::from(rel)],
-            pointers: Vec::new(),
-        })
+        run_init(args.agent.unwrap_or(Agent::Claude), args.force, &cwd)
+            .map(|rel| InstallReport {
+                skills: vec![PathBuf::from(rel)],
+                pointers: Vec::new(),
+            })
+            .map_err(InstallError::from)
     };
     match result {
         Ok(report) => {
@@ -39,7 +43,8 @@ pub(crate) fn dispatch_init(args: InitArgs) -> u8 {
             EXIT_SUCCESS
         }
         Err(e) => {
-            eprintln!("{e}");
+            print_report(&e.done);
+            eprintln!("{}", e.message);
             EXIT_FAILURE
         }
     }

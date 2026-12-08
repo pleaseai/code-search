@@ -132,7 +132,9 @@ fn global_pointer_writes_user_instructions_file() {
 #[test]
 fn global_pointer_without_agent_errors_and_writes_nothing() {
     let home = tempdir().unwrap();
-    let err = install_skill(None, false, true, &user(home.path())).unwrap_err();
+    let err = install_skill(None, false, true, &user(home.path()))
+        .unwrap_err()
+        .message;
     assert!(err.contains("--agent"), "{err}");
     assert_eq!(std::fs::read_dir(home.path()).unwrap().count(), 0);
 }
@@ -140,7 +142,9 @@ fn global_pointer_without_agent_errors_and_writes_nothing() {
 #[test]
 fn global_pointer_for_agent_without_file_errors_and_writes_nothing() {
     let home = tempdir().unwrap();
-    let err = install_skill(Some(Agent::Cursor), false, true, &user(home.path())).unwrap_err();
+    let err = install_skill(Some(Agent::Cursor), false, true, &user(home.path()))
+        .unwrap_err()
+        .message;
     assert!(err.contains("cursor"), "{err}");
     assert_eq!(std::fs::read_dir(home.path()).unwrap().count(), 0);
 }
@@ -159,4 +163,19 @@ fn global_and_pointer_require_skill() {
         panic!("expected the init subcommand");
     };
     assert!(global && pointer);
+}
+
+#[test]
+fn pointer_failure_keeps_completed_writes_in_the_error() {
+    let dir = tempdir().unwrap();
+    // A directory named CLAUDE.md cannot be read as a file.
+    std::fs::create_dir(dir.path().join("CLAUDE.md")).unwrap();
+    let project = Target::Project(dir.path().to_path_buf());
+    let err = install_skill(Some(Agent::Claude), false, true, &project).unwrap_err();
+    assert!(err.message.contains("CLAUDE.md"), "{}", err.message);
+    assert_eq!(err.done.skills.len(), 2);
+    assert_eq!(
+        err.done.pointers,
+        [(PathBuf::from("AGENTS.md"), PointerOutcome::Created)]
+    );
 }
