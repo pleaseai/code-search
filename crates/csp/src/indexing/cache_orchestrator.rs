@@ -14,6 +14,7 @@ use crate::indexing::dense::{load_model, Model, DEFAULT_MODEL_NAME};
 use crate::indexing::file_walker::walk_files;
 use crate::indexing::files::get_extensions;
 use crate::indexing::files::get_max_file_bytes;
+use crate::indexing::grammars::{chunker_fingerprint, files_to_rechunk, grammar_available_offline};
 use crate::indexing::index::{
     ensure_dir, normalize_content, parse_manifest, read_chunks, CspIndex, IndexManifest,
     LoadOptions, INDEX_SCHEMA_VERSION,
@@ -172,6 +173,11 @@ fn manifest_compatible(
     if manifest.chunk_size != Some(DESIRED_CHUNK_LENGTH_CHARS as u32) {
         return false;
     }
+    // Likewise a chunker change or another grammar set (a language-pack
+    // upgrade, or a build that compiles grammars in) re-chunks unchanged files.
+    if manifest.chunker_fingerprint.as_deref() != Some(chunker_fingerprint()) {
+        return false;
+    }
     // A model change makes the persisted vectors incompatible with queries
     // embedded by the new model, so a cache built with a different model is stale.
     if manifest.model_id != expected_model {
@@ -237,6 +243,27 @@ fn try_reuse(
     retriever: &Retriever,
     query_model: &Model,
 ) -> Option<CspIndex> {
+    try_reuse_with(
+        cache_dir,
+        is_git,
+        source_hash,
+        expected_model,
+        retriever,
+        query_model,
+        &grammar_available_offline,
+    )
+}
+
+/// [`try_reuse`] with an injectable offline grammar check.
+fn try_reuse_with(
+    cache_dir: &Path,
+    is_git: bool,
+    source_hash: Option<&str>,
+    expected_model: &str,
+    retriever: &Retriever,
+    query_model: &Model,
+    grammar_available: &dyn Fn(&str) -> bool,
+) -> Option<CspIndex> {
     let manifest = read_manifest(cache_dir)?;
     if !manifest_compatible(&manifest, expected_model, retriever, query_model) {
         return None;
@@ -244,6 +271,11 @@ fn try_reuse(
     // Local sources additionally validate the live source-file hash; git sources
     // are URL+ref keyed (no cheap live hash).
     if !is_git && Some(manifest.content_hash.as_str()) != source_hash {
+        return None;
+    }
+    // A file line-chunked for a grammar that now loads offline makes the cache
+    // stale; the incremental rebuild re-chunks just those files.
+    if !files_to_rechunk(&manifest.files, grammar_available).is_empty() {
         return None;
     }
     // `load_from_disk` loads the dense model again, and a retried load may have
@@ -260,5 +292,7 @@ fn try_reuse(
     Some(index)
 }
 
+#[cfg(test)]
+mod chunker_tests;
 #[cfg(test)]
 mod tests;

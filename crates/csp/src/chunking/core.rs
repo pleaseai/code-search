@@ -335,30 +335,50 @@ pub fn chunk_lines(text: &str, desired_length: usize) -> Vec<ChunkBoundary> {
 /// boundary is converted to a **character** offset for the caller — matching
 /// semble's `len(as_bytes[:n].decode("utf-8"))`.
 pub fn chunk(text: &str, language: &str, desired_length: usize) -> Option<Vec<ChunkBoundary>> {
+    try_chunk(text, language, desired_length).ok()
+}
+
+/// Why [`try_chunk`] produced no boundaries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AstFailure {
+    /// The grammar could not be loaded: unknown to the pack, not compiled into
+    /// this build, or its download failed (e.g. offline).
+    NoGrammar,
+    /// The grammar loaded but the parser rejected it or returned no tree.
+    Parse,
+}
+
+/// [`chunk`], reporting why AST chunking failed so callers can tell a missing
+/// grammar (which may load later) from a parse failure.
+pub fn try_chunk(
+    text: &str,
+    language: &str,
+    desired_length: usize,
+) -> Result<Vec<ChunkBoundary>, AstFailure> {
     if text.trim().is_empty() {
-        return Some(Vec::new());
+        return Ok(Vec::new());
     }
-    let grammar = grammar_for(language)?;
+    let grammar = grammar_for(language).ok_or(AstFailure::NoGrammar)?;
     let tree = {
         // The scanner is created in `set_language`, used by `parse`, and
         // destroyed when the parser drops, so all three stay under the lock.
         let _guard = lock(&grammar.parse_lock);
         let mut parser = Parser::new();
         if parser.set_language(&grammar.language).is_err() {
-            return None;
+            return Err(AstFailure::Parse);
         }
-        parser.parse(text.as_bytes(), None)?
+        parser
+            .parse(text.as_bytes(), None)
+            .ok_or(AstFailure::Parse)?
     };
     let byte_boundaries = merge_node(&TsNode(tree.root_node()), desired_length);
-    Some(
-        byte_boundaries
-            .iter()
-            .map(|b| ChunkBoundary {
-                start: byte_to_char(text, b.start),
-                end: byte_to_char(text, b.end),
-            })
-            .collect(),
-    )
+    Ok(byte_boundaries
+        .iter()
+        .map(|b| ChunkBoundary {
+            start: byte_to_char(text, b.start),
+            end: byte_to_char(text, b.end),
+        })
+        .collect())
 }
 
 #[cfg(test)]

@@ -10,6 +10,7 @@ use crate::indexing::cache::sha256_hex;
 use crate::indexing::create::{create_index_from_path, CreateIndexOptions};
 use crate::indexing::dense::{load_model, make_stub_model, Model, SelectableBasicBackend};
 use crate::indexing::file_sizes::{read_file_chars, FileSizes};
+use crate::indexing::grammars::chunker_fingerprint;
 use crate::indexing::lexical::{load_retriever, retriever_for_manifest, LexicalIndex, Retriever};
 use crate::indexing::types::{validate_layout, FileManifest, PreviousIndex};
 use crate::search::{search as run_search, SearchOptions as RunSearchOptions, SearchResult};
@@ -19,7 +20,8 @@ use crate::types::{chunk_from_dict, chunk_to_dict, Chunk, ChunkDict, ContentType
 /// older caches are rebuilt rather than misread. v2: per-file `files` manifest
 /// and id-keyed `bm25.json` (upstream #225). v3: Shimmer `sparse_index.bin` or
 /// the BM25 fallback, recorded as `retriever` / `sparseModelId` (upstream #341).
-pub const INDEX_SCHEMA_VERSION: u32 = 3;
+/// v4: `chunkerFingerprint` and per-file `missingGrammar` (#94).
+pub const INDEX_SCHEMA_VERSION: u32 = 4;
 
 /// Default content selection (code-only).
 pub const DEFAULT_CONTENT: &[ContentType] = &[ContentType::Code];
@@ -371,6 +373,7 @@ impl CspIndex {
             chunk_size: Some(DESIRED_CHUNK_LENGTH_CHARS as u32),
             retriever: Some(self.sparse_index.kind().to_string()),
             sparse_model_id: self.sparse_model_id.clone(),
+            chunker_fingerprint: Some(chunker_fingerprint().to_string()),
             files: self.files.clone(),
         };
         let manifest_json = serde_json::to_string(&manifest).map_err(|e| e.to_string())?;

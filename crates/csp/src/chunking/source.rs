@@ -6,28 +6,74 @@
 //! is supported and the line fallback otherwise. Only `\n` counts as a newline
 //! for line numbering (semble parity).
 
-use super::core::{chunk as chunk_ast, chunk_lines, is_supported_language, ChunkBoundary};
+use super::core::{chunk_lines, is_supported_language, try_chunk, AstFailure, ChunkBoundary};
 use crate::types::Chunk;
 
 /// The desired length of chunks in characters (semble `_DESIRED_CHUNK_LENGTH_CHARS`).
 pub const DESIRED_CHUNK_LENGTH_CHARS: usize = 750;
 
+/// Version of csp's own chunking logic, recorded (hashed with the grammar set)
+/// in each cached index's `chunkerFingerprint`. **Bump it whenever unchanged
+/// input can chunk differently**: the AST merge in `core.rs`, the line
+/// fallback, the line numbering below, or the extension → language map in
+/// `indexing/files.rs`. A bump makes every cached index rebuild in full
+/// (ADR-0005). `DESIRED_CHUNK_LENGTH_CHARS` is recorded separately.
+pub const CHUNKER_VERSION: u32 = 1;
+
+/// The chunks of one file, plus why it was line-chunked when it had a grammar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceChunks {
+    pub chunks: Vec<Chunk>,
+    /// The language whose pack grammar could not be loaded, so the file fell
+    /// back to line chunking. `None` when the file was AST-chunked, has no
+    /// pack language, or its grammar loaded but the parse failed.
+    pub missing_grammar: Option<String>,
+}
+
 /// Chunk pre-read source text.
 pub fn chunk_source(source: &str, file_path: &str, language: Option<&str>) -> Vec<Chunk> {
+    chunk_source_detailed(source, file_path, language).chunks
+}
+
+/// [`chunk_source`], also reporting a grammar that could not be loaded.
+pub fn chunk_source_detailed(
+    source: &str,
+    file_path: &str,
+    language: Option<&str>,
+) -> SourceChunks {
     if source.trim().is_empty() {
-        return Vec::new();
+        return SourceChunks {
+            chunks: Vec::new(),
+            missing_grammar: None,
+        };
     }
 
     let mut boundaries: Option<Vec<ChunkBoundary>> = None;
+    let mut missing_grammar = None;
     if let Some(lang) = language {
         if is_supported_language(lang) {
-            boundaries = chunk_ast(source, lang, DESIRED_CHUNK_LENGTH_CHARS);
+            match try_chunk(source, lang, DESIRED_CHUNK_LENGTH_CHARS) {
+                Ok(found) => boundaries = Some(found),
+                Err(AstFailure::NoGrammar) => missing_grammar = Some(lang.to_string()),
+                Err(AstFailure::Parse) => {}
+            }
         }
     }
-    // `if` (not `else`): the parser's error state is `None` — fall through to
-    // the line chunker.
+    // A failed AST chunk leaves `None` — fall through to the line chunker.
     let boundaries = boundaries.unwrap_or_else(|| chunk_lines(source, DESIRED_CHUNK_LENGTH_CHARS));
+    SourceChunks {
+        chunks: to_chunks(source, file_path, language, boundaries),
+        missing_grammar,
+    }
+}
 
+/// Turn character-offset boundaries into [`Chunk`]s with 1-indexed lines.
+fn to_chunks(
+    source: &str,
+    file_path: &str,
+    language: Option<&str>,
+    boundaries: Vec<ChunkBoundary>,
+) -> Vec<Chunk> {
     // Resolve 1-indexed line numbers in a single forward pass over the source's
     // characters (boundaries are sorted by start offset).
     let chars: Vec<char> = source.chars().collect();
