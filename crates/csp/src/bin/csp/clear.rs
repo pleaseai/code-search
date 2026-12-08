@@ -1,0 +1,151 @@
+//! `clear` subcommand body: removes the index cache, savings telemetry, or
+//! orphaned indexes.
+
+use std::path::Path;
+
+use csp::indexing::cache::{clear_index_cache, clear_orphan_indexes, CacheLocation};
+use csp::stats::{clear_savings, default_stats_file};
+
+use crate::{EXIT_FAILURE, EXIT_SUCCESS};
+
+const CLEAR_CHOICES: &str = "all, index, savings, orphans";
+
+pub(crate) fn run_clear(what: &str) -> u8 {
+    run_clear_at(what, &Default::default(), &default_stats_file())
+}
+
+/// `run_clear` with the cache location and savings file injected, so tests can
+/// exercise the destructive branches against temp dirs instead of real `~/.csp`.
+fn run_clear_at(what: &str, cache_loc: &CacheLocation, stats_file: &Path) -> u8 {
+    if !["all", "index", "savings", "orphans"].contains(&what) {
+        eprintln!("Invalid clear type: {what}. Choices: {CLEAR_CHOICES}");
+        return EXIT_FAILURE;
+    }
+    // Track failures so a maintenance command that couldn't clear the index
+    // reports a non-zero exit status (automation relies on it).
+    let mut failed = false;
+    if what == "index" || what == "all" {
+        match clear_index_cache(cache_loc) {
+            Ok(r) if r.cleared => {
+                println!(
+                    "Cleared {} cached index entries at `{}`",
+                    r.entries,
+                    r.path.display()
+                );
+            }
+            Ok(r) => println!("No index cache found at `{}`", r.path.display()),
+            Err(e) => {
+                eprintln!("{e}");
+                failed = true;
+            }
+        }
+    }
+    if what == "savings" || what == "all" {
+        let (path, cleared) = clear_savings(stats_file);
+        if cleared {
+            println!("Cleared savings at `{}`", path.display());
+        } else {
+            println!("No savings file found at `{}`", path.display());
+        }
+    }
+    // Mirrors upstream: `orphans` is its own choice, never folded into `all`.
+    if what == "orphans" {
+        match clear_orphan_indexes(cache_loc) {
+            Ok(removed) if removed.is_empty() => println!("No orphaned indexes found"),
+            Ok(removed) => {
+                for orphan in removed {
+                    println!("Cleared orphaned index for `{}`", orphan.source_id);
+                }
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                failed = true;
+            }
+        }
+    }
+    if failed {
+        EXIT_FAILURE
+    } else {
+        EXIT_SUCCESS
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use csp::types::ContentType;
+    use std::path::PathBuf;
+    use tempfile::tempdir;
+
+    #[test]
+    fn run_clear_rejects_unknown_type() {
+        // Validation-only branch — does not touch any real ~/.csp data.
+        assert_eq!(run_clear("bogus"), EXIT_FAILURE);
+    }
+
+    #[test]
+    fn run_clear_at_handles_index_savings_and_all() {
+        // Point both the cache home and the savings file at temp dirs so the
+        // destructive branches run without touching real ~/.csp.
+        let home = tempdir().unwrap();
+        let loc = CacheLocation {
+            base_dir: Some(home.path().to_path_buf()),
+            ..Default::default()
+        };
+        let stats = home.path().join("savings.jsonl");
+
+        // Nothing there yet → still a clean (success) exit for each branch.
+        assert_eq!(run_clear_at("index", &loc, &stats), EXIT_SUCCESS);
+        assert_eq!(run_clear_at("savings", &loc, &stats), EXIT_SUCCESS);
+        assert_eq!(run_clear_at("all", &loc, &stats), EXIT_SUCCESS);
+        assert_eq!(run_clear_at("orphans", &loc, &stats), EXIT_SUCCESS);
+    }
+
+    #[test]
+    fn run_clear_at_orphans_removes_only_dead_sources() {
+        use csp::indexing::cache::{resolve_cache_dir, resolve_index_root};
+        use csp::indexing::index::{IndexManifest, INDEX_SCHEMA_VERSION};
+
+        let home = tempdir().unwrap();
+        let loc = CacheLocation {
+            base_dir: Some(home.path().join(".csp")),
+            ..Default::default()
+        };
+        let stats = home.path().join("savings.jsonl");
+        let write_entry = |source: &Path| -> PathBuf {
+            let dir = resolve_cache_dir(&source.to_string_lossy(), &[ContentType::Code], &loc);
+            std::fs::create_dir_all(&dir).unwrap();
+            let manifest = IndexManifest {
+                schema_version: INDEX_SCHEMA_VERSION,
+                content_hash: "hash".to_string(),
+                source_id: Some(source.to_string_lossy().into_owned()),
+                content: vec![ContentType::Code],
+                model_id: "model".to_string(),
+                model_kind: Some("stub".to_string()),
+                chunk_size: Some(750),
+                retriever: Some("bm25".to_string()),
+                sparse_model_id: None,
+                files: Default::default(),
+            };
+            std::fs::write(
+                dir.join("manifest.json"),
+                serde_json::to_string(&manifest).unwrap(),
+            )
+            .unwrap();
+            dir
+        };
+        let live = home.path().join("live");
+        std::fs::create_dir_all(&live).unwrap();
+        let live_dir = write_entry(&live);
+        let dead_dir = write_entry(&home.path().join("gone"));
+
+        assert_eq!(run_clear_at("orphans", &loc, &stats), EXIT_SUCCESS);
+        assert!(live_dir.exists());
+        assert!(!dead_dir.exists());
+        // `all` never sweeps orphans on its own; it removes the whole root,
+        // live entries included.
+        assert_eq!(run_clear_at("all", &loc, &stats), EXIT_SUCCESS);
+        assert!(!live_dir.exists());
+        assert!(!resolve_index_root(&loc).exists());
+    }
+}
