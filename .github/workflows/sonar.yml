@@ -26,6 +26,10 @@ jobs:
         with:
           # Full history so SonarQube Cloud can attribute new code / blame.
           fetch-depth: 0
+          # Analysis-only job: blame and the PR merge-base read the local
+          # history fetched above, and nothing pushes, so don't leave the
+          # token in .git/config for the build and scanner steps.
+          persist-credentials: false
 
       # --- Rust coverage (coverage/rust-lcov.info) ---
       - name: Install pinned toolchain
