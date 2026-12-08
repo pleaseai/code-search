@@ -23,51 +23,69 @@ fn run_clear_at(what: &str, cache_loc: &CacheLocation, stats_file: &Path) -> u8 
     }
     // Track failures so a maintenance command that couldn't clear the index
     // reports a non-zero exit status (automation relies on it).
-    let mut failed = false;
+    let mut ok = true;
     if what == "index" || what == "all" {
-        match clear_index_cache(cache_loc) {
-            Ok(r) if r.cleared => {
-                println!(
-                    "Cleared {} cached index entries at `{}`",
-                    r.entries,
-                    r.path.display()
-                );
-            }
-            Ok(r) => println!("No index cache found at `{}`", r.path.display()),
-            Err(e) => {
-                eprintln!("{e}");
-                failed = true;
-            }
-        }
+        ok &= clear_index(cache_loc);
     }
     if what == "savings" || what == "all" {
-        let (path, cleared) = clear_savings(stats_file);
-        if cleared {
-            println!("Cleared savings at `{}`", path.display());
-        } else {
-            println!("No savings file found at `{}`", path.display());
-        }
+        clear_savings_telemetry(stats_file);
     }
     // Mirrors upstream: `orphans` is its own choice, never folded into `all`.
     if what == "orphans" {
-        match clear_orphan_indexes(cache_loc) {
-            Ok(removed) if removed.is_empty() => println!("No orphaned indexes found"),
-            Ok(removed) => {
-                for orphan in removed {
-                    println!("Cleared orphaned index for `{}`", orphan.source_id);
-                }
-            }
-            Err(e) => {
-                eprintln!("{e}");
-                failed = true;
-            }
+        ok &= clear_orphans(cache_loc);
+    }
+    if ok {
+        EXIT_SUCCESS
+    } else {
+        EXIT_FAILURE
+    }
+}
+
+/// Removes the global index cache. Returns `false` when the removal failed.
+fn clear_index(cache_loc: &CacheLocation) -> bool {
+    match clear_index_cache(cache_loc) {
+        Ok(r) if r.cleared => {
+            println!(
+                "Cleared {} cached index entries at `{}`",
+                r.entries,
+                r.path.display()
+            );
+        }
+        Ok(r) => println!("No index cache found at `{}`", r.path.display()),
+        Err(e) => {
+            eprintln!("{e}");
+            return false;
         }
     }
-    if failed {
-        EXIT_FAILURE
+    true
+}
+
+/// Removes the savings telemetry file; a missing file is not an error.
+fn clear_savings_telemetry(stats_file: &Path) {
+    let (path, cleared) = clear_savings(stats_file);
+    if cleared {
+        println!("Cleared savings at `{}`", path.display());
     } else {
-        EXIT_SUCCESS
+        println!("No savings file found at `{}`", path.display());
     }
+}
+
+/// Removes cached indexes whose source no longer exists. Returns `false` when
+/// the sweep failed.
+fn clear_orphans(cache_loc: &CacheLocation) -> bool {
+    match clear_orphan_indexes(cache_loc) {
+        Ok(removed) if removed.is_empty() => println!("No orphaned indexes found"),
+        Ok(removed) => {
+            for orphan in removed {
+                println!("Cleared orphaned index for `{}`", orphan.source_id);
+            }
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            return false;
+        }
+    }
+    true
 }
 
 #[cfg(test)]
