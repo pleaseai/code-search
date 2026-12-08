@@ -236,12 +236,15 @@ its diagonal is each token's own code value.
 `create_index_from_path(path, options, previous)`: walk → per file: `detect_language`, size
 gate, read bytes, **sha256 the bytes**, store path **relative to `display_root`**. If `previous`
 has a manifest entry for the path with the same hash, the file's chunks and (already-normalised)
-vector rows are **moved** out of the previous index; otherwise the file is decoded, `chunk_source`d,
+vector rows are **moved** out of the previous index, unless the entry's `missingGrammar` names a
+grammar that now loads offline (`indexing::grammars::files_to_rechunk`, one check per language),
+in which case the file is re-chunked like a changed one; otherwise the file is decoded, `chunk_source`d,
 its old sparse postings removed and new ones added (`reindex_file`), and its chunks embedded. Paths in
 the previous manifest that the walk no longer yields have their postings removed. Finally
 `set_doc_order(chunk_ids)` and the rows are wrapped via `SelectableBasicBackend::from_normalized`.
-Returns chunks + sparse index + dense + a `files: FileManifest` (`{hash, start, count}` per file; a valid
-file that yields no chunks gets `count = 0`). Empty → error. Divergence from upstream: the reuse
+Returns chunks + sparse index + dense + a `files: FileManifest` (`{hash, start, count, missingGrammar?}`
+per file; a valid file that yields no chunks gets `count = 0`). A `previous` whose manifest has another
+`chunkerFingerprint` never gets here: `load_previous_for_incremental` rejects it, so the build is full. Empty → error. Divergence from upstream: the reuse
 key is the content hash, not `mtime_ns` (ADR-0005); the "same vector layout → mutate in place"
 special case is unnecessary because rows are moved, never copied. The retriever comes from
 `CreateIndexOptions.retriever` (default `load_retriever()`); a `previous` index built by the

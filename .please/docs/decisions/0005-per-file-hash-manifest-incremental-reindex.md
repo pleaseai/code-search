@@ -112,5 +112,9 @@ or changed file of that language, as before; a fallback file that is merely reus
 triggers a download.
 
 `INDEX_SCHEMA_VERSION` goes 3 → 4 instead of defaulting the new fields, so every existing cache
-rebuilds once. Old caches are rebuilt in place under the same cache key, so no orphan entry is
+rebuilds once. A missing `chunkerFingerprint` alone would already force that rebuild in a new
+binary; the bump is for the other direction. An older csp (schema 3) ignores unknown keys, so
+without the bump it would reuse a new cache and, on its next incremental rebuild, write the
+manifest back without `chunkerFingerprint` or `missingGrammar`. The bump makes it reject the
+cache instead. Old caches are rebuilt in place under the same cache key, so no orphan entry is
 left behind.

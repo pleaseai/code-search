@@ -274,7 +274,8 @@ fn try_reuse_with(
         return None;
     }
     // A file line-chunked for a grammar that now loads offline makes the cache
-    // stale; the incremental rebuild re-chunks just those files.
+    // stale. Local sources re-chunk just those files incrementally; git sources
+    // rebuild in full (`from_git` takes no incremental seed).
     if !files_to_rechunk(&manifest.files, grammar_available).is_empty() {
         return None;
     }
