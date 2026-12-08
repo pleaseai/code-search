@@ -101,7 +101,7 @@ impl CspMcpServer {
             default_source,
             default_ref,
             content,
-            Box::new(DiskLoadOrBuild),
+            Box::new(DiskLoadOrBuild::default()),
         )
     }
 

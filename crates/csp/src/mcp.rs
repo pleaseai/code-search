@@ -10,7 +10,7 @@
 //! async server's tokio tasks.
 
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -137,7 +137,22 @@ impl<T: LoadOrBuild + ?Sized> LoadOrBuild for Box<T> {
 }
 
 /// Default seam: route through the shared on-disk cache.
-pub struct DiskLoadOrBuild;
+#[derive(Debug, Clone, Default)]
+pub struct DiskLoadOrBuild {
+    /// Override for the cache home (`~/.csp` when `None`), threaded into
+    /// [`LoadOrBuildOptions::base_dir`] so callers such as tests can keep
+    /// index builds out of the real cache.
+    base_dir: Option<PathBuf>,
+}
+
+impl DiskLoadOrBuild {
+    /// A seam that caches indexes under `base_dir` instead of `~/.csp`.
+    pub fn with_base_dir(base_dir: impl Into<PathBuf>) -> Self {
+        Self {
+            base_dir: Some(base_dir.into()),
+        }
+    }
+}
 
 impl LoadOrBuild for DiskLoadOrBuild {
     fn load_or_build(
@@ -149,6 +164,7 @@ impl LoadOrBuild for DiskLoadOrBuild {
         load_or_build_index(
             source,
             &LoadOrBuildOptions {
+                base_dir: self.base_dir.clone(),
                 content: Some(content.to_vec()),
                 git_ref: git_ref.map(str::to_string),
                 ..Default::default()
@@ -204,7 +220,7 @@ pub struct IndexCache<S: LoadOrBuild = DiskLoadOrBuild> {
 impl IndexCache<DiskLoadOrBuild> {
     /// A cache backed by the real on-disk `load_or_build_index`.
     pub fn new() -> Self {
-        Self::with_seam(DiskLoadOrBuild)
+        Self::with_seam(DiskLoadOrBuild::default())
     }
 }
 

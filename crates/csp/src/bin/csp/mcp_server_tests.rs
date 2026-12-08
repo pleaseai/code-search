@@ -203,16 +203,20 @@ fn sample_source() -> tempfile::TempDir {
     dir
 }
 
+/// A code-only server over `source` whose index cache lives under
+/// `cache_home` instead of the real `~/.csp`, with savings telemetry off.
+fn isolated_server(source: &tempfile::TempDir, cache_home: &tempfile::TempDir) -> CspMcpServer {
+    CspMcpServer::for_test(
+        Some(source.path().to_string_lossy().into_owned()),
+        Box::new(DiskLoadOrBuild::with_base_dir(cache_home.path())),
+    )
+}
+
 #[tokio::test]
 async fn search_tool_call_returns_json_payload() {
     let dir = sample_source();
-    let mut server = CspMcpServer::new(
-        Some(dir.path().to_string_lossy().into_owned()),
-        None,
-        vec![ContentType::Code],
-    );
-    // Don't append telemetry to the developer's real ~/.csp during tests.
-    server.stats_file = None;
+    let cache_home = tempdir().unwrap();
+    let server = isolated_server(&dir, &cache_home);
     let result = server
         .search(Parameters(SearchParams {
             query: "greet".to_string(),
@@ -231,6 +235,9 @@ async fn search_tool_call_returns_json_payload() {
     };
     let value: serde_json::Value = serde_json::from_str(&text).unwrap();
     assert!(value.get("results").is_some() || value.get("error").is_some());
+    // The build was persisted under the injected cache home (#103).
+    let entries = fs::read_dir(cache_home.path().join("index")).unwrap();
+    assert_eq!(entries.count(), 1);
 }
 
 /// Extract the text payload of a tool result as parsed JSON.
@@ -263,12 +270,8 @@ async fn search_tool_call_honors_per_call_content() {
         "# Guide\n\nHow to greet a user by name from the command line.\n",
     )
     .unwrap();
-    let mut server = CspMcpServer::new(
-        Some(dir.path().to_string_lossy().into_owned()),
-        None,
-        vec![ContentType::Code],
-    );
-    server.stats_file = None;
+    let cache_home = tempdir().unwrap();
+    let server = isolated_server(&dir, &cache_home);
     let call = |content: Option<ContentSelection>| {
         server.search(Parameters(SearchParams {
             query: "greet".to_string(),
@@ -301,11 +304,8 @@ async fn search_tool_call_honors_per_call_content() {
 #[tokio::test]
 async fn find_related_tool_call_reports_missing_chunk() {
     let dir = sample_source();
-    let server = CspMcpServer::new(
-        Some(dir.path().to_string_lossy().into_owned()),
-        None,
-        vec![ContentType::Code],
-    );
+    let cache_home = tempdir().unwrap();
+    let server = isolated_server(&dir, &cache_home);
     let result = server
         .find_related(Parameters(FindRelatedParams {
             file_path: "nope.ts".to_string(),
