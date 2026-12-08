@@ -1,0 +1,172 @@
+//! Tests for `main.rs`: `--content` resolution and subcommand dispatch.
+
+use super::*;
+use tempfile::tempdir;
+
+#[test]
+fn resolve_content_defaults_to_code() {
+    assert_eq!(resolve_content(&[]), vec![ContentType::Code]);
+}
+
+#[test]
+fn resolve_content_all_expands() {
+    assert_eq!(
+        resolve_content(&[ContentFilter::All]),
+        vec![ContentType::Code, ContentType::Docs, ContentType::Config]
+    );
+}
+
+#[test]
+fn resolve_content_dedups() {
+    assert_eq!(
+        resolve_content(&[ContentFilter::Docs, ContentFilter::Docs]),
+        vec![ContentType::Docs]
+    );
+}
+
+pub(crate) fn build_index_dir() -> tempfile::TempDir {
+    let dir = tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("sample.ts"),
+        "export function greet(name: string) { return `hi ${name}` }\n",
+    )
+    .unwrap();
+    dir
+}
+
+#[test]
+fn dispatch_savings_succeeds() {
+    // format_savings_report only reads (a possibly-absent) savings file.
+    assert_eq!(dispatch(Command::Savings { verbose: true }), EXIT_SUCCESS);
+}
+
+/// Build a pre-built index into `out_dir` via the `index` subcommand.
+fn index_to(out_dir: &Path, src_dir: &Path) -> u8 {
+    dispatch(Command::Index {
+        path: Some(src_dir.to_string_lossy().into_owned()),
+        out: Some(out_dir.to_string_lossy().into_owned()),
+        content: vec![],
+    })
+}
+
+#[test]
+fn dispatch_index_requires_out() {
+    let src = build_index_dir();
+    let code = dispatch(Command::Index {
+        path: Some(src.path().to_string_lossy().into_owned()),
+        out: None,
+        content: vec![],
+    });
+    assert_eq!(code, EXIT_FAILURE);
+}
+
+#[test]
+fn dispatch_index_then_search_and_find_related() {
+    // Keep everything on an explicit --index path so the test never writes
+    // to the global ~/.csp auto-cache, and redirect savings telemetry to a
+    // temp file so it never touches the real ~/.csp/savings.jsonl.
+    let src = build_index_dir();
+    let out = tempdir().unwrap();
+    let stats_file = out.path().join("savings.jsonl");
+
+    assert_eq!(index_to(out.path(), src.path()), EXIT_SUCCESS);
+
+    let idx_path = out.path().to_string_lossy().into_owned();
+    let search = dispatch_with_stats(
+        Command::Search {
+            query: "greet".to_string(),
+            path: None,
+            top_k: Some(5),
+            max_snippet_lines: None,
+            content: vec![],
+            index: Some(idx_path.clone()),
+            git_ref: None,
+        },
+        &stats_file,
+    );
+    assert_eq!(search, EXIT_SUCCESS);
+
+    // sample.ts:1 has an indexable chunk → find-related succeeds.
+    let related = dispatch_with_stats(
+        Command::FindRelated {
+            file: "sample.ts".to_string(),
+            line: "1".to_string(),
+            path: None,
+            top_k: Some(5),
+            max_snippet_lines: None,
+            content: vec![],
+            index: Some(idx_path.clone()),
+            git_ref: None,
+        },
+        &stats_file,
+    );
+    assert_eq!(related, EXIT_SUCCESS);
+
+    // A non-integer line is a caller error → failure exit.
+    let bad = dispatch_with_stats(
+        Command::FindRelated {
+            file: "sample.ts".to_string(),
+            line: "abc".to_string(),
+            path: None,
+            top_k: Some(5),
+            max_snippet_lines: None,
+            content: vec![],
+            index: Some(idx_path),
+            git_ref: None,
+        },
+        &stats_file,
+    );
+    assert_eq!(bad, EXIT_FAILURE);
+
+    // The two successful calls appended one savings record each.
+    let recorded = std::fs::read_to_string(&stats_file).unwrap();
+    assert_eq!(recorded.lines().filter(|l| !l.is_empty()).count(), 2);
+}
+
+#[test]
+fn dispatch_search_reports_missing_index() {
+    // A nonexistent explicit --index path surfaces a load error → failure.
+    let missing = tempdir().unwrap();
+    let code = dispatch(Command::Search {
+        query: "greet".to_string(),
+        path: None,
+        top_k: Some(1),
+        max_snippet_lines: None,
+        content: vec![],
+        index: Some(
+            missing
+                .path()
+                .join("does-not-exist")
+                .to_string_lossy()
+                .into_owned(),
+        ),
+        git_ref: None,
+    });
+    assert_eq!(code, EXIT_FAILURE);
+}
+
+#[test]
+fn dispatch_init_writes_agent_file() {
+    // Init writes under the current working dir; run it in a temp cwd so it
+    // does not pollute the repo. Serialize cwd mutation with a mutex since
+    // tests share the process.
+    use std::sync::Mutex;
+    static CWD_LOCK: Mutex<()> = Mutex::new(());
+    let _guard = CWD_LOCK.lock().unwrap();
+
+    let dir = tempdir().unwrap();
+    let original = std::env::current_dir().unwrap();
+    std::env::set_current_dir(dir.path()).unwrap();
+    let code = dispatch(Command::Init {
+        agent: Some(Agent::Claude),
+        force: false,
+        skill: false,
+    });
+    std::env::set_current_dir(original).unwrap();
+
+    assert_eq!(code, EXIT_SUCCESS);
+    assert!(dir.path().join(".claude/agents/csp-search.md").exists());
+    // Without --skill, init writes only the sub-agent file.
+    assert!(!dir.path().join(".agents").exists());
+    assert!(!dir.path().join(".claude/skills").exists());
+}

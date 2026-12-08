@@ -1,0 +1,111 @@
+//! `init` subcommand body (sub-agent file) and the per-[`Agent`] embedded
+//! templates. The `--skill` variant lives in `init_skill.rs`.
+
+use std::path::Path;
+
+use crate::Agent;
+
+impl Agent {
+    fn slug(self) -> &'static str {
+        match self {
+            Agent::Antigravity => "antigravity",
+            Agent::Claude => "claude",
+            Agent::Commandcode => "commandcode",
+            Agent::Copilot => "copilot",
+            Agent::Cursor => "cursor",
+            Agent::Gemini => "gemini",
+            Agent::Kiro => "kiro",
+            Agent::Opencode => "opencode",
+            Agent::Pi => "pi",
+            Agent::Reasonix => "reasonix",
+        }
+    }
+
+    /// Destination (relative to cwd) of the written sub-agent file.
+    fn agent_path(self) -> String {
+        let base = if self == Agent::Copilot {
+            ".github".to_string()
+        } else {
+            format!(".{}", self.slug())
+        };
+        format!("{base}/agents/csp-search.md")
+    }
+
+    /// Embedded sub-agent template for this agent.
+    fn template(self) -> &'static str {
+        match self {
+            Agent::Antigravity => include_str!("agents/antigravity.md"),
+            Agent::Claude => include_str!("agents/claude.md"),
+            Agent::Commandcode => include_str!("agents/commandcode.md"),
+            Agent::Copilot => include_str!("agents/copilot.md"),
+            Agent::Cursor => include_str!("agents/cursor.md"),
+            Agent::Gemini => include_str!("agents/gemini.md"),
+            Agent::Kiro => include_str!("agents/kiro.md"),
+            Agent::Opencode => include_str!("agents/opencode.md"),
+            Agent::Pi => include_str!("agents/pi.md"),
+            Agent::Reasonix => include_str!("agents/reasonix.md"),
+        }
+    }
+}
+
+/// Write the agent sub-agent file under `cwd`. Returns the relative path written.
+pub(crate) fn run_init(agent: Agent, force: bool, cwd: &Path) -> Result<String, String> {
+    let rel = agent.agent_path();
+    let dest = cwd.join(&rel);
+    if dest.exists() && !force {
+        return Err(format!(
+            "{rel} already exists. Run with --force to overwrite."
+        ));
+    }
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(&dest, agent.template()).map_err(|e| e.to_string())?;
+    Ok(rel)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::ValueEnum;
+    use tempfile::tempdir;
+
+    #[test]
+    fn agent_path_uses_github_for_copilot() {
+        assert_eq!(Agent::Copilot.agent_path(), ".github/agents/csp-search.md");
+        assert_eq!(Agent::Claude.agent_path(), ".claude/agents/csp-search.md");
+    }
+
+    #[test]
+    fn init_writes_then_guards_overwrite() {
+        let dir = tempdir().unwrap();
+        let rel = run_init(Agent::Claude, false, dir.path()).unwrap();
+        assert_eq!(rel, ".claude/agents/csp-search.md");
+        let written = dir.path().join(&rel);
+        assert!(written.exists());
+        assert!(!std::fs::read_to_string(&written).unwrap().is_empty());
+
+        let err = run_init(Agent::Claude, false, dir.path()).unwrap_err();
+        assert!(err.contains("already exists"));
+        assert!(run_init(Agent::Claude, true, dir.path()).is_ok());
+    }
+
+    #[test]
+    fn agent_templates_match_cli_output_and_auto_cache() {
+        for agent in Agent::value_variants() {
+            let t = agent.template();
+            assert!(t.contains("file_path"), "{} lacks file_path", agent.slug());
+            assert!(
+                t.contains("start_line"),
+                "{} lacks start_line",
+                agent.slug()
+            );
+            assert!(!t.contains("filePath"), "{} has filePath", agent.slug());
+            assert!(
+                !t.contains("not automatically updated"),
+                "{} has stale index guidance",
+                agent.slug()
+            );
+        }
+    }
+}
