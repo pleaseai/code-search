@@ -250,7 +250,9 @@ fn try_reuse(
     // succeeded since `query_model` was resolved. Query with the model the
     // manifest was checked against, so stub vectors never meet the real model;
     // the next call sees the recovered model and rebuilds.
-    // (A dimension mismatch keeps the stub `load_from_disk` aligned to the vectors.)
+    // (A dimension mismatch keeps a stub aligned to stub or unrecorded-kind
+    // vectors; real vectors whose model changed dimension fail to load and are
+    // rebuilt.)
     let mut index = CspIndex::load_from_disk(cache_dir).ok()?;
     if index.semantic_index.dim == query_model.dim() {
         index.model = query_model.clone();

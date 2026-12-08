@@ -111,6 +111,11 @@ fn expire<S: LoadOrBuild>(cache: &mut IndexCache<S>, source: &str) {
 /// An index built offline (BM25) is rebuilt with Shimmer once the sparse model
 /// loads on its retry, without a source change or restart, for a local path and
 /// a git URL alike.
+///
+/// Only the lexical leg changes kind here. The dense loader's "online" result
+/// is a stub too, because a real `Model::Static` can't be built without the
+/// model files; the dense `stub` → `static` rebuild is covered by
+/// [`model_check_waits_for_the_revalidation_cooldown`].
 #[test]
 fn fallback_built_entry_is_rebuilt_once_the_models_recover() {
     for (name, source) in [("local", LOCAL), ("git", GIT)] {

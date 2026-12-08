@@ -7,14 +7,55 @@
 
 use std::path::Path;
 
-/// `Err` when the persisted vectors were embedded by a different kind of model
-/// (`built_with`, the manifest's `modelKind`) than the one that will embed
-/// queries (`query`, [`Model::kind`](crate::indexing::dense::Model::kind)):
-/// scores across the two embedding spaces are meaningless.
+/// Decide how queries are embedded for a persisted index whose vectors were
+/// embedded by a `built_with` model (the manifest's `modelKind`) when the
+/// manifest's model loaded as a `query_kind` model
+/// ([`Model::kind`](crate::indexing::dense::Model::kind)) of `query_dim`
+/// dimensions against `index_dim`-dimensional vectors.
 ///
-/// `modelKind` is optional in the manifest, and an index without it can't be
-/// checked, so `None` passes.
-pub(super) fn check_model_kind(
+/// `Err` when the two embedding spaces differ, so scores between them would be
+/// meaningless; otherwise which model embeds queries ([`QueryModel`]).
+///
+/// The kind is checked on the model that actually loaded, before any stub
+/// stands in for it: a stub-built index must fail once the real model loads,
+/// whatever that model's dimension. `modelKind` is optional in the manifest,
+/// and an index without it can't be checked, so `None` keeps the old
+/// dimension-only alignment.
+/// The model that embeds queries for a persisted index.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum QueryModel {
+    /// The model that loaded.
+    Loaded,
+    /// A stub of the index's dimension, standing in for a loaded model of
+    /// another dimension. Consistent only with stub vectors, or with vectors
+    /// whose kind is unrecorded.
+    StubOfIndexDim,
+}
+
+pub(super) fn check_query_model(
+    dir: &Path,
+    model_id: &str,
+    built_with: Option<&str>,
+    query_kind: &str,
+    query_dim: usize,
+    index_dim: usize,
+) -> Result<QueryModel, String> {
+    check_model_kind(dir, model_id, built_with, query_kind)?;
+    if query_dim == index_dim {
+        return Ok(QueryModel::Loaded);
+    }
+    if built_with == Some("static") {
+        return Err(format!(
+            "Persisted index at {} holds {index_dim}-dimensional vectors but the model \
+             '{model_id}' now embeds {query_dim} dimensions. Rebuild it with `csp index`.",
+            dir.display()
+        ));
+    }
+    Ok(QueryModel::StubOfIndexDim)
+}
+
+/// `Err` when `built_with` is recorded and differs from `query`.
+fn check_model_kind(
     dir: &Path,
     model_id: &str,
     built_with: Option<&str>,
@@ -59,6 +100,47 @@ mod tests {
         assert!(err.contains("query model is stub"), "{err}");
         assert!(err.contains("'m' could not be loaded"), "{err}");
         assert!(err.contains("`csp index`"), "{err}");
+    }
+
+    /// A stub-built index fails once the real model loads even when that
+    /// model's dimension differs, rather than being served through a stub
+    /// stand-in of the index's dimension.
+    #[test]
+    fn stub_built_index_fails_when_the_recovered_model_has_another_dimension() {
+        let err =
+            check_query_model(Path::new(DIR), "m", Some("stub"), "static", 384, 256).unwrap_err();
+        assert!(err.contains("built with the stub embedder"), "{err}");
+        assert!(err.contains("query model is static"), "{err}");
+    }
+
+    /// Real vectors are not queried through a stub when the model's dimension
+    /// changed under the same id.
+    #[test]
+    fn static_index_fails_when_the_model_dimension_changed() {
+        let err =
+            check_query_model(Path::new(DIR), "m", Some("static"), "static", 384, 256).unwrap_err();
+        assert!(err.contains("256-dimensional vectors"), "{err}");
+        assert!(err.contains("now embeds 384 dimensions"), "{err}");
+        assert!(err.contains("`csp index`"), "{err}");
+    }
+
+    /// A stub stands in only where it matches the vectors: stub vectors, or an
+    /// index that doesn't record its kind.
+    #[test]
+    fn dimension_mismatch_uses_a_stub_only_for_stub_or_unrecorded_vectors() {
+        let dir = Path::new(DIR);
+        assert_eq!(
+            check_query_model(dir, "m", Some("stub"), "stub", 256, 4),
+            Ok(QueryModel::StubOfIndexDim)
+        );
+        assert_eq!(
+            check_query_model(dir, "m", None, "static", 384, 256),
+            Ok(QueryModel::StubOfIndexDim)
+        );
+        assert_eq!(
+            check_query_model(dir, "m", Some("static"), "static", 256, 256),
+            Ok(QueryModel::Loaded)
+        );
     }
 
     #[test]

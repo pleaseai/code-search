@@ -1,18 +1,30 @@
-//! `load_from_disk` against the manifest's `modelKind` (#166). Offline, the
-//! fixture's model id (`test-model`) resolves to the stub embedder; the reverse
-//! direction (stub vectors, real query model) is covered in `model_kind.rs`,
-//! since a real Model2Vec model can't be built without network access.
+//! `load_from_disk` against the manifest's `modelKind` (#166). The fixture's
+//! model id is seeded into the dense model cache as the stub embedder, so the
+//! load never reaches the network. The reverse direction (stub vectors, real
+//! query model) is covered in `model_kind.rs`, since a real Model2Vec model
+//! can't be built without its model files.
+
+use std::time::Instant;
 
 use super::*;
+use crate::indexing::dense::load_model_with;
 
-/// Save a stub-built fixture, then rewrite its manifest's `modelKind`.
+/// A model id that resolves, from the cache, to the stub embedder.
+const OFFLINE_MODEL: &str = "csp-test/model-kind-offline";
+
+/// Save a stub-built fixture under [`OFFLINE_MODEL`], then rewrite its
+/// manifest's `modelKind`.
 fn save_with_model_kind(kind: serde_json::Value) -> tempfile::TempDir {
+    load_model_with(Some(OFFLINE_MODEL), Instant::now, |_| {
+        Ok(make_stub_model(4))
+    });
     let idx = build_index(vec![make_chunk("a.ts", 1, 10, Some("typescript"), "x")]);
     let dir = tempdir().unwrap();
     idx.save(dir.path(), None).unwrap();
     let path = dir.path().join("manifest.json");
     let mut manifest: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    manifest["modelId"] = serde_json::json!(OFFLINE_MODEL);
     manifest["modelKind"] = kind;
     std::fs::write(&path, manifest.to_string()).unwrap();
     dir

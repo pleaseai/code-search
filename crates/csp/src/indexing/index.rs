@@ -394,10 +394,12 @@ impl CspIndex {
     /// - The file manifest is optional: an index assembled through
     ///   [`CspIndexState`] with an empty `files` (e.g. a positional-id
     ///   `Bm25Index::build` fixture) gets only the count and order checks.
-    /// - The manifest's `modelKind` must equal the query model's
-    ///   [`kind`](Model::kind), so stub-embedded vectors never meet real query
-    ///   vectors or the other way round (#166). A manifest without `modelKind`
-    ///   can't be checked and loads as before.
+    /// - The manifest's `modelKind` must equal the [`kind`](Model::kind) of the
+    ///   model that loaded, checked before a stub stands in for a dimension
+    ///   mismatch, so stub-embedded vectors never meet real query vectors or the
+    ///   other way round; an index built with the `static` model also fails when
+    ///   that model now has another dimension (#166). A manifest without
+    ///   `modelKind` gets only the dimension alignment.
     ///
     /// A cached index that fails these checks is rebuilt by
     /// `load_or_build_index`; an explicit index directory returns the error.
@@ -448,18 +450,20 @@ impl CspIndex {
         })?;
 
         let (model, model_path) = load_model(Some(&manifest.model_id));
-        // Align the query model's dim with the persisted vectors.
-        let model = if model.dim() == semantic_index.dim {
-            model
-        } else {
-            make_stub_model(semantic_index.dim)
-        };
-        model_kind::check_model_kind(
+        // Check the loaded model against the vectors, then align its dim with
+        // them where a stub stand-in is consistent.
+        let query_model = model_kind::check_query_model(
             dir,
             &manifest.model_id,
             manifest.model_kind.as_deref(),
             model.kind(),
+            model.dim(),
+            semantic_index.dim,
         )?;
+        let model = match query_model {
+            model_kind::QueryModel::Loaded => model,
+            model_kind::QueryModel::StubOfIndexDim => make_stub_model(semantic_index.dim),
+        };
 
         let mut index = Self::new(CspIndexState {
             model,
