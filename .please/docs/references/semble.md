@@ -254,7 +254,8 @@ The public façade (parallels `SembleIndex`):
   tempdir; repo-relative chunk paths), `search` (`QueryOptions`), `find_related` (semantic kNN
   on the seed, same-language, excludes seed), `save` / `load_from_disk` (persists chunks +
   `sparse_index.bin` or `bm25.json` + semantic + `manifest.json` incl. the per-file `files`
-  manifest and `retriever` / `sparseModelId`; `INDEX_SCHEMA_VERSION = 3`; load rejects other
+  manifest and `retriever` / `sparseModelId`, plus csp-only `chunkerFingerprint` and per-file
+  `missingGrammar` (#94, ADR-0005 amendment); `INDEX_SCHEMA_VERSION = 4`; load rejects other
   versions and chunk/vector/sparse-order count mismatches, and loads the model the manifest
   names, failing when its kind differs from the manifest's `modelKind` — csp-only, #166). `from_path_with_retriever` is the seam tests use to pin a retriever.
 - `load_or_build_index` (`LoadOrBuildOptions`) — the cache-aware entry the CLI/MCP use: load from

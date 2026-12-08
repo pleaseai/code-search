@@ -76,3 +76,41 @@ hash** instead of `mtime_ns`:
   Recorded as an intentional adaptation in `.please/docs/references/semble.md` §6.1.
 - Git sources (`from_git`) are URL+ref keyed and never take the incremental path, matching
   upstream (which only seeds `from_path`).
+
+## Amendment — chunker fingerprint and missing-grammar re-chunk (2026-12-08, [#94](https://github.com/pleaseai/code-search/issues/94))
+
+Per-file reuse keyed on bytes alone kept stale chunks when the bytes stayed the same but the
+chunker did not: a chunking-heuristic fix, a `tree-sitter-language-pack` upgrade, a musl build
+that now compiles grammars in ([ADR 0007](0007-static-grammars-in-musl-binary.md)), or a grammar
+that was not downloaded yet when the file was indexed offline
+([ADR 0004](0004-rust-grammar-coverage-language-pack.md)). Two keys close that gap:
+
+- **`chunkerFingerprint`** (manifest, `indexing::grammars::chunker_fingerprint`): sha256 of
+  `CHUNKER_VERSION` (`chunking/source.rs`; bump it whenever unchanged input can chunk
+  differently), `LANGUAGE_PACK_VERSION` (the crate is pinned with `=`; a test checks the
+  constant against `Cargo.lock`), and the csp languages whose grammar is compiled into the
+  binary. `manifest_compatible` fails closed when it differs, so both `try_reuse` and
+  `load_previous_for_incremental` reject the cache and it is rebuilt in full. Grammars
+  downloaded at runtime are deliberately not part of it: a download must not rebuild every
+  cache, and the per-file key below covers them.
+- **`files.<path>.missingGrammar`** (`FileManifestEntry.missing_grammar`, omitted when unset):
+  the language whose pack grammar could not be loaded, so the file was line-chunked. It is set
+  only for that cause (`core::AstFailure::NoGrammar`), not for files without a pack language
+  (covered by the fingerprint) or for a parse failure (deterministic for the same grammar).
+
+**Rule for a `missingGrammar` file.** Its grammar counts as available when it loads from a
+registry that never downloads: compiled in, or already in the language pack's on-disk cache
+and loadable (`grammars::grammar_available_offline`). A downloaded library that cannot be
+loaded, such as a glibc grammar under the static musl binary, is not available, so such files
+are not re-chunked on every run. The check runs once per language per index build or reuse
+check (`files_to_rechunk`), before the walk, and never touches the network, so the query path
+stays offline. When the grammar is available, the file is re-chunked even though its hash
+matches; otherwise its rows and its `missingGrammar` are carried over and it is checked again
+next time. `try_reuse` applies the same check, so an unchanged tree also rebuilds (incrementally)
+once a grammar it lacked becomes available. A grammar is downloaded only when csp chunks a new
+or changed file of that language, as before; a fallback file that is merely reused never
+triggers a download.
+
+`INDEX_SCHEMA_VERSION` goes 3 → 4 instead of defaulting the new fields, so every existing cache
+rebuilds once. Old caches are rebuilt in place under the same cache key, so no orphan entry is
+left behind.
