@@ -98,11 +98,15 @@ jobs:
           echo "$RUNNER_TEMP/zig-linux-x86_64-${ZIG_VERSION}" >> "$GITHUB_PATH"
           cargo install --locked cargo-zigbuild --version '^0.19'
 
+      # musl: a fully static binary cannot dlopen, so the grammars that
+      # tree-sitter-language-pack downloads at runtime never load (#83).
+      # build-musl.sh compiles every grammar into the binary instead (shared
+      # with musl-smoke.yml).
       - name: Build release binary
         shell: bash
         run: |
           if [[ "${{ matrix.target }}" == *-musl ]]; then
-            cargo zigbuild --release --locked -p code-search-please --target "${{ matrix.target }}"
+            scripts/build-musl.sh "${{ matrix.target }}"
           else
             cargo build --release --locked -p code-search-please --target "${{ matrix.target }}"
           fi
@@ -113,6 +117,12 @@ jobs:
           cp "target/${{ matrix.target }}/release/csp" "${{ matrix.asset }}"
           ./${{ matrix.asset }} --version
           shasum -a 256 "${{ matrix.asset }}" > "${{ matrix.asset }}.sha256"
+
+      # Fail the musl leg (so its asset is never uploaded) if the binary falls
+      # back to line chunking because its grammars did not load (#83).
+      - name: Grammar smoke test (musl)
+        if: ${{ endsWith(matrix.target, '-musl') }}
+        run: scripts/smoke-grammars.sh "./${{ matrix.asset }}"
 
       - name: Stage asset (windows)
         if: ${{ startsWith(matrix.os, 'windows') }}
