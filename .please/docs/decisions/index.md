@@ -10,4 +10,4 @@
 | [0004](0004-rust-grammar-coverage-language-pack.md) | Rust grammar coverage via `tree-sitter-language-pack` (downloaded parsers) | 2026-06-20 | Accepted (Amended) |
 | [0005](0005-per-file-hash-manifest-incremental-reindex.md) | Incremental reindexing keyed on a per-file content hash (not `mtime_ns`) | 2026-09-04 | Accepted |
 | [0006](0006-shimmer-sparse-retriever.md) | Shimmer learned sparse retrieval, with BM25 as the offline fallback | 2026-12-07 | Accepted |
-| [0007](0007-static-grammars-in-musl-binary.md) | The musl release binary statically links every tree-sitter grammar | 2026-12-08 | Accepted |
+| [0007](0007-static-grammars-in-musl-binary.md) | The musl release binary statically links a curated set of tree-sitter grammars | 2026-12-08 | Accepted |

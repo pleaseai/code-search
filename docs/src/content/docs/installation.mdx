@@ -50,6 +50,10 @@ The MCP server needs no install step: `bunx @pleaseai/csp mcp` fetches the packa
   The Homebrew formula ships a self-contained Rust binary (`cargo build --release`; tree-sitter grammars and the embedding runtime are built in), so it needs no Node/Bun at runtime. Indexes are cached under `~/.csp/` (see [ADR 0002](https://github.com/pleaseai/code-search/blob/main/.please/docs/decisions/0002-index-storage-cache-model.md)).
 </Aside>
 
+<Aside type="caution" title="musl Linux chunks fewer languages">
+  `csp-linux-x64-musl` is the binary that the install script and npm pick on Alpine and other musl distributions, and you can also run it on hosts whose glibc is too old for the gnu build (such as Ubuntu 22.04). It is fully static, so it cannot load grammars at runtime the way the glibc, macOS, and Windows builds do. Instead it has about 55 grammars compiled in: TypeScript/JavaScript, Python, Rust, Go, Java, Kotlin, C/C++, C#, Ruby, PHP, Swift, and other common languages, plus Markdown, YAML, JSON, TOML, HTML, CSS, Dockerfile, and HCL. On that binary, any other language falls back to line-based chunking with a warning. The full list is in [`scripts/build-musl.sh`](https://github.com/pleaseai/code-search/blob/main/scripts/build-musl.sh) (see [ADR 0007](https://github.com/pleaseai/code-search/blob/main/.please/docs/decisions/0007-static-grammars-in-musl-binary.md)).
+</Aside>
+
 ## Verify
 
 ```bash
