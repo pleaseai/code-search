@@ -47,7 +47,7 @@ The MCP server needs no install step: `bunx @pleaseai/csp mcp` fetches the packa
 </Tabs>
 
 <Aside type="note">
-  The Homebrew formula ships a self-contained Rust binary (`cargo build --release`; tree-sitter grammars and the embedding runtime are built in), so it needs no Node/Bun at runtime. Indexes are cached under `~/.csp/` (see [ADR 0002](https://github.com/pleaseai/code-search/blob/main/.please/docs/decisions/0002-index-storage-cache-model.md)).
+  The Homebrew formula ships a standalone Rust binary (`cargo build --release`), so it needs no Node/Bun at runtime. It does not carry its tree-sitter grammars, though: the glibc, macOS, and Windows builds download each grammar from the `tree-sitter-language-pack` GitHub release the first time they chunk that language, and cache it under the OS cache directory (`tree-sitter-language-pack/` in `~/.cache` on Linux, `~/Library/Caches` on macOS, and `%LOCALAPPDATA%` on Windows). Offline, a language falls back to line-based chunking until its grammar is cached (see [ADR 0004](https://github.com/pleaseai/code-search/blob/main/.please/docs/decisions/0004-rust-grammar-coverage-language-pack.md)). The embedding and Shimmer models are not built in either: they are downloaded from the Hugging Face Hub on first use (see [Index cache](/cli#index-cache) for what happens offline). Indexes are cached under `~/.csp/` (see [ADR 0002](https://github.com/pleaseai/code-search/blob/main/.please/docs/decisions/0002-index-storage-cache-model.md)).
 </Aside>
 
 <Aside type="caution" title="musl Linux chunks fewer languages">
