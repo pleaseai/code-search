@@ -25,6 +25,16 @@ pub struct FileManifestEntry {
     pub start: usize,
     /// Number of chunks produced for the file (may be 0).
     pub count: usize,
+    /// The language whose grammar could not be loaded when the file was
+    /// chunked, so it was line-chunked instead. An incremental rebuild
+    /// re-chunks the file once that grammar loads without network access,
+    /// even when its bytes are unchanged (see `indexing::grammars`).
+    #[serde(
+        default,
+        rename = "missingGrammar",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub missing_grammar: Option<String>,
 }
 
 impl FileManifestEntry {

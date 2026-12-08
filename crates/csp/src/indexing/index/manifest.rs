@@ -29,6 +29,10 @@ pub struct IndexManifest {
     pub retriever: Option<String>,
     /// Sparse model a `shimmer` index was built with (`None` for `bm25`).
     pub sparse_model_id: Option<String>,
+    /// [`chunker_fingerprint`](crate::indexing::grammars::chunker_fingerprint)
+    /// of the build that chunked the index. A cache with another (or no)
+    /// fingerprint is rebuilt in full.
+    pub chunker_fingerprint: Option<String>,
     /// Per-file content hash + chunk range, used for incremental reindexing
     /// (mirrors upstream metadata `files`; hash-keyed instead of `mtime_ns`).
     #[serde(default)]
@@ -91,6 +95,7 @@ pub fn parse_manifest(raw: &serde_json::Value) -> Result<IndexManifest, String> 
         return Err("Invalid manifest: retriever must be 'shimmer', 'bm25', or null".to_string());
     }
     let sparse_model_id = optional_str("sparseModelId")?;
+    let chunker_fingerprint = optional_str("chunkerFingerprint")?;
     let content_arr = obj
         .get("content")
         .and_then(serde_json::Value::as_array)
@@ -115,6 +120,7 @@ pub fn parse_manifest(raw: &serde_json::Value) -> Result<IndexManifest, String> 
         chunk_size,
         retriever,
         sparse_model_id,
+        chunker_fingerprint,
         files,
     })
 }

@@ -15,27 +15,31 @@
 //! (upstream #295). The results are applied serially in walk order, so chunks,
 //! the manifest, and sparse document order are identical to a serial build.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use rayon::prelude::*;
 
-use crate::chunking::source::chunk_source;
+use crate::chunking::source::chunk_source_detailed;
 use crate::indexing::cache::sha256_hex;
-use crate::indexing::dense::{embed_chunk_refs, Model, SelectableBasicBackend};
+use crate::indexing::dense::{Model, SelectableBasicBackend};
 use crate::indexing::file_walker::walk_files;
 use crate::indexing::files::{
     detect_language, get_extensions, get_max_file_bytes, DEFAULT_MAX_FILE_BYTES,
 };
+use crate::indexing::grammars::{files_to_rechunk, grammar_available_offline};
 use crate::indexing::lexical::{load_retriever, LexicalDoc, LexicalIndex, Retriever};
 use crate::indexing::sparse::enrich_for_sparse;
 use crate::indexing::types::{make_chunk_id, FileManifest, FileManifestEntry, PreviousIndex};
 use crate::types::{Chunk, ContentType};
 
 mod diagnostics;
+mod rows;
 mod workers;
 
 use diagnostics::escape_control;
 pub(crate) use diagnostics::skipped_large_warning;
+use rows::{embed_fresh_rows, take_previous_rows};
 use workers::index_pool;
 #[cfg(test)]
 use workers::parse_index_workers;
@@ -129,6 +133,8 @@ fn reindex_file(
 struct FreshChunks {
     chunks: Vec<Chunk>,
     docs: Vec<LexicalDoc>,
+    /// The grammar that could not be loaded, when the file fell back to lines.
+    missing_grammar: Option<String>,
 }
 
 /// Chunk a file and encode every chunk for the sparse retriever. Lossy UTF-8
@@ -141,12 +147,17 @@ fn chunk_and_encode(
     retriever: &Retriever,
 ) -> FreshChunks {
     let source = String::from_utf8_lossy(bytes);
-    let chunks = chunk_source(&source, indexed_path, language);
-    let docs = chunks
+    let chunked = chunk_source_detailed(&source, indexed_path, language);
+    let docs = chunked
+        .chunks
         .iter()
         .map(|chunk| retriever.encode_document(&enrich_for_sparse(chunk)))
         .collect();
-    FreshChunks { chunks, docs }
+    FreshChunks {
+        chunks: chunked.chunks,
+        docs,
+        missing_grammar: chunked.missing_grammar,
+    }
 }
 
 /// The outcome of the parallel per-file phase.
@@ -174,11 +185,13 @@ enum Payload {
     Fresh(FreshChunks),
 }
 
-/// What [`prepare_file`] needs to predict reuse: the previous manifest and how
-/// many chunk + vector rows it can still hand out.
+/// What [`prepare_file`] needs to predict reuse: the previous manifest, how
+/// many chunk + vector rows it can still hand out, and the line-chunked files
+/// whose grammar now loads (re-chunked even though their bytes are unchanged).
 struct PreviousLayout<'a> {
     files: &'a FileManifest,
     rows: usize,
+    rechunk: &'a HashSet<String>,
 }
 
 /// Read, hash, and — unless the previous index has the same content — chunk
@@ -203,10 +216,11 @@ fn prepare_file(
     let hash = sha256_hex(&bytes);
     let indexed_path = display_path(file_path, display_root);
     let language = detect_language(&file_path.to_string_lossy());
-    let unchanged = previous
-        .files
-        .get(&indexed_path)
-        .is_some_and(|entry| entry.hash == hash && entry.end() <= previous.rows);
+    let unchanged = !previous.rechunk.contains(&indexed_path)
+        && previous
+            .files
+            .get(&indexed_path)
+            .is_some_and(|entry| entry.hash == hash && entry.end() <= previous.rows);
     let payload = if unchanged {
         Payload::Unchanged
     } else {
@@ -262,62 +276,26 @@ fn display_path(file_path: &Path, display_root: Option<&Path>) -> String {
     }
 }
 
-/// Move an unchanged file's previous chunk + vector rows out, or `None` when
-/// the file is new, changed, or its manifest range is out of bounds. Each row
-/// is taken at most once because a validated manifest's ranges never overlap.
-fn take_previous_rows(
-    entry: Option<&FileManifestEntry>,
-    hash: &str,
-    previous_chunks: &mut [Option<Chunk>],
-    previous_vectors: &mut [Option<Vec<f32>>],
-) -> Option<(Vec<Chunk>, Vec<Vec<f32>>)> {
-    let entry = entry?;
-    if entry.hash != hash
-        || entry.end() > previous_chunks.len()
-        || entry.end() > previous_vectors.len()
-    {
-        return None;
-    }
-    let rows: Option<Vec<Chunk>> = previous_chunks[entry.start..entry.end()]
-        .iter_mut()
-        .map(Option::take)
-        .collect();
-    let vecs: Option<Vec<Vec<f32>>> = previous_vectors[entry.start..entry.end()]
-        .iter_mut()
-        .map(Option::take)
-        .collect();
-    rows.zip(vecs)
-}
-
-/// Fill the `None` holes left for freshly chunked files with one batched embed
-/// — the tokenizer parallelises per batch, so a call per file would serialise a
-/// cold build. Fresh rows are normalised through the backend so they match the
-/// reused (already-normalised) rows.
-fn embed_fresh_rows(
-    model: &Model,
-    chunks: &[Chunk],
-    fresh_rows: &[usize],
-    mut vectors: Vec<Option<Vec<f32>>>,
-) -> Result<Vec<Vec<f32>>, String> {
-    let fresh_chunks: Vec<&Chunk> = fresh_rows.iter().map(|&i| &chunks[i]).collect();
-    let fresh_vectors =
-        SelectableBasicBackend::from_vectors(embed_chunk_refs(model, &fresh_chunks))?.vectors;
-    if fresh_vectors.len() != fresh_rows.len() {
-        return Err("Embedder returned the wrong number of rows".to_string());
-    }
-    for (&row, vector) in fresh_rows.iter().zip(fresh_vectors) {
-        vectors[row] = Some(vector);
-    }
-    let vectors: Option<Vec<Vec<f32>>> = vectors.into_iter().collect();
-    vectors.ok_or_else(|| "Internal error: an embedding row was left unfilled".to_string())
-}
-
 /// Create an index from a resolved directory, optionally reusing a previous
 /// index's unchanged files. Errors when no chunks are produced.
+///
+/// A file the previous index line-chunked because its grammar could not be
+/// loaded is re-chunked when that grammar now loads without network access
+/// (checked once per language, before the walk); otherwise it is reused.
 pub fn create_index_from_path(
     path: &Path,
     options: &CreateIndexOptions,
     previous: Option<PreviousIndex>,
+) -> Result<CreateIndexResult, String> {
+    create_index_with_grammars(path, options, previous, &grammar_available_offline)
+}
+
+/// [`create_index_from_path`] with an injectable offline grammar check.
+fn create_index_with_grammars(
+    path: &Path,
+    options: &CreateIndexOptions,
+    previous: Option<PreviousIndex>,
+    grammar_available: &dyn Fn(&str) -> bool,
 ) -> Result<CreateIndexResult, String> {
     let content = options
         .content
@@ -337,6 +315,7 @@ pub fn create_index_from_path(
     };
     let (mut sparse_index, previous_files, mut previous_chunks, mut previous_vectors) =
         open_previous(previous, retriever);
+    let rechunk = files_to_rechunk(&previous_files, grammar_available);
 
     let mut chunks: Vec<Chunk> = Vec::new();
     let mut chunk_ids: Vec<String> = Vec::new();
@@ -354,6 +333,7 @@ pub fn create_index_from_path(
     let previous_layout = PreviousLayout {
         files: &previous_files,
         rows: previous_chunks.len().min(previous_vectors.len()),
+        rechunk: &rechunk,
     };
     let prepare = |file_path: &PathBuf| {
         prepare_file(
@@ -404,16 +384,17 @@ pub fn create_index_from_path(
             let previous_entry = previous_files.get(&indexed_path);
 
             let reused = take_previous_rows(
-                previous_entry,
+                previous_entry.filter(|_| !rechunk.contains(&indexed_path)),
                 &hash,
                 &mut previous_chunks,
                 &mut previous_vectors,
             );
             let start = chunks.len();
-            let file_chunks = match reused {
+            let (file_chunks, missing_grammar) = match reused {
                 Some((file_chunks, file_vectors)) => {
                     vectors.extend(file_vectors.into_iter().map(Some));
-                    file_chunks
+                    let missing = previous_entry.and_then(|e| e.missing_grammar.clone());
+                    (file_chunks, missing)
                 }
                 None => {
                     let fresh = match payload {
@@ -430,14 +411,20 @@ pub fn create_index_from_path(
                     reindex_file(&mut sparse_index, &indexed_path, fresh.docs, previous_entry)?;
                     fresh_rows.extend(start..start + fresh.chunks.len());
                     vectors.extend(std::iter::repeat_n(None, fresh.chunks.len()));
-                    fresh.chunks
+                    (fresh.chunks, fresh.missing_grammar)
                 }
             };
 
             let count = file_chunks.len();
             chunk_ids.extend((0..count).map(|slot| make_chunk_id(&indexed_path, slot)));
             chunks.extend(file_chunks);
-            files.insert(indexed_path, FileManifestEntry { hash, start, count });
+            let entry = FileManifestEntry {
+                hash,
+                start,
+                count,
+                missing_grammar,
+            };
+            files.insert(indexed_path, entry);
         }
     }
 
@@ -478,5 +465,7 @@ pub fn create_index_from_path(
     })
 }
 
+#[cfg(test)]
+mod grammar_tests;
 #[cfg(test)]
 mod tests;

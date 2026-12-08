@@ -11,6 +11,7 @@ pub mod dense;
 pub mod file_sizes;
 pub mod file_walker;
 pub mod files;
+pub mod grammars;
 pub mod index;
 pub mod lexical;
 pub(crate) mod model_cache;

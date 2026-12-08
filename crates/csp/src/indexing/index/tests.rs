@@ -284,7 +284,7 @@ fn save_writes_manifest_fields() {
     idx.save(dir.path(), None).unwrap();
     let raw = std::fs::read_to_string(dir.path().join("manifest.json")).unwrap();
     let value: serde_json::Value = serde_json::from_str(&raw).unwrap();
-    assert_eq!(value["schemaVersion"], 3);
+    assert_eq!(value["schemaVersion"], 4);
     assert_eq!(value["modelId"], "test-model");
     assert_eq!(value["retriever"], "bm25");
     assert!(value["sparseModelId"].is_null());

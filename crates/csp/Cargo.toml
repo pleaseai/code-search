@@ -43,9 +43,11 @@ safetensors = { workspace = true }
 # curated static set (see ADR-0004). Parsers are fetched from GitHub releases on
 # first use and cached on disk (`dynamic-loading` + `download`, the crate
 # defaults); a language with no available grammar (or an offline fetch failure)
-# degrades to line chunking exactly as before.
+# degrades to line chunking exactly as before. Pinned exactly: the version is
+# part of the index cache's `chunkerFingerprint` (`indexing::grammars`), so an
+# upgrade must also bump `LANGUAGE_PACK_VERSION` (a test checks Cargo.lock).
 tree-sitter = { workspace = true }
-tree-sitter-language-pack = "1.9"
+tree-sitter-language-pack = "=1.9.1"
 
 # CLI + MCP-server dependencies, gated behind the `cli` feature so library
 # consumers (`use csp::...`) don't pull the clap/tokio/rmcp stack. The `csp`

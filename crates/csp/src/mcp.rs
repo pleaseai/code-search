@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 use indexmap::IndexMap;
 use serde_json::json;
 
+use crate::indexing::grammars::grammar_available_offline;
 use crate::indexing::index::{
     load_or_build_index, source_fingerprint, CspIndex, LoadOrBuildOptions, QueryOptions,
 };
@@ -24,6 +25,7 @@ use crate::stats::save_search_stats;
 use crate::types::{CallType, ContentType};
 use crate::utils::{format_results, is_git_url, resolve_chunk};
 
+mod grammars;
 mod models;
 pub use models::ModelSignature;
 
@@ -113,6 +115,13 @@ pub trait LoadOrBuild {
     fn live_models(&self) -> Option<ModelSignature> {
         None
     }
+
+    /// Whether `language`'s grammar loads now without network access. A cached
+    /// index with a file line-chunked for a grammar that now loads is rebuilt
+    /// when its entry is next revalidated. The default (`false`) skips the check.
+    fn grammar_available(&self, _language: &str) -> bool {
+        false
+    }
 }
 
 /// Lets a caller pick the seam at runtime (`IndexCache<Box<dyn LoadOrBuild + Send>>`),
@@ -133,6 +142,10 @@ impl<T: LoadOrBuild + ?Sized> LoadOrBuild for Box<T> {
 
     fn live_models(&self) -> Option<ModelSignature> {
         (**self).live_models()
+    }
+
+    fn grammar_available(&self, language: &str) -> bool {
+        (**self).grammar_available(language)
     }
 }
 
@@ -179,6 +192,10 @@ impl LoadOrBuild for DiskLoadOrBuild {
     fn live_models(&self) -> Option<ModelSignature> {
         Some(ModelSignature::live())
     }
+
+    fn grammar_available(&self, language: &str) -> bool {
+        grammar_available_offline(language)
+    }
 }
 
 /// A cached index plus the metadata needed to revalidate it on later queries.
@@ -211,7 +228,8 @@ struct CacheKey {
 /// source fingerprint on query (subject to a build-time-scaled cooldown), so an
 /// entry is rebuilt once its files change. Every entry, git URLs included, is
 /// also checked against the live models under the same cooldown, so one built
-/// with a fallback model is rebuilt once the models recover.
+/// with a fallback model is rebuilt once the models recover, and against the
+/// grammars it lacked, so a file line-chunked for one is re-chunked once it loads.
 pub struct IndexCache<S: LoadOrBuild = DiskLoadOrBuild> {
     tasks: IndexMap<CacheKey, CacheEntry>,
     seam: S,
@@ -283,6 +301,7 @@ impl<S: LoadOrBuild> IndexCache<S> {
         let stale = match entry.as_mut() {
             Some(entry) if Instant::now() >= entry.revalidate_after => {
                 let stale = models::models_changed(&self.seam, &entry.index)
+                    || grammars::missing_grammar_loads(&self.seam, &entry.index)
                     || (entry.fingerprint.is_some()
                         && self.seam.fingerprint(source, content) != entry.fingerprint);
                 if !stale {

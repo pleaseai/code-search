@@ -9,7 +9,7 @@ use crate::types::{Chunk, ContentType};
 use tempfile::tempdir;
 
 /// The dense model a cache built with `name` is checked against.
-fn query_model(name: &str) -> Model {
+pub(super) fn query_model(name: &str) -> Model {
     load_model(Some(name)).0
 }
 
@@ -290,7 +290,7 @@ fn load_or_build_miss_then_hit_then_invalidate() {
 
 /// Build a real, well-formed cache for a two-file source and return
 /// `(source dir, cache dir)`; `home` keeps the cache alive for the caller.
-fn build_valid_cache(home: &Path) -> (tempfile::TempDir, PathBuf) {
+pub(super) fn build_valid_cache(home: &Path) -> (tempfile::TempDir, PathBuf) {
     let src = tempdir().unwrap();
     std::fs::write(src.path().join("a.ts"), "function alpha() { return 1 }\n").unwrap();
     std::fs::write(src.path().join("b.ts"), "function beta() { return 2 }\n").unwrap();
@@ -312,11 +312,11 @@ fn build_valid_cache(home: &Path) -> (tempfile::TempDir, PathBuf) {
     (src, cache_dir)
 }
 
-fn read_json(path: &Path) -> serde_json::Value {
+pub(super) fn read_json(path: &Path) -> serde_json::Value {
     serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
 }
 
-fn write_json(path: &Path, value: &serde_json::Value) {
+pub(super) fn write_json(path: &Path, value: &serde_json::Value) {
     std::fs::write(path, value.to_string()).unwrap();
 }
 

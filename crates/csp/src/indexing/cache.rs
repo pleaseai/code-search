@@ -812,6 +812,7 @@ mod tests {
             chunk_size: Some(750),
             retriever: Some("bm25".to_string()),
             sparse_model_id: None,
+            chunker_fingerprint: None,
             files: Default::default(),
         };
         serde_json::to_string(&manifest).unwrap()
