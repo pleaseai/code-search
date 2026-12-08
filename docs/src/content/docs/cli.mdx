@@ -38,7 +38,7 @@ csp find-related src/auth.ts 42 ./my-project
 | `csp index <path> -o <dir>` | Build an index and persist it to an explicit directory. |
 | `csp find-related <file> <line> [path]` | Return chunks semantically similar to the code at that location. |
 | `csp mcp` | Run the [MCP server](/mcp-server) over stdio, or over streamable HTTP on `127.0.0.1` with `--http [--port 8000]` (bearer token from `CSP_MCP_TOKEN`, or generated and printed to stderr when unset). |
-| `csp init [--agent <name>] [--skill] [--force]` | Install the [`csp-search` sub-agent](/sub-agent), or with `--skill` the [`csp-search` skill](/sub-agent#skill). `--force` overwrites existing files. |
+| `csp init [--agent <name>] [--skill [--global] [--pointer]] [--force]` | Install the [`csp-search` sub-agent](/sub-agent), or with `--skill` the [`csp-search` skill](/sub-agent#skill). `--global` installs the skill under your home directory ([user-level install](/sub-agent#user-level-install)); `--pointer` adds a marked pointer to it in the agent's instructions file ([instructions pointer](/sub-agent#instructions-pointer)). `--force` overwrites existing skill files. |
 | `csp file-types [--content <type>...]` | Print the file extensions indexed for each content type, as JSON. |
 | `csp savings` | Show tokens saved across all searches. |
 | `csp clear <target>` | Remove cached data. |
