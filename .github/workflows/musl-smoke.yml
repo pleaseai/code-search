@@ -2,7 +2,7 @@
 #
 # The musl asset is a fully static binary, which cannot dlopen the grammar
 # libraries tree-sitter-language-pack downloads at runtime, so release-rust.yml
-# compiles every grammar into it. This workflow builds the musl binary exactly
+# compiles a curated set of grammars into it. This workflow builds the musl binary exactly
 # like the release leg and runs scripts/smoke-grammars.sh on it, so a change to
 # the release build, the toolchain, or the dependency set that breaks grammar
 # loading fails the PR instead of shipping a binary that silently falls back to

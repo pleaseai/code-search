@@ -100,7 +100,7 @@ jobs:
 
       # musl: a fully static binary cannot dlopen, so the grammars that
       # tree-sitter-language-pack downloads at runtime never load (#83).
-      # build-musl.sh compiles every grammar into the binary instead (shared
+      # build-musl.sh compiles a curated set of grammars into the binary instead (shared
       # with musl-smoke.yml).
       - name: Build release binary
         shell: bash
