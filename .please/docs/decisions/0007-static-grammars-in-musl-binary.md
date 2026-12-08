@@ -1,4 +1,4 @@
-# ADR 0007 — The musl release binary compiles every tree-sitter grammar in
+# ADR 0007 — The musl release binary statically links every tree-sitter grammar
 
 - **Status**: Accepted
 - **Date**: 2026-12-08
@@ -31,9 +31,12 @@ Build the musl asset with the pack's own static mode: `TSLP_LINK_MODE=static` an
   `-O2`/`-O3` (gcc does not), and the `just` grammar's scanner refuses to compile without
   assertions. Undefining it makes the musl C build match the gcc-built gnu legs.
 - The other release targets keep the download model from ADR 0004.
-- `scripts/smoke-grammars.sh` runs the built binary on a small TypeScript, Python, Rust, and
-  Go corpus and fails if any grammar falls back. It gates the musl leg of `release-rust.yml`,
-  so a degraded binary is never uploaded, and the path-filtered `musl-smoke.yml` PR check.
+- `scripts/smoke-grammars.sh` indexes a TypeScript, Python, Rust, and Go corpus with the
+  built binary. It fails on the fallback warning, and also when a chunk does not start at a
+  top-level declaration, which catches line chunking even when no warning is printed. It
+  samples those four grammars as a proxy for the static build as a whole and does not test
+  every grammar. It gates the musl leg of `release-rust.yml`, so a binary that fails it is
+  never uploaded, and the path-filtered `musl-smoke.yml` PR check.
 
 ## Consequences
 
