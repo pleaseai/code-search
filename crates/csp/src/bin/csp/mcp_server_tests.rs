@@ -208,10 +208,10 @@ fn sample_source() -> tempfile::TempDir {
 
 /// A code-only server over `source` whose index cache lives under
 /// `cache_home` instead of the real `~/.csp`, with savings telemetry off.
-fn isolated_server(source: &tempfile::TempDir, cache_home: &tempfile::TempDir) -> CspMcpServer {
+fn isolated_server(source: &std::path::Path, cache_home: &std::path::Path) -> CspMcpServer {
     CspMcpServer::for_test(
-        Some(source.path().to_string_lossy().into_owned()),
-        Box::new(DiskLoadOrBuild::with_base_dir(cache_home.path())),
+        Some(source.to_string_lossy().into_owned()),
+        Box::new(DiskLoadOrBuild::with_base_dir(cache_home)),
     )
 }
 
@@ -219,7 +219,7 @@ fn isolated_server(source: &tempfile::TempDir, cache_home: &tempfile::TempDir) -
 async fn search_tool_call_returns_json_payload() {
     let dir = sample_source();
     let cache_home = tempdir().unwrap();
-    let server = isolated_server(&dir, &cache_home);
+    let server = isolated_server(dir.path(), cache_home.path());
     let result = server
         .search(Parameters(SearchParams {
             query: "greet".to_string(),
@@ -274,7 +274,7 @@ async fn search_tool_call_honors_per_call_content() {
     )
     .unwrap();
     let cache_home = tempdir().unwrap();
-    let server = isolated_server(&dir, &cache_home);
+    let server = isolated_server(dir.path(), cache_home.path());
     let call = |content: Option<ContentSelection>| {
         server.search(Parameters(SearchParams {
             query: "greet".to_string(),
@@ -308,7 +308,7 @@ async fn search_tool_call_honors_per_call_content() {
 async fn find_related_tool_call_reports_missing_chunk() {
     let dir = sample_source();
     let cache_home = tempdir().unwrap();
-    let server = isolated_server(&dir, &cache_home);
+    let server = isolated_server(dir.path(), cache_home.path());
     let result = server
         .find_related(Parameters(FindRelatedParams {
             file_path: "nope.ts".to_string(),
