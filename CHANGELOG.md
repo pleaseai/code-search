@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.1.13](https://github.com/pleaseai/code-search/compare/v0.1.12...v0.1.13) (2026-12-08)
+
+
+### Features
+
+* **init:** user-level csp init --skill targets and an opt-in instructions pointer ([#173](https://github.com/pleaseai/code-search/issues/173)) ([8a8c86a](https://github.com/pleaseai/code-search/commit/8a8c86ad7ed14bad6dffc8ab89213933e2f4d682))
+
+
+### Bug Fixes
+
+* **index:** rebuild or reject indexes built with a different model kind ([#170](https://github.com/pleaseai/code-search/issues/170)) ([1a0923a](https://github.com/pleaseai/code-search/commit/1a0923a928a9de2d09357f9cd87d2e9478b55039)), closes [#166](https://github.com/pleaseai/code-search/issues/166)
+* **mcp:** report csp in serverInfo and keep MCP tests out of ~/.csp ([#174](https://github.com/pleaseai/code-search/issues/174)) ([248d971](https://github.com/pleaseai/code-search/commit/248d97144c8f86b1c73c4821dc83d5ff421bb27a))
+* **release:** compile tree-sitter grammars into the musl binary ([#175](https://github.com/pleaseai/code-search/issues/175)) ([4458184](https://github.com/pleaseai/code-search/commit/4458184b587ecc6db29117cf47f219abe9c2e682)), closes [#83](https://github.com/pleaseai/code-search/issues/83)
+
+
+### Documentation
+
+* say grammars are downloaded on first use, not built in ([#179](https://github.com/pleaseai/code-search/issues/179)) ([009c3b6](https://github.com/pleaseai/code-search/commit/009c3b61ec1d7df82b0f651daaee48cba4441fcd))
+
 ## [0.1.12](https://github.com/pleaseai/code-search/compare/v0.1.11...v0.1.12) (2026-12-07)
 
 
