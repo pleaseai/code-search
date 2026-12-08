@@ -1,10 +1,11 @@
-//! `csp init --skill`: install the `csp-search` Agent Skill under the project.
-//! Port of upstream semble #316 (`913bdac`) and #322 (`bb746c9`). Unlike
-//! upstream, the targets are project-level (under cwd, like the rest of
-//! `csp init`) and no pointer line is added to the agent's instructions file.
+//! `csp init --skill`: install the `csp-search` Agent Skill under the project,
+//! or with `--global` under the home directory. Port of upstream semble #316
+//! (`913bdac`) and #322 (`bb746c9`). The instructions-file pointer (upstream
+//! adds it unconditionally) is opt-in via `--pointer`; see `init_pointer.rs`.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
+use crate::init_pointer::{pointer_targets, write_pointer, PointerOutcome};
 use crate::Agent;
 
 /// Embedded skill template. Byte-identical to the plugin's
@@ -19,7 +20,98 @@ const SHARED_SKILL_PATH: &str = ".agents/skills/csp-search/SKILL.md";
 /// Claude Code's project skills directory. Written only for `--agent claude`.
 const CLAUDE_SKILL_PATH: &str = ".claude/skills/csp-search/SKILL.md";
 
-/// Destinations (relative to cwd) of the skill for `agent`. The directory is
+/// The user's home and XDG config directories, injected so tests never touch
+/// the real `~`.
+#[derive(Debug, Clone)]
+pub(crate) struct UserDirs {
+    pub home: PathBuf,
+    pub xdg_config_home: Option<PathBuf>,
+}
+
+impl UserDirs {
+    /// `$HOME` (or `%USERPROFILE%`) and a non-empty `$XDG_CONFIG_HOME`.
+    pub(crate) fn from_env() -> Result<Self, String> {
+        let home = std::env::var_os("HOME")
+            .or_else(|| std::env::var_os("USERPROFILE"))
+            .filter(|h| !h.is_empty())
+            .ok_or("--global needs a home directory, but HOME is not set.")?;
+        let xdg_config_home = std::env::var_os("XDG_CONFIG_HOME")
+            .filter(|x| !x.is_empty())
+            .map(PathBuf::from);
+        Ok(Self {
+            home: PathBuf::from(home),
+            xdg_config_home,
+        })
+    }
+
+    /// `$XDG_CONFIG_HOME`, defaulting to `~/.config`.
+    pub(crate) fn xdg_config_dir(&self) -> PathBuf {
+        self.xdg_config_home
+            .clone()
+            .unwrap_or_else(|| self.home.join(".config"))
+    }
+}
+
+/// Where `csp init --skill` installs: under the project (cwd) or, with
+/// `--global`, under the user's home directory.
+pub(crate) enum Target {
+    Project(PathBuf),
+    User(UserDirs),
+}
+
+impl Target {
+    fn base(&self) -> &Path {
+        match self {
+            Target::Project(cwd) => cwd,
+            Target::User(dirs) => &dirs.home,
+        }
+    }
+
+    /// How a written file is reported: relative to cwd for the project,
+    /// absolute for `--global`.
+    fn display(&self, rel: &str) -> PathBuf {
+        match self {
+            Target::Project(_) => PathBuf::from(rel),
+            Target::User(dirs) => dirs.home.join(rel),
+        }
+    }
+}
+
+/// What [`install_skill`] wrote, as display paths.
+#[derive(Debug, Default)]
+pub(crate) struct InstallReport {
+    pub skills: Vec<PathBuf>,
+    pub pointers: Vec<(PathBuf, PointerOutcome)>,
+}
+
+/// Install the skill at `target` and, with `pointer`, add the pointer block
+/// to the instructions file(s). Pointer targets are resolved first, so an
+/// unsupported `--global --pointer` request writes nothing.
+pub(crate) fn install_skill(
+    agent: Option<Agent>,
+    force: bool,
+    pointer: bool,
+    target: &Target,
+) -> Result<InstallReport, String> {
+    let pointer_paths = if pointer {
+        pointer_targets(agent, target)?
+    } else {
+        Vec::new()
+    };
+    let written = run_init_skill(agent, force, target)?;
+    let mut report = InstallReport {
+        skills: written.into_iter().map(PathBuf::from).collect(),
+        pointers: Vec::new(),
+    };
+    for path in pointer_paths {
+        let outcome = write_pointer(&target.base().join(&path))?;
+        report.pointers.push((path, outcome));
+    }
+    Ok(report)
+}
+
+/// Destinations (relative to cwd, or to the home directory for `--global`) of
+/// the skill for `agent`. The directory is
 /// `csp-search` to match the skill's frontmatter `name`.
 fn skill_paths(agent: Option<Agent>) -> Vec<&'static str> {
     let mut paths = vec![SHARED_SKILL_PATH];
@@ -29,20 +121,25 @@ fn skill_paths(agent: Option<Agent>) -> Vec<&'static str> {
     paths
 }
 
-/// Write the skill to every target under `cwd`. Every target is checked
+/// Write the skill to every target under `target`. Every target is checked
 /// before any is written, so a refusal (some target exists and `force` is
-/// unset) leaves nothing half-written. Returns the relative paths written.
+/// unset) leaves nothing half-written. Returns the display paths written
+/// (relative for the project, absolute for `--global`).
 pub(crate) fn run_init_skill(
     agent: Option<Agent>,
     force: bool,
-    cwd: &Path,
+    target: &Target,
 ) -> Result<Vec<String>, String> {
-    let paths = skill_paths(agent);
+    let paths: Vec<PathBuf> = skill_paths(agent)
+        .into_iter()
+        .map(|rel| target.display(rel))
+        .collect();
+    let base = target.base();
     if !force {
-        let existing: Vec<&str> = paths
+        let existing: Vec<String> = paths
             .iter()
-            .copied()
-            .filter(|rel| cwd.join(rel).exists())
+            .filter(|p| base.join(p).exists())
+            .map(|p| p.display().to_string())
             .collect();
         if !existing.is_empty() {
             let verb = if existing.len() == 1 {
@@ -56,14 +153,14 @@ pub(crate) fn run_init_skill(
             ));
         }
     }
-    for rel in &paths {
-        let dest = cwd.join(rel);
+    for path in &paths {
+        let dest = base.join(path);
         if let Some(parent) = dest.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
         std::fs::write(&dest, SKILL_TEMPLATE).map_err(|e| e.to_string())?;
     }
-    Ok(paths.into_iter().map(String::from).collect())
+    Ok(paths.iter().map(|p| p.display().to_string()).collect())
 }
 
 #[cfg(test)]
@@ -81,7 +178,7 @@ mod tests {
     fn init_skill_writes_shared_target_only_by_default() {
         for agent in [None, Some(Agent::Cursor), Some(Agent::Copilot)] {
             let dir = tempdir().unwrap();
-            let written = run_init_skill(agent, false, dir.path()).unwrap();
+            let written = run_init_skill(agent, false, &project(dir.path())).unwrap();
             assert_eq!(written, [SHARED_SKILL_PATH]);
             assert_eq!(read(dir.path(), SHARED_SKILL_PATH), SKILL_TEMPLATE);
             assert!(!dir.path().join(".claude").exists());
@@ -91,7 +188,7 @@ mod tests {
     #[test]
     fn init_skill_claude_writes_both_targets() {
         let dir = tempdir().unwrap();
-        let written = run_init_skill(Some(Agent::Claude), false, dir.path()).unwrap();
+        let written = run_init_skill(Some(Agent::Claude), false, &project(dir.path())).unwrap();
         assert_eq!(written, [SHARED_SKILL_PATH, CLAUDE_SKILL_PATH]);
         for rel in written {
             assert_eq!(read(dir.path(), &rel), SKILL_TEMPLATE);
@@ -105,18 +202,63 @@ mod tests {
         std::fs::create_dir_all(claude.parent().unwrap()).unwrap();
         std::fs::write(&claude, "mine").unwrap();
 
-        let err = run_init_skill(Some(Agent::Claude), false, dir.path()).unwrap_err();
+        let err = run_init_skill(Some(Agent::Claude), false, &project(dir.path())).unwrap_err();
         assert!(err.contains(CLAUDE_SKILL_PATH), "{err}");
         assert!(err.contains("--force"), "{err}");
         // The other (absent) target was not written either.
         assert!(!dir.path().join(SHARED_SKILL_PATH).exists());
         assert_eq!(read(dir.path(), CLAUDE_SKILL_PATH), "mine");
 
-        let written = run_init_skill(Some(Agent::Claude), true, dir.path()).unwrap();
+        let written = run_init_skill(Some(Agent::Claude), true, &project(dir.path())).unwrap();
         assert_eq!(written, [SHARED_SKILL_PATH, CLAUDE_SKILL_PATH]);
         for rel in written {
             assert_eq!(read(dir.path(), &rel), SKILL_TEMPLATE);
         }
+    }
+
+    fn project(cwd: &Path) -> Target {
+        Target::Project(cwd.to_path_buf())
+    }
+
+    fn user(home: &Path) -> Target {
+        Target::User(UserDirs {
+            home: home.to_path_buf(),
+            xdg_config_home: None,
+        })
+    }
+
+    #[test]
+    fn global_skill_writes_both_target_sets_under_home() {
+        let home = tempdir().unwrap();
+        let shared = install_skill(None, false, false, &user(home.path())).unwrap();
+        assert_eq!(shared.skills, [home.path().join(SHARED_SKILL_PATH)]);
+
+        let home = tempdir().unwrap();
+        let claude = install_skill(Some(Agent::Claude), false, false, &user(home.path())).unwrap();
+        let expected = [SHARED_SKILL_PATH, CLAUDE_SKILL_PATH].map(|rel| home.path().join(rel));
+        assert_eq!(claude.skills, expected);
+        for path in &claude.skills {
+            assert!(path.is_absolute());
+            assert_eq!(std::fs::read_to_string(path).unwrap(), SKILL_TEMPLATE);
+        }
+        assert!(claude.pointers.is_empty());
+    }
+
+    #[test]
+    fn global_skill_refuses_overwrite_without_force() {
+        let home = tempdir().unwrap();
+        let shared = home.path().join(SHARED_SKILL_PATH);
+        std::fs::create_dir_all(shared.parent().unwrap()).unwrap();
+        std::fs::write(&shared, "mine").unwrap();
+
+        let err = install_skill(Some(Agent::Claude), false, true, &user(home.path())).unwrap_err();
+        assert!(err.contains("--force"), "{err}");
+        assert!(err.contains(&shared.display().to_string()), "{err}");
+        assert_eq!(std::fs::read_to_string(&shared).unwrap(), "mine");
+        assert!(!home.path().join(".claude").exists());
+
+        install_skill(Some(Agent::Claude), true, false, &user(home.path())).unwrap();
+        assert_eq!(std::fs::read_to_string(&shared).unwrap(), SKILL_TEMPLATE);
     }
 
     #[test]
@@ -126,6 +268,7 @@ mod tests {
             agent,
             force,
             skill,
+            ..
         } = cli.command
         else {
             panic!("expected the init subcommand");

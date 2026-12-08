@@ -1,12 +1,70 @@
 //! `init` subcommand body (sub-agent file) and the per-[`Agent`] embedded
-//! templates. The `--skill` variant lives in `init_skill.rs`.
+//! templates. The `--skill` variant lives in `init_skill.rs`, its
+//! `--pointer` block in `init_pointer.rs`.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use crate::Agent;
+use crate::init_pointer::PointerOutcome;
+use crate::init_skill::{install_skill, InstallReport, Target, UserDirs};
+use crate::{Agent, EXIT_FAILURE, EXIT_SUCCESS};
+
+/// Parsed `csp init` flags.
+pub(crate) struct InitArgs {
+    pub agent: Option<Agent>,
+    pub force: bool,
+    pub skill: bool,
+    pub global: bool,
+    pub pointer: bool,
+}
+
+/// Run `csp init` and print what it wrote. Returns the process exit code.
+pub(crate) fn dispatch_init(args: InitArgs) -> u8 {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let result = if args.skill {
+        let target = if args.global {
+            UserDirs::from_env().map(Target::User)
+        } else {
+            Ok(Target::Project(cwd))
+        };
+        target.and_then(|t| install_skill(args.agent, args.force, args.pointer, &t))
+    } else {
+        run_init(args.agent.unwrap_or(Agent::Claude), args.force, &cwd).map(|rel| InstallReport {
+            skills: vec![PathBuf::from(rel)],
+            pointers: Vec::new(),
+        })
+    };
+    match result {
+        Ok(report) => {
+            print_report(&report);
+            EXIT_SUCCESS
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            EXIT_FAILURE
+        }
+    }
+}
+
+fn print_report(report: &InstallReport) {
+    for path in &report.skills {
+        println!("Created {}", path.display());
+    }
+    for (path, outcome) in &report.pointers {
+        let path = path.display();
+        match outcome {
+            PointerOutcome::Created => println!("Created {path} with the csp-search pointer"),
+            PointerOutcome::Appended => println!("Added the csp-search pointer to {path}"),
+            PointerOutcome::Replaced => println!("Updated the csp-search pointer in {path}"),
+            PointerOutcome::Unchanged => println!("{path} already has the csp-search pointer"),
+            PointerOutcome::Foreign => eprintln!(
+                "warning: {path} has <!-- CSP_START --> / <!-- CSP_END --> markers that do not hold the csp-search pointer; left it unchanged."
+            ),
+        }
+    }
+}
 
 impl Agent {
-    fn slug(self) -> &'static str {
+    pub(crate) fn slug(self) -> &'static str {
         match self {
             Agent::Antigravity => "antigravity",
             Agent::Claude => "claude",
