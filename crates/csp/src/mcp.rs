@@ -24,6 +24,9 @@ use crate::stats::save_search_stats;
 use crate::types::{CallType, ContentType};
 use crate::utils::{format_results, is_git_url, resolve_chunk};
 
+mod models;
+pub use models::ModelSignature;
+
 /// Server instructions advertised to MCP clients (preserved for the transport).
 pub const SERVER_INSTRUCTIONS: &str = concat!(
     "Instant code search for any local or remote git repository. ",
@@ -100,9 +103,16 @@ pub trait LoadOrBuild {
     ) -> Result<CspIndex, String>;
 
     /// Live validity fingerprint for a local `source` (`None` for git URLs, which
-    /// are URL+ref keyed and never revalidated). A change from the value captured
+    /// are URL+ref keyed and have no fingerprint to revalidate). A change from the value captured
     /// at build time means the cached index is stale and must be rebuilt.
     fn fingerprint(&self, source: &str, content: &[ContentType]) -> Option<String>;
+
+    /// The models a build would use now. A cached index built with others
+    /// (e.g. the stub or BM25 fallback, before the models recovered) is
+    /// rebuilt when its entry is next revalidated. `None` skips the check.
+    fn live_models(&self) -> Option<ModelSignature> {
+        None
+    }
 }
 
 /// Lets a caller pick the seam at runtime (`IndexCache<Box<dyn LoadOrBuild + Send>>`),
@@ -119,6 +129,10 @@ impl<T: LoadOrBuild + ?Sized> LoadOrBuild for Box<T> {
 
     fn fingerprint(&self, source: &str, content: &[ContentType]) -> Option<String> {
         (**self).fingerprint(source, content)
+    }
+
+    fn live_models(&self) -> Option<ModelSignature> {
+        (**self).live_models()
     }
 }
 
@@ -145,18 +159,23 @@ impl LoadOrBuild for DiskLoadOrBuild {
     fn fingerprint(&self, source: &str, content: &[ContentType]) -> Option<String> {
         source_fingerprint(source, content)
     }
+
+    fn live_models(&self) -> Option<ModelSignature> {
+        Some(ModelSignature::live())
+    }
 }
 
 /// A cached index plus the metadata needed to revalidate it on later queries.
 struct CacheEntry {
     index: Arc<CspIndex>,
-    /// Source fingerprint captured at build time; `None` for git URLs (never
-    /// revalidated). A live fingerprint that differs means the entry is stale.
+    /// Source fingerprint captured at build time; `None` for git URLs (no
+    /// fingerprint check). A live fingerprint that differs means the entry is stale.
     fingerprint: Option<String>,
-    /// Staleness re-checks for this entry are skipped until this instant, so a
-    /// slow-to-build repo isn't re-walked on every query.
+    /// Staleness re-checks (models, then fingerprint) for this entry are
+    /// skipped until this instant, so a slow-to-build repo isn't re-walked on
+    /// every query.
     revalidate_after: Instant,
-    /// Cooldown restored after each successful fingerprint revalidation.
+    /// Cooldown restored after each successful revalidation.
     revalidate_cooldown: std::time::Duration,
 }
 
@@ -174,7 +193,9 @@ struct CacheKey {
 /// `code` and as `docs` holds two independent entries. LRU-bounded to
 /// [`CACHE_MAX_SIZE`]. Local-path entries are revalidated against their live
 /// source fingerprint on query (subject to a build-time-scaled cooldown), so an
-/// entry is rebuilt once its files change.
+/// entry is rebuilt once its files change. Every entry, git URLs included, is
+/// also checked against the live models under the same cooldown, so one built
+/// with a fallback model is rebuilt once the models recover.
 pub struct IndexCache<S: LoadOrBuild = DiskLoadOrBuild> {
     tasks: IndexMap<CacheKey, CacheEntry>,
     seam: S,
@@ -229,9 +250,10 @@ impl<S: LoadOrBuild> IndexCache<S> {
     /// caching it on first access. Each distinct (source, content) pair is its
     /// own entry. A build failure is not cached (the next call retries).
     ///
-    /// A cached local-path entry is revalidated against its live source
-    /// fingerprint once its cooldown has elapsed; a mismatch evicts it so the
-    /// index is rebuilt below. Git URLs are never revalidated.
+    /// Once its cooldown has elapsed, a cached entry is revalidated: any entry
+    /// against the models a build would use now ([`LoadOrBuild::live_models`]),
+    /// and a local-path entry also against its live source fingerprint (git
+    /// URLs have none). A mismatch evicts it so the index is rebuilt below.
     pub fn get(
         &mut self,
         source: &str,
@@ -242,19 +264,17 @@ impl<S: LoadOrBuild> IndexCache<S> {
         let content = key.content.as_slice();
 
         let mut entry = self.tasks.shift_remove(&key);
-        let stale = if let Some(entry) = entry.as_mut() {
-            if entry.fingerprint.is_some() && Instant::now() >= entry.revalidate_after {
-                if self.seam.fingerprint(source, content) != entry.fingerprint {
-                    true
-                } else {
+        let stale = match entry.as_mut() {
+            Some(entry) if Instant::now() >= entry.revalidate_after => {
+                let stale = models::models_changed(&self.seam, &entry.index)
+                    || (entry.fingerprint.is_some()
+                        && self.seam.fingerprint(source, content) != entry.fingerprint);
+                if !stale {
                     entry.revalidate_after = Instant::now() + entry.revalidate_cooldown;
-                    false
                 }
-            } else {
-                false
+                stale
             }
-        } else {
-            false
+            _ => false,
         };
 
         if stale {

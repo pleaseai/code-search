@@ -28,6 +28,7 @@ pub const DEFAULT_CONTENT: &[ContentType] = &[ContentType::Code];
 const DEFAULT_TOP_K: usize = 5;
 
 mod manifest;
+mod model_kind;
 pub use manifest::{parse_manifest, IndexManifest};
 
 /// Query options for [`CspIndex::search`] / [`CspIndex::find_related`].
@@ -393,6 +394,10 @@ impl CspIndex {
     /// - The file manifest is optional: an index assembled through
     ///   [`CspIndexState`] with an empty `files` (e.g. a positional-id
     ///   `Bm25Index::build` fixture) gets only the count and order checks.
+    /// - The manifest's `modelKind` must equal the query model's
+    ///   [`kind`](Model::kind), so stub-embedded vectors never meet real query
+    ///   vectors or the other way round (#166). A manifest without `modelKind`
+    ///   can't be checked and loads as before.
     ///
     /// A cached index that fails these checks is rebuilt by
     /// `load_or_build_index`; an explicit index directory returns the error.
@@ -449,6 +454,12 @@ impl CspIndex {
         } else {
             make_stub_model(semantic_index.dim)
         };
+        model_kind::check_model_kind(
+            dir,
+            &manifest.model_id,
+            manifest.model_kind.as_deref(),
+            model.kind(),
+        )?;
 
         let mut index = Self::new(CspIndexState {
             model,

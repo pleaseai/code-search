@@ -163,7 +163,7 @@ pub fn load_model(model_path: Option<&str>) -> (Model, String) {
 
 /// Cache + fallback orchestration with an injectable clock and loader (the seams
 /// unit tests use to stay offline and not sleep).
-fn load_model_with(
+pub(crate) fn load_model_with(
     model_path: Option<&str>,
     now: impl Fn() -> Instant,
     load: impl FnOnce(&str) -> Result<Model, String>,
