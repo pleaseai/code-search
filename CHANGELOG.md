@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.14](https://github.com/pleaseai/code-search/compare/v0.1.13...v0.1.14) (2026-12-08)
+
+
+### Bug Fixes
+
+* **ci:** publish a working SDK wrapper (no double platform publish, ship index.js) ([#185](https://github.com/pleaseai/code-search/issues/185)) ([3689b8d](https://github.com/pleaseai/code-search/commit/3689b8d9a6eaf56e8a566f4fbab2b4501bae9afe)), closes [#184](https://github.com/pleaseai/code-search/issues/184)
+
 ## [0.1.13](https://github.com/pleaseai/code-search/compare/v0.1.12...v0.1.13) (2026-12-08)
 
 
