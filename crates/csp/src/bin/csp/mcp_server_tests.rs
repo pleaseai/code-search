@@ -190,6 +190,9 @@ fn get_info_advertises_tools_and_instructions() {
     let info = server.get_info();
     assert!(info.capabilities.tools.is_some());
     assert_eq!(info.instructions.as_deref(), Some(SERVER_INSTRUCTIONS));
+    // `initialize.serverInfo` names csp, not the rmcp crate (semble#294).
+    assert_eq!(info.server_info.name, "csp");
+    assert_eq!(info.server_info.version, env!("CARGO_PKG_VERSION"));
 }
 
 /// A temp dir with one indexable source file used as the default source.
