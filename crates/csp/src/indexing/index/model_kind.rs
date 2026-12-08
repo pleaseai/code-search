@@ -23,17 +23,17 @@ pub(super) fn check_model_kind(
     let Some(built_with) = built_with.filter(|built| *built != query) else {
         return Ok(());
     };
-    let cause = if query == "stub" {
+    let fix = if query == "stub" {
         format!(
-            " The model '{model_id}' could not be loaded, so csp fell back to the stub embedder; \
-             restore network or Hugging Face cache access, or"
+            "The model '{model_id}' could not be loaded, so csp fell back to the stub embedder. \
+             Restore network or Hugging Face cache access, or rebuild it with `csp index`."
         )
     } else {
-        String::new()
+        "Rebuild it with `csp index`.".to_string()
     };
     Err(format!(
         "Persisted index at {} was built with the {built_with} embedder but the query model is \
-         {query}.{cause} Rebuild it with `csp index`.",
+         {query}. {fix}",
         dir.display()
     ))
 }

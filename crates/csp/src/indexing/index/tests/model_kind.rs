@@ -26,7 +26,8 @@ fn load_from_disk_rejects_a_static_index_with_a_stub_query_model() {
     let err = CspIndex::load_from_disk(dir.path()).unwrap_err();
     assert!(err.contains("built with the static embedder"), "{err}");
     assert!(err.contains("query model is stub"), "{err}");
-    assert!(err.contains("Rebuild it with `csp index`"), "{err}");
+    assert!(err.contains("could not be loaded"), "{err}");
+    assert!(err.contains("rebuild it with `csp index`"), "{err}");
 }
 
 /// A manifest that doesn't record the model kind can't be checked, so it loads.
