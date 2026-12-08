@@ -249,8 +249,12 @@ mod tests {
     use rmcp::ServiceExt;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    /// Real on-disk build seam that counts in-memory cache misses.
-    struct CountingSeam(Arc<AtomicUsize>);
+    /// Real on-disk build seam that counts in-memory cache misses. `disk`
+    /// caches under a temp home so the test leaves `~/.csp/index` untouched.
+    struct CountingSeam {
+        builds: Arc<AtomicUsize>,
+        disk: DiskLoadOrBuild,
+    }
 
     impl LoadOrBuild for CountingSeam {
         fn load_or_build(
@@ -259,12 +263,12 @@ mod tests {
             content: &[ContentType],
             git_ref: Option<&str>,
         ) -> Result<CspIndex, String> {
-            self.0.fetch_add(1, Ordering::SeqCst);
-            DiskLoadOrBuild.load_or_build(source, content, git_ref)
+            self.builds.fetch_add(1, Ordering::SeqCst);
+            self.disk.load_or_build(source, content, git_ref)
         }
 
         fn fingerprint(&self, source: &str, content: &[ContentType]) -> Option<String> {
-            DiskLoadOrBuild.fingerprint(source, content)
+            self.disk.fingerprint(source, content)
         }
     }
 
@@ -358,8 +362,13 @@ mod tests {
         .unwrap();
         let repo = dir.path().to_string_lossy().into_owned();
 
+        let cache_home = tempfile::tempdir().unwrap();
         let builds = Arc::new(AtomicUsize::new(0));
-        let server = CspMcpServer::for_test(None, Box::new(CountingSeam(builds.clone())));
+        let seam = CountingSeam {
+            builds: builds.clone(),
+            disk: DiskLoadOrBuild::with_base_dir(cache_home.path()),
+        };
+        let server = CspMcpServer::for_test(None, Box::new(seam));
         let (addr, ct, serving) = start(server).await;
         let url = format!("http://{addr}{MCP_PATH}");
 
@@ -391,7 +400,7 @@ mod tests {
 
     #[tokio::test]
     async fn requests_without_the_token_are_unauthorized() {
-        let server = CspMcpServer::for_test(None, Box::new(DiskLoadOrBuild));
+        let server = CspMcpServer::for_test(None, Box::new(DiskLoadOrBuild::default()));
         let (addr, ct, serving) = start(server).await;
 
         for auth in [None, Some("Bearer wrong-token"), Some("test-token")] {
@@ -411,7 +420,7 @@ mod tests {
 
     #[tokio::test]
     async fn non_mcp_paths_are_not_found() {
-        let server = CspMcpServer::for_test(None, Box::new(DiskLoadOrBuild));
+        let server = CspMcpServer::for_test(None, Box::new(DiskLoadOrBuild::default()));
         let (addr, ct, serving) = start(server).await;
 
         let response = raw_request(addr, "/other", Some("Bearer test-token")).await;

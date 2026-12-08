@@ -10,7 +10,7 @@ use std::sync::Arc;
 use anyhow::Result;
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
-use rmcp::model::{CallToolResult, Content, ServerCapabilities, ServerInfo};
+use rmcp::model::{CallToolResult, Content, Implementation, ServerCapabilities, ServerInfo};
 use rmcp::transport::stdio;
 use rmcp::{tool, tool_handler, tool_router, ErrorData as McpError, ServerHandler, ServiceExt};
 use tokio::sync::Mutex;
@@ -101,7 +101,7 @@ impl CspMcpServer {
             default_source,
             default_ref,
             content,
-            Box::new(DiskLoadOrBuild),
+            Box::new(DiskLoadOrBuild::default()),
         )
     }
 
@@ -176,7 +176,10 @@ impl CspMcpServer {
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for CspMcpServer {
     fn get_info(&self) -> ServerInfo {
+        // Without an explicit `Implementation`, rmcp reports its own crate
+        // name and version (`rmcp`/`1.7.0`) as the server's identity.
         ServerInfo::new(ServerCapabilities::builder().enable_tools().build())
+            .with_server_info(Implementation::new("csp", env!("CARGO_PKG_VERSION")))
             .with_instructions(SERVER_INSTRUCTIONS.to_string())
     }
 }
