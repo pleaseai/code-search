@@ -52,8 +52,16 @@ bun run build              # napi build --platform --release  → csp-sdk.<tripl
 
 ## Publish
 
-Cross-compilation targets mirror the binary release (`release-rust.yml`): darwin arm64/x64, linux x64/arm64-gnu + x64-musl, win32 x64. Publishing follows the standard napi-rs flow (build per-target on CI → `napi artifacts` → `napi prepublish -t npm`), with the version kept in lockstep by release-please (`crates/csp-node/package.json#version` is an `extra-files` entry).
+Cross-compilation targets mirror the binary release (`release-rust.yml`): darwin arm64/x64, linux x64/arm64-gnu + x64-musl, win32 x64. Publishing builds each target on CI, assembles the per-platform packages with `napi create-npm-dir` + `napi artifacts`, and publishes them with `npm publish` (see below). release-please keeps the version in lockstep (`crates/csp-node/package.json#version` is an `extra-files` entry).
 
 ## CI / release
 
-Cross-compilation + publish runs in [`release-sdk.yml`](../../.github/workflows/release-sdk.yml): a per-target build matrix produces `csp-sdk.<triple>.node` artifacts, then a publish job runs `napi prepublish -t npm` to push the wrapper + per-platform packages via npm Trusted Publishing (OIDC). It triggers on the `@pleaseai/csp-sdk` release tag (or manual dispatch); the version stays in lockstep via release-please (`extra-files`).
+Cross-compilation and publishing run in [`release-sdk.yml`](../../.github/workflows/release-sdk.yml). It runs when `release-please.yml` creates a release (`workflow_call`), or by manual dispatch with `publish: true`.
+
+1. A per-target build matrix produces the `csp-sdk.<triple>.node` artifacts. One leg also uploads the generated JS loader (`index.js`), which is gitignored and identical for every target.
+2. The publish job runs `napi create-npm-dir -t .` and `napi artifacts` to place each addon in its `npm/<platform>/` package.
+3. It publishes each platform package that has an addon with `npm publish --access public`.
+4. It sets the wrapper's `optionalDependencies` to exactly those packages at the release version. The committed `0.0.0` values are placeholders.
+5. It publishes the wrapper `@pleaseai/csp-sdk`.
+
+Auth is npm Trusted Publishing (OIDC). A maintainer must create each package on npm once, then add a trusted publisher for `pleaseai/code-search` with the workflow `release-please.yml`, plus `release-sdk.yml` for manual-dispatch publishes. See [#184](https://github.com/pleaseai/code-search/issues/184).
