@@ -459,17 +459,19 @@ pub fn get_index<S: LoadOrBuild>(
             ));
         }
     }
-    // An explicit per-call `repo` carries no ref; `default_ref` applies only when
-    // falling back to the server's default source (so `csp mcp <url> --ref X`
-    // actually pins the indexed revision instead of being silently ignored).
-    let use_default = repo.filter(|s| !s.is_empty()).is_none();
-    let source = repo.or(default_source).filter(|s| !s.is_empty());
+    // An empty `repo` is the same as an omitted one. An explicit per-call
+    // `repo` carries no ref; `default_ref` applies only when falling back to
+    // the server's default source (so `csp mcp <url> --ref X` actually pins the
+    // indexed revision instead of being silently ignored).
+    let (source, git_ref) = match repo.filter(|s| !s.is_empty()) {
+        Some(repo) => (Some(repo), None),
+        None => (default_source.filter(|s| !s.is_empty()), default_ref),
+    };
     let Some(source) = source else {
         return Err("No repo specified and no default index. \
              Pass an https:// or http:// git URL or local directory path as `repo`."
             .to_string());
     };
-    let git_ref = if use_default { default_ref } else { None };
     cache
         .get(source, git_ref, content)
         .map_err(|e| format!("Failed to index {}: {e}", json!(source)))

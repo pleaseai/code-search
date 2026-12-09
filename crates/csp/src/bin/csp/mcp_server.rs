@@ -38,7 +38,8 @@ pub struct SearchParams {
     /// https://github.com/org/repo) to index and search, or a list of them to
     /// search several repos at once. Indexes are cached after the first call,
     /// so repeat queries are fast. Multi-repo results prefix file_path with the
-    /// repo name. Defaults to the server's pre-configured source.
+    /// repo name. Omitted or empty, it defaults to the server's pre-configured
+    /// source.
     pub repo: Option<RepoSelection>,
     /// Maximum number of results (default 5).
     pub top_k: Option<u32>,
