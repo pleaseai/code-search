@@ -87,7 +87,7 @@ fn to_hex(digest: &[u8]) -> String {
     out
 }
 
-fn is_url_scheme(source: &str) -> bool {
+pub(crate) fn is_url_scheme(source: &str) -> bool {
     let Some(pos) = source.find("://") else {
         return false;
     };

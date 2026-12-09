@@ -222,7 +222,8 @@ its diagonal is each token's own code value.
   every live document exactly once, then rebuilds the postings in that order. `get_scores(query,
   mask)` is the sparse dot product. `merge(parts)` (upstream #263, used by `CspIndex::merge`)
   concatenates the parts' postings under `"{label}/{chunk_id}"` ids; unlike upstream, which takes
-  the largest vocabulary, it refuses parts over different vocabularies. `Bm25Index::merge` is its
+  the largest vocabulary, it refuses parts loaded with another model (the `Retriever::matches`
+  rule) and a repeated merged id. `Bm25Index::merge` is its
   fallback counterpart (upstream's pre-#341 `BM25.merge`), and `LexicalIndex::merge` rejects a
   Shimmer/BM25 mix.
 - **`lexical.rs`** — `Retriever::{Shimmer, Bm25}` and `LexicalIndex::{Shimmer(SparseIndex),
@@ -265,7 +266,8 @@ The public façade (parallels `SembleIndex`):
   versions and chunk/vector/sparse-order count mismatches, and loads the model the manifest
   names, failing when its kind differs from the manifest's `modelKind` — csp-only, #166). `from_path_with_retriever` is the seam tests use to pin a retriever.
 - `merge(Vec<(source, CspIndex)>)` (`index/merge.rs`, upstream #263) — one in-memory index over
-  several repos: sources normalized (git URL as-is, local path `~`-expanded and resolved) and
+  several repos: sources normalized (git URL or any `scheme://` as-is, local path `~`-expanded and
+  resolved, without Windows' `\\?\` prefix) and
   sorted; labels are basenames without `.git`, repeats `-2`, `-3`…; chunk paths become
   `"{label}/{path}"`; dense rows stacked, sparse indexes merged into one corpus; `sources` maps
   label → source (empty on an unmerged index). Rejects no parts, a different dense model (csp also

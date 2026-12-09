@@ -1,6 +1,7 @@
 //! `CspIndex::merge` — multi-repo search (upstream #263, `tests/index/test_index.py`).
 
 use super::*;
+use crate::indexing::index::merge::normalize_source;
 use crate::indexing::sparse_index::tests::identity_model;
 use crate::utils::resolve_chunk;
 
@@ -13,11 +14,7 @@ fn repo(files: &[(&str, &str)]) -> tempfile::TempDir {
 }
 
 fn source(dir: &tempfile::TempDir) -> String {
-    dir.path()
-        .canonicalize()
-        .unwrap()
-        .to_string_lossy()
-        .into_owned()
+    normalize_source(&dir.path().to_string_lossy())
 }
 
 fn label(dir: &tempfile::TempDir) -> String {
@@ -247,6 +244,23 @@ fn merge_rejects_invalid_parts() {
     assert!(err(vec![("/x/a", fixture()), ("/x/b", shimmer)]).contains("same sparse retriever"));
 
     assert!(err(vec![("/x/a", fixture()), ("/x/a/../a", fixture())]).contains("more than once"));
+}
+
+#[test]
+fn normalize_source_keeps_urls_and_resolves_local_paths() {
+    for url in [
+        "https://github.com/org/repo",
+        "s3://bucket/repo",
+        "git@host:org/repo.git",
+    ] {
+        assert_eq!(normalize_source(url), url);
+    }
+    let dir = tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("sub")).unwrap();
+    let dotted = dir.path().join("sub").join("..");
+    let resolved = normalize_source(&dotted.to_string_lossy());
+    assert_eq!(resolved, normalize_source(&dir.path().to_string_lossy()));
+    assert!(!resolved.starts_with(r"\\?\"), "{resolved}");
 }
 
 #[test]

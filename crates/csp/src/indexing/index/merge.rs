@@ -6,7 +6,7 @@ use std::path::{Component, Path, PathBuf};
 use indexmap::IndexMap;
 
 use super::{CspIndex, CspIndexState};
-use crate::indexing::cache::home_dir;
+use crate::indexing::cache::{home_dir, is_url_scheme};
 use crate::indexing::dense::SelectableBasicBackend;
 use crate::indexing::file_sizes::FileSizes;
 use crate::indexing::lexical::LexicalIndex;
@@ -101,8 +101,9 @@ impl CspIndex {
                 first.content.clone(),
             )
         };
-        let mut chunks = Vec::new();
-        let mut vectors = Vec::new();
+        let total: usize = resolved.iter().map(|(_, index)| index.chunks.len()).sum();
+        let mut chunks = Vec::with_capacity(total);
+        let mut vectors = Vec::with_capacity(total);
         let mut sources = IndexMap::new();
         let mut file_sizes = Vec::new();
         for (label, (source, index)) in labels.into_iter().zip(resolved) {
@@ -135,10 +136,11 @@ impl CspIndex {
 
 /// Upstream's source normalization: a git URL as-is, a local path with `~`
 /// expanded and resolved to an absolute path (`Path(s).expanduser().resolve()`).
-/// A path that can't be canonicalized (it doesn't exist) is normalized
-/// lexically, as Python's non-strict `resolve` does.
-fn normalize_source(source: &str) -> String {
-    if is_git_url(source) {
+/// Any `scheme://` source also stays as-is, as in the index cache key. A path
+/// that can't be canonicalized (it doesn't exist) is normalized lexically, as
+/// Python's non-strict `resolve` does.
+pub(super) fn normalize_source(source: &str) -> String {
+    if is_url_scheme(source) || is_git_url(source) {
         return source.to_string();
     }
     let expanded = match source.strip_prefix('~') {
@@ -149,17 +151,24 @@ fn normalize_source(source: &str) -> String {
         _ => PathBuf::from(source),
     };
     let absolute = std::path::absolute(&expanded).unwrap_or(expanded);
-    let resolved = if cfg!(unix) {
-        absolute.canonicalize().ok()
+    match absolute.canonicalize() {
+        // Resolves symlinks (and Windows junctions), so two spellings of one
+        // repo are caught as the same source.
+        Ok(resolved) => strip_verbatim(&resolved.to_string_lossy()),
+        Err(_) => normalize_lexically(&absolute)
+            .to_string_lossy()
+            .into_owned(),
+    }
+}
+
+/// Drop the `\\?\` verbatim prefix Windows `canonicalize` adds, giving the
+/// spelling Python's `resolve` returns (`C:\x`, `\\server\share\x`).
+fn strip_verbatim(path: &str) -> String {
+    if let Some(unc) = path.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{unc}")
     } else {
-        // Windows `canonicalize` returns a `\\?\` verbatim path; `absolute`
-        // already normalized it there.
-        None
-    };
-    resolved
-        .unwrap_or_else(|| normalize_lexically(&absolute))
-        .to_string_lossy()
-        .into_owned()
+        path.strip_prefix(r"\\?\").unwrap_or(path).to_string()
+    }
 }
 
 /// Drop `.` components and fold `..` into its parent, without touching disk.

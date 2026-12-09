@@ -183,19 +183,21 @@ impl SparseIndex {
     /// `SparseIndex.merge`: each part's postings keep their weights, renumbered
     /// past the documents of the parts before it, so the merged index scores
     /// exactly like one built over all documents. Scored with the first part's
-    /// model. Errors on no parts, a part with unapplied changes, or parts over
-    /// different vocabularies (upstream takes the largest; csp refuses, since
-    /// only one sparse model can score the merged postings).
+    /// model. Errors on no parts, a part with unapplied changes, parts loaded
+    /// with another model (upstream takes the largest vocabulary; csp refuses,
+    /// since only one sparse model can score the merged postings — the
+    /// `Retriever::matches` rule), or a repeated merged id.
     pub fn merge(parts: &[(&str, &SparseIndex)]) -> Result<Self, String> {
         let Some((_, first)) = parts.first() else {
             return Err("No sparse indexes to merge".into());
         };
         let vocab = first.vocab_size();
         let mut doc_order = Vec::with_capacity(parts.iter().map(|(_, p)| p.num_docs()).sum());
-        let mut entries: Vec<(u32, u32, f32)> = Vec::new();
+        let mut entries: Vec<(u32, u32, f32)> =
+            Vec::with_capacity(parts.iter().map(|(_, p)| p.docs.len()).sum());
         for (label, part) in parts {
-            if part.vocab_size() != vocab {
-                return Err("Sparse indexes to merge must share one vocabulary".into());
+            if !Arc::ptr_eq(&part.model, &first.model) {
+                return Err("Sparse indexes to merge must use the same sparse model".into());
             }
             if !part.pending.is_empty() || part.positions.len() != part.doc_order.len() {
                 return Err("sparse index has unapplied changes; call set_doc_order first".into());
@@ -207,6 +209,12 @@ impl SparseIndex {
                 }
             }
             doc_order.extend(part.doc_order.iter().map(|id| format!("{label}/{id}")));
+        }
+        // A repeated label (or one containing `/`) could collide; `replace`
+        // would then keep only the last position of a repeated id.
+        let unique: HashSet<&str> = doc_order.iter().map(String::as_str).collect();
+        if unique.len() != doc_order.len() {
+            return Err("Merged sparse index would repeat a document id".into());
         }
         // Stable, like upstream's argsort over the concatenated parts: within a
         // token, postings stay in part order.

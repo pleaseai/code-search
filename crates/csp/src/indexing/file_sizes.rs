@@ -68,7 +68,8 @@ impl FileSizes {
         }
     }
 
-    /// Character count for `file_path`: captured → memo → read from the lazy
+    /// Character count for `file_path`: captured → merged parts (`"{label}/{path}"`
+    /// delegated to the part labelled `label`) → memo → read from the lazy
     /// root. `None` when unavailable or unreadable; both outcomes are memoized,
     /// so an unreadable path costs one read attempt per index, not one per
     /// query. The memo lock is released across the read so concurrent lookups
