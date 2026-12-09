@@ -411,8 +411,9 @@ Clean two-layer split:
   is also checked against the live model kinds (`ModelSignature`, csp-only, #166), so an index
   built with the stub / BM25 fallback is rebuilt once the models recover.
 - **Multi-repo `repo`** (upstream #263): `RepoSelection` is `string | string[]` (serde untagged).
-  `get_repo_index` (upstream `_get_index`) de-duplicates a list in order (csp-only: on the source `merge`
-  resolves it to, so `./r`, `r`, and `r/` are one entry, loaded under the first spelling given;
+  `get_repo_index` (upstream `_get_index`) de-duplicates a list in order (csp-only: each entry is compared
+  by the absolute, symlink-resolved path `merge` normalizes it to, with no trailing separator, so
+  `./r`, `r`, and `r/` are one entry, loaded under the first spelling given;
   upstream compares the raw strings and lets `merge` reject the spellings as duplicates), rejects an empty list,
   fetches each entry like a single explicit `repo`, and merges two or more through
   `IndexCache::get_merged` (upstream `get_merged`), which reuses the last merge while its parts
