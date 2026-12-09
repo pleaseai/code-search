@@ -12,7 +12,7 @@ use crate::Agent;
 /// `plugins/csp/skills/csp-search/SKILL.md` (guarded by a test below); the
 /// copy lives inside the crate because the published crate cannot
 /// `include_str!` files outside it.
-const SKILL_TEMPLATE: &str = include_str!("agents/skill.md");
+pub(crate) const SKILL_TEMPLATE: &str = include_str!("agents/skill.md");
 
 /// Cross-agent skills directory (Codex, Cursor, Gemini CLI, Copilot, OpenCode,
 /// Pi, ...). Always written.

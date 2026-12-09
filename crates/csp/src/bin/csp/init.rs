@@ -153,6 +153,63 @@ mod tests {
         assert!(run_init(Agent::Claude, true, dir.path()).is_ok());
     }
 
+    /// A template's body: everything after its YAML frontmatter.
+    fn body(template: &str) -> &str {
+        let rest = template
+            .strip_prefix("---\n")
+            .expect("template has frontmatter");
+        let end = rest.find("\n---\n").expect("frontmatter is closed");
+        &rest[end + "\n---\n".len()..]
+    }
+
+    // Drift guards (#124). The sub-agent body is shared: every agent template
+    // carries claude.md's body, the skill template carries it under its own
+    // title, and the plugin copies mirror the templates (the plugin SKILL.md
+    // is checked by `init_skill::tests::skill_template_matches_plugin_copy`).
+
+    #[test]
+    fn agent_templates_share_one_body() {
+        let shared = body(Agent::Claude.template());
+        for agent in Agent::value_variants() {
+            assert_eq!(
+                body(agent.template()),
+                shared,
+                "agents/{}.md body drifted from agents/claude.md",
+                agent.slug()
+            );
+        }
+    }
+
+    #[test]
+    fn skill_template_carries_the_agent_body() {
+        // The skill adds a `# csp code search` title, which moves its section
+        // headings up one level (`## Workflow` vs the agents' `### Workflow`).
+        let skill = body(crate::init_skill::SKILL_TEMPLATE)
+            .replacen("# csp code search\n\n", "", 1)
+            .replace("\n## ", "\n### ");
+        assert_eq!(
+            skill,
+            body(Agent::Claude.template()),
+            "agents/skill.md body drifted from agents/claude.md"
+        );
+    }
+
+    #[test]
+    fn plugin_agent_copy_matches_claude_template() {
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/csp/agents/csp-search.md");
+        // Absent outside the repository (e.g. a crates.io source package).
+        let Ok(plugin) = std::fs::read_to_string(&path) else {
+            eprintln!("skipping: {} not found", path.display());
+            return;
+        };
+        assert_eq!(
+            plugin,
+            Agent::Claude.template(),
+            "plugins/csp/agents/csp-search.md drifted from agents/claude.md"
+        );
+    }
+
     #[test]
     fn agent_templates_match_cli_output_and_auto_cache() {
         for agent in Agent::value_variants() {
