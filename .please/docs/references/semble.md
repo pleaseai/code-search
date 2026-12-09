@@ -266,11 +266,11 @@ The public façade (parallels `SembleIndex`):
   versions and chunk/vector/sparse-order count mismatches, and loads the model the manifest
   names, failing when its kind differs from the manifest's `modelKind` — csp-only, #166). `from_path_with_retriever` is the seam tests use to pin a retriever.
 - `merge(Vec<(source, CspIndex)>)` (`index/merge.rs`, upstream #263) — one in-memory index over
-  several repos: sources normalized (git URL or any `scheme://` as-is, local path `~`-expanded and
-  resolved, without Windows' `\\?\` prefix) and
-  sorted; labels are basenames without `.git`, repeats `-2`, `-3`…; chunk paths become
+  several repos: sources keyed by `source_key` (git URL in its canonical form, any other
+  `scheme://` as-is, local path resolved without Windows' `\\?\` prefix and, unlike upstream,
+  without `~` expansion) and sorted; labels are basenames without `.git`, repeats `-2`, `-3`…; chunk paths become
   `"{label}/{path}"`; dense rows stacked, sparse indexes merged into one corpus; `sources` maps
-  label → source (empty on an unmerged index). Rejects no parts, a different dense model (csp also
+  label → source (a resolved path, or a URL as the caller wrote it; empty on an unmerged index). Rejects no parts, a different dense model (csp also
   compares model kind and dimension, not just the id) or sparse retriever/model, and the same repo
   twice. csp-only: the `files` manifest (incl. `missingGrammar`) is re-keyed and re-offset, and
   `file_sizes` delegate per label so lazy local reads stay lazy; `save` refuses a merged index
@@ -350,12 +350,14 @@ Ported faithfully (`LazyLock<Regex>` for the static patterns, `RefCell<HashMap>`
   (NFR-003), tightening pre-existing dirs on Unix.
 - **Cache key source identity** (`indexing/source.rs` `source_key`, the one normalizer shared with
   the MCP session key, the orphan sweep, `merge`'s duplicate check and the `repo`-list
-  de-duplication): a local path has `~` expanded, is made absolute and canonicalized
-  (symlinks resolved before `..`, Windows verbatim prefix stripped), as upstream `cache_key`'s
-  `Path(p).expanduser().resolve()` does (#100, #204). So `.`, `./r/../r`, `r/`, a symlink to `r`,
+  de-duplication): a local path is made absolute and canonicalized (symlinks resolved before
+  `..`, Windows verbatim prefix stripped), as upstream `cache_key`'s `Path(p).resolve()` does
+  (#100, #204). Unlike upstream, `~` is not expanded: the loader opens the path as written, so the
+  key must name that same folder. So `.`, `./r/../r`, `r/`, a symlink to `r`,
   and `/abs/r` share one leaf, while `link/../x` (with `link` a symlink) keys the folder it names
-  rather than the lexical sibling `x`. A path that doesn't exist yet is normalized lexically, as
-  Python's non-strict `resolve` does, so it still keys deterministically. **Drift (#205,
+  rather than the lexical sibling `x`. A path that doesn't exist yet is normalized purely
+  lexically (Python's non-strict `resolve` would still resolve the existing prefix), so it still
+  keys deterministically. **Drift (#205,
   csp-only):** upstream keys a git URL verbatim; csp keys anything `is_git_url` accepts by a
   canonical form — scheme and host lower-cased, a trailing `/` and `.git` dropped, the path's
   case kept — so `https://host/o/r`, `…/r/`, `…/r.git` and `https://HOST/o/r` share one leaf,
@@ -432,10 +434,12 @@ Clean two-layer split:
   git URL's canonical form — so `./r`, `r`, `r/`, and `https://host/o/r` / `…/r.git` collapse,
   each loaded under the first spelling given; upstream compares the raw strings and lets `merge`
   reject the spellings as duplicates). The CLI applies the same `dedup_sources` to its path list
-  (upstream's CLI passes them straight to `merge`), rejects an empty list,
+  (upstream's CLI passes them straight to `merge`), loads each survivor like a single path, and
+  merges two or more with `CspIndex::merge`. `get_repo_index` rejects an empty list,
   fetches each entry like a single explicit `repo`, and merges two or more through
   `IndexCache::get_merged` (upstream `get_merged`), which reuses the last merge while its parts
-  are the same `Arc`s in the same order. The memo is dropped whenever one of its parts leaves the
+  are the same `Arc`s passed under the same spellings in the same order (csp also compares the
+  spellings, since two spellings of one URL share a session entry but list differently in `repos`). The memo is dropped whenever one of its parts leaves the
   cache (stale rebuild, LRU, `evict`); upstream clears it only on idle eviction, since a rebuilt
   part already misses its identity check. A merge is memoized only while every part is still
   cached: a list longer than `CACHE_MAX_SIZE` evicts its own first parts, and memoizing it would

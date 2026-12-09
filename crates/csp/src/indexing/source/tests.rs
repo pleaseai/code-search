@@ -166,3 +166,12 @@ fn dedup_keeps_the_first_spelling_of_each_source() {
         ["https://host/o/r.git", &format!("{r}/"), "https://host/o/R"]
     );
 }
+
+/// The loader opens `~/r` as written (`./~/r`), so the key must name that
+/// folder, never `$HOME/r`.
+#[test]
+fn tilde_is_not_expanded() {
+    let cwd = std::env::current_dir().unwrap();
+    assert_eq!(source_key("~/r"), s(&cwd.join("~").join("r")));
+    assert_eq!(source_key("~"), s(&cwd.join("~")));
+}

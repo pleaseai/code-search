@@ -223,6 +223,33 @@ fn repo_list_collapses_spellings_of_one_git_url() {
     );
 }
 
+/// A URL at a ref and another URL that ends in `@ref` are two entries.
+#[test]
+fn session_key_keeps_the_ref_apart_from_the_url() {
+    let cache = IndexCache::with_seam(PerRepo::default());
+    assert_ne!(
+        cache.compute_key("https://host/o/r.git", Some("main"), CODE),
+        cache.compute_key("https://host/o/r@main", None, CODE)
+    );
+}
+
+/// Two spellings of one URL share a session entry, but a reused merge must
+/// not list the earlier call's spelling.
+#[test]
+fn merged_index_lists_the_spellings_of_the_current_call() {
+    let mut cache = IndexCache::with_seam(PerRepo::default());
+    let first = search(
+        &mut cache,
+        &many(&["https://host/o/r.git", "https://host/o/s"]),
+    );
+    assert_eq!(first["repos"]["r"], "https://host/o/r.git");
+    let second = search(&mut cache, &many(&["https://host/o/r", "https://host/o/s"]));
+    assert_eq!(second["repos"]["r"], "https://host/o/r", "{second}");
+    // Still one build per repo: only the merge was redone.
+    assert_eq!(cache.seam.builds("https://host/o/r.git"), 1);
+    assert_eq!(cache.seam.builds("https://host/o/r"), 0);
+}
+
 #[test]
 fn a_list_longer_than_the_cache_is_not_memoized() {
     let mut cache = IndexCache::with_seam(PerRepo::default());

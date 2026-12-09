@@ -222,17 +222,20 @@ struct CacheEntry {
     revalidate_cooldown: std::time::Duration,
 }
 
-/// Identity of one exact index variant in the session cache: the source (git
-/// URL `@ref`, or the absolutized local path) plus its normalized content list
-/// (upstream `_CacheKey = tuple[str, tuple[ContentType, ...]]`, #247).
+/// Identity of one exact index variant in the session cache: the source (a git
+/// URL's canonical form, or the resolved local path), a git URL's ref, and the
+/// normalized content list (upstream `_CacheKey = tuple[str, tuple[ContentType,
+/// ...]]`, #247). The ref is its own field rather than a `@ref` suffix, so a
+/// URL at a ref never collides with another URL that ends in `@ref`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct CacheKey {
     source: String,
+    git_ref: Option<String>,
     content: Vec<ContentType>,
 }
 
-/// Session cache of indexed repos/paths, keyed by source (git URL `@ref`, or the
-/// absolutized local path) **and** content selection, so one repo searched as
+/// Session cache of indexed repos/paths, keyed by source (git URL and ref, or the
+/// resolved local path) **and** content selection, so one repo searched as
 /// `code` and as `docs` holds two independent entries. LRU-bounded to
 /// [`CACHE_MAX_SIZE`]. Local-path entries are revalidated against their live
 /// source fingerprint on query (subject to a build-time-scaled cooldown), so an
@@ -249,9 +252,13 @@ pub struct IndexCache<S: LoadOrBuild = DiskLoadOrBuild> {
     merged: Option<MergedEntry>,
 }
 
-/// A memoized [`CspIndex::merge`] result keyed by the identity of its parts.
+/// A memoized [`CspIndex::merge`] result keyed by the identity of its parts
+/// and the spellings they were passed under. Two spellings of one git URL share
+/// a session entry, so the spellings must match too, or a reused merge would
+/// list an earlier call's URLs in its `repos` map.
 struct MergedEntry {
     parts: Vec<Arc<CspIndex>>,
+    sources: Vec<String>,
     index: Arc<CspIndex>,
 }
 
@@ -289,16 +296,18 @@ impl<S: LoadOrBuild> IndexCache<S> {
     }
 
     /// Return one index over `(source, index)` parts, reusing the last merge
-    /// while its parts are the same cached indexes in the same order (upstream
-    /// `_IndexCache.get_merged`). A part that was rebuilt is a new `Arc`, so the
+    /// while its parts are the same cached indexes passed under the same
+    /// spellings in the same order (upstream `_IndexCache.get_merged`). A part that was rebuilt is a new `Arc`, so the
     /// memo misses and the merge is redone.
     pub fn get_merged(
         &mut self,
         parts: Vec<(String, Arc<CspIndex>)>,
     ) -> Result<Arc<CspIndex>, String> {
         let indexes: Vec<Arc<CspIndex>> = parts.iter().map(|(_, index)| index.clone()).collect();
+        let sources: Vec<String> = parts.iter().map(|(source, _)| source.clone()).collect();
         if let Some(memo) = &self.merged {
-            if memo.parts.len() == indexes.len()
+            if memo.sources == sources
+                && memo.parts.len() == indexes.len()
                 && memo
                     .parts
                     .iter()
@@ -327,6 +336,7 @@ impl<S: LoadOrBuild> IndexCache<S> {
         if all_cached {
             self.merged = Some(MergedEntry {
                 parts: indexes,
+                sources,
                 index: index.clone(),
             });
         }
@@ -339,14 +349,13 @@ impl<S: LoadOrBuild> IndexCache<S> {
         git_ref: Option<&str>,
         content: &[ContentType],
     ) -> CacheKey {
+        // A git URL is keyed by its canonical form, as on disk: `r`, `r/` and
+        // `r.git` are one session entry. Each ref is still its own.
+        let git_ref = git_ref
+            .filter(|r| is_git_url(source) && !r.is_empty())
+            .map(str::to_string);
         let source = if is_git_url(source) {
-            // The URL's canonical form, as on disk: `r`, `r/` and `r.git` are
-            // one session entry. Each ref is still its own.
-            let url = crate::indexing::source::source_key(source);
-            match git_ref {
-                Some(r) if !r.is_empty() => format!("{url}@{r}"),
-                _ => url,
-            }
+            crate::indexing::source::source_key(source)
         } else {
             // Local paths go through the same normalizer as the on-disk cache
             // key (symlinks resolved), so `.`, `./r/../r`, and `/abs/r` name one
@@ -357,6 +366,7 @@ impl<S: LoadOrBuild> IndexCache<S> {
         };
         CacheKey {
             source,
+            git_ref,
             content: normalize_content(content),
         }
     }

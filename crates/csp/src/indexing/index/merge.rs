@@ -19,7 +19,7 @@ impl CspIndex {
     ///
     /// `parts` are `(source, index)` pairs, where `source` is the local path or
     /// git URL the index was built from. Each is keyed by its source key (a
-    /// local path with `~` expanded, made absolute and resolved; a git URL in
+    /// local path made absolute and resolved; a git URL in
     /// its canonical form, so `r` and `r.git` are one repo) and the pairs sorted
     /// by it, so the same set of repos always gets the same labels whatever the
     /// argument order. Each label is the source's basename without `.git`; a repeated

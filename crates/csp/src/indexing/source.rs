@@ -4,9 +4,10 @@
 //! duplicate check, and the `repo`-list de-duplication. One function, so a
 //! source the cache keys as one repo is never merged as two (or the reverse).
 
+use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
 
-use crate::indexing::cache::{home_dir, is_url_scheme};
+use crate::indexing::cache::is_url_scheme;
 use crate::utils::is_git_url;
 
 /// Upstream's source normalization (`cache_key` / `_normalize_source`), plus a
@@ -18,12 +19,13 @@ use crate::utils::is_git_url;
 /// `https://host/o/r.git` and `https://HOST/o/r` are one source. Any other
 /// `scheme://` source stays as written. Neither is absolutized against the cwd.
 ///
-/// A local path has `~` expanded and is canonicalized
-/// (`Path(s).expanduser().resolve()`), which resolves symlinks before `..`:
-/// with `link -> /elsewhere/dir`, `link/../x` names `/elsewhere/x`, not `./x`.
-/// A path that can't be canonicalized (it doesn't exist yet) is normalized
-/// lexically instead, as Python's non-strict `resolve` does, so it still keys
-/// deterministically.
+/// A local path is made absolute and canonicalized (upstream's `resolve()`),
+/// which resolves symlinks before `..`: with `link -> /elsewhere/dir`,
+/// `link/../x` names `/elsewhere/x`, not `./x`. A path that can't be
+/// canonicalized (it doesn't exist yet) is normalized purely lexically, so it
+/// still keys deterministically; unlike Python's non-strict `resolve`, the
+/// part that does exist is not resolved either. `~` is not expanded (upstream
+/// `expanduser`), because the loader opens the path as written.
 pub(crate) fn source_key(source: &str) -> String {
     if is_git_url(source) {
         return canonical_git_url(source);
@@ -45,12 +47,10 @@ pub(crate) fn is_remote(source: &str) -> bool {
 /// caller loads each survivor under the spelling given, so the repo is cloned
 /// or walked from what the caller wrote.
 pub fn dedup_sources<S: AsRef<str>>(sources: &[S]) -> Vec<&str> {
-    let mut keys: Vec<String> = Vec::with_capacity(sources.len());
+    let mut seen = HashSet::with_capacity(sources.len());
     let mut unique = Vec::with_capacity(sources.len());
     for source in sources {
-        let key = source_key(source.as_ref());
-        if !keys.contains(&key) {
-            keys.push(key);
+        if seen.insert(source_key(source.as_ref())) {
             unique.push(source.as_ref());
         }
     }
@@ -109,14 +109,10 @@ fn trim_repo_path(path: &str) -> &str {
 }
 
 fn resolve_local(source: &str) -> String {
-    let expanded = match source.strip_prefix('~') {
-        Some("") => home_dir(),
-        Some(rest) if rest.starts_with(['/', std::path::MAIN_SEPARATOR]) => {
-            home_dir().join(&rest[1..])
-        }
-        _ => PathBuf::from(source),
-    };
-    let absolute = std::path::absolute(&expanded).unwrap_or(expanded);
+    // `~` is not expanded: the loader opens the path as written, so `~/r` is
+    // keyed as the `./~/r` it reads, never as `$HOME/r`.
+    let path = PathBuf::from(source);
+    let absolute = std::path::absolute(&path).unwrap_or(path);
     match absolute.canonicalize() {
         // Resolves symlinks (and Windows junctions), so two spellings of one
         // repo are caught as the same source.
