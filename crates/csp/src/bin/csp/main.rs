@@ -166,7 +166,8 @@ enum Command {
 const EXIT_SUCCESS: u8 = 0;
 const EXIT_FAILURE: u8 = 1;
 
-/// Resolve `--content` flags to content types (empty → code-only; `all` → all).
+/// Resolve `--content` flags to content types (empty → code-only; `all` → all),
+/// in [`ContentType::normalize`]'s canonical form.
 fn resolve_content(filters: &[ContentFilter]) -> Vec<ContentType> {
     if filters.is_empty() {
         return vec![ContentType::Code];
@@ -174,19 +175,16 @@ fn resolve_content(filters: &[ContentFilter]) -> Vec<ContentType> {
     if filters.contains(&ContentFilter::All) {
         return vec![ContentType::Code, ContentType::Docs, ContentType::Config];
     }
-    let mut out = Vec::new();
-    for f in filters {
-        let ct = match f {
+    let types: Vec<ContentType> = filters
+        .iter()
+        .map(|f| match f {
             ContentFilter::Code => ContentType::Code,
             ContentFilter::Docs => ContentType::Docs,
             ContentFilter::Config => ContentType::Config,
             ContentFilter::All => unreachable!(),
-        };
-        if !out.contains(&ct) {
-            out.push(ct);
-        }
-    }
-    out
+        })
+        .collect();
+    ContentType::normalize(&types)
 }
 
 fn run() -> ExitCode {

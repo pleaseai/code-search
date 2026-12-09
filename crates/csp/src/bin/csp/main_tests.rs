@@ -22,6 +22,62 @@ fn resolve_content_dedups() {
         resolve_content(&[ContentFilter::Docs, ContentFilter::Docs]),
         vec![ContentType::Docs]
     );
+    assert_eq!(
+        resolve_content(&[ContentFilter::Config, ContentFilter::Code]),
+        vec![ContentType::Code, ContentType::Config]
+    );
+}
+
+/// The pre-#200 first-seen dedup, kept to prove the switch to canonical
+/// order leaves the on-disk and MCP cache keys unchanged.
+fn first_seen(filters: &[ContentFilter]) -> Vec<ContentType> {
+    if filters.is_empty() || filters.contains(&ContentFilter::All) {
+        return resolve_content(filters);
+    }
+    let mut out = Vec::new();
+    for f in filters {
+        let ct = resolve_content(std::slice::from_ref(f))[0];
+        if !out.contains(&ct) {
+            out.push(ct);
+        }
+    }
+    out
+}
+
+#[test]
+fn resolve_content_keeps_cache_keys_for_every_flag_combination() {
+    use csp::indexing::cache::{resolve_cache_dir, CacheLocation};
+    use csp::mcp::normalize_content;
+    use ContentFilter::{All, Code, Config, Docs};
+    let loc = CacheLocation {
+        base_dir: Some("/h/.csp".into()),
+        git_ref: None,
+    };
+    // Every flag sequence up to length 3, so orders and repeats are covered.
+    let flags = [Code, Docs, Config, All];
+    let mut combos: Vec<Vec<ContentFilter>> = vec![vec![]];
+    let mut last = combos.clone();
+    for _ in 0..3 {
+        last = last
+            .iter()
+            .flat_map(|c| flags.iter().map(move |&f| [c.as_slice(), &[f]].concat()))
+            .collect();
+        combos.extend(last.iter().cloned());
+    }
+    for combo in &combos {
+        let (old, new) = (first_seen(combo), resolve_content(combo));
+        assert_eq!(new, ContentType::normalize(&new), "{combo:?}");
+        assert_eq!(
+            resolve_cache_dir("/repo", &new, &loc),
+            resolve_cache_dir("/repo", &old, &loc),
+            "{combo:?}"
+        );
+        assert_eq!(
+            normalize_content(&new),
+            normalize_content(&old),
+            "{combo:?}"
+        );
+    }
 }
 
 pub(crate) fn build_index_dir() -> tempfile::TempDir {
