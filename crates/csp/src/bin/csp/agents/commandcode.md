@@ -28,7 +28,13 @@ Use `csp find-related` to discover code similar to a known location (pass `file_
 csp find-related src/auth.ts 42 ./my-project
 ```
 
-`path` defaults to the current directory when omitted; git URLs are accepted.
+`path` defaults to the current directory when omitted; git URLs are accepted. Pass several paths or URLs to search related repos together, e.g. when this project calls a service defined in a sibling repo. Result paths are then prefixed with the repo name and the output includes a `repos` map from prefix to location:
+
+```bash
+csp search "invoice endpoint" ./service-a ../service-b
+```
+
+To open a result, replace its prefix with that repo's location from `repos`. To run `find-related` from it, pass the prefixed path along with the same paths.
 
 If `csp` is not on `$PATH`, use `bunx @pleaseai/csp` in its place.
 
@@ -38,4 +44,5 @@ If `csp` is not on `$PATH`, use `bunx @pleaseai/csp` in its place.
 2. Use `--content docs` for documentation, `--content config` for config files, or `--content all` for everything.
 3. Navigate directly to the returned `file_path` at `start_line`. `file_path` is relative to the searched path (e.g. `./my-project/<file_path>`); git URL results have no local checkout, so open them in your own clone or on the remote. Do not re-search or grep for the same content.
 4. Optionally use `csp find-related` with a promising result's `file_path` and `start_line` to discover related implementations.
-5. Use grep only when you need every occurrence of a literal string across the whole repo (e.g., all callers of a renamed function).
+5. If the answer may live in a dependent or sibling repo, pass all relevant repo paths to one `csp search` call.
+6. Use grep only when you need every occurrence of a literal string across the whole repo (e.g., all callers of a renamed function).

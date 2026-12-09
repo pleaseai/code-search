@@ -410,6 +410,19 @@ Clean two-layer split:
   across tasks), `_get_index` with git-transport guards. Past its revalidation cooldown an entry
   is also checked against the live model kinds (`ModelSignature`, csp-only, #166), so an index
   built with the stub / BM25 fallback is rebuilt once the models recover.
+- **Multi-repo `repo`** (upstream #263): `RepoSelection` is `string | string[]` (serde untagged).
+  `get_repo_index` (upstream `_get_index`) de-duplicates a list in order (csp-only: each entry is compared
+  by the absolute, symlink-resolved path `merge` normalizes it to, with no trailing separator, so
+  `./r`, `r`, and `r/` are one entry, loaded under the first spelling given;
+  upstream compares the raw strings and lets `merge` reject the spellings as duplicates), rejects an empty list,
+  fetches each entry like a single explicit `repo`, and merges two or more through
+  `IndexCache::get_merged` (upstream `get_merged`), which reuses the last merge while its parts
+  are the same `Arc`s in the same order. The memo is dropped whenever one of its parts leaves the
+  cache (stale rebuild, LRU, `evict`); upstream clears it only on idle eviction, since a rebuilt
+  part already misses its identity check. A merge is memoized only while every part is still
+  cached: a list longer than `CACHE_MAX_SIZE` evicts its own first parts, and memoizing it would
+  pin them without ever hitting. The memo lives in the one `IndexCache`, so stdio and
+  the shared HTTP server behave the same.
 - **Per-call `content`** (upstream #247): both tools take `content: Option<ContentSelection>`
   (`code | docs | config | all`); `resolve_content_selection` maps `None` → the server's
   `--content` default and `all` → every `ContentType` (upstream `_resolve_content_selection`).
@@ -433,6 +446,10 @@ Clean two-layer split:
   **init** (write an agent file), **mcp** (run the stdio server).
 - `search` / `find-related` route through `load_or_build_index` (or an explicit `--index` via
   `LoadOptions`). Output is the snake_case wire JSON (`utils::format_results`).
+- Both take any number of trailing paths (upstream `nargs="*"`, default `.`). Several are each
+  loaded through the auto-cache (so each part is cached under its own key, upstream
+  `_maybe_save_index`) and merged with `CspIndex::merge`; the merge is never saved. csp-only:
+  `--index` or `--ref` with several paths exits 1 (both name a single source).
 - **Divergence from upstream**: csp keeps **`init`** (not `install`/`uninstall`), exposes the MCP
   server under an explicit **`mcp`** subcommand (semble starts it from the bare binary), and adds
   `index` / `clear`.
@@ -442,7 +459,10 @@ Clean two-layer split:
 - `is_git_url` (scheme prefixes + scp-style), `resolve_chunk(chunks, file_path, line) ->
   Option<&Chunk>` (interior match preferred, boundary fallback; `\\`/`/` separators compared
   as equal on both sides — upstream #244), `result_to_dict` /
-  `format_results` (snake_case wire dict). Model name resolution honors the env override.
+  `format_results` (snake_case wire dict; a top-level `repos` label → source map only for a merged
+  index, upstream #263). Model name resolution honors the env override. The `repos` keys come out
+  sorted by label, not in upstream's source order: the runtime `serde_json` has no
+  `preserve_order`.
 
 ---
 
@@ -544,10 +564,14 @@ Clean two-layer split:
 - **`.git/info/exclude` (#330, `aaeb5f6`) — ported** ([#143](https://github.com/pleaseai/code-search/issues/143)):
   `walk_files` applies the root repo's exclude file after the default dirs and before per-directory
   ignore files, including from a linked worktree. See §4.4.
-- **Multi-repo search (#263, `d6a7c2a`) — library ported** ([#114](https://github.com/pleaseai/code-search/issues/114)):
-  `CspIndex::merge` + `sources`, `SparseIndex::merge` / `Bm25Index::merge` (§4.7, §4.9). Not yet
-  ported: multiple CLI paths, the MCP `repo: str | list[str]` with a memoized merged entry, the
-  `repos` key in `format_results`, the SDK binding, and the agent-template guidance.
+- **Multi-repo search (#263, `d6a7c2a`) — ported except the SDK binding** ([#114](https://github.com/pleaseai/code-search/issues/114)):
+  `CspIndex::merge` + `sources`, `SparseIndex::merge` / `Bm25Index::merge` (§4.7, §4.9); several
+  CLI paths (§4.17); the MCP `repo: string | string[]` with a memoized merged entry (§4.16); the
+  `repos` key in `format_results` (§4.18); and the agent-template paragraph and workflow step.
+  csp-only: `--index` or `--ref` with several CLI paths is an error (both name one source), an
+  empty string inside an MCP `repo` list is an error, and the server `--ref` never applies to a
+  list entry. Still open: the SDK `CspIndex.merge` binding
+  ([#202](https://github.com/pleaseai/code-search/issues/202)).
 
 ---
 

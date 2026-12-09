@@ -45,7 +45,7 @@ fn dot(a: &[f32], b: &[f32]) -> f64 {
 
 /// In-memory cosine vector backend with optional candidate-selector filtering —
 /// port of `SelectableBasicBackend(CosineBasicBackend)`.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct SelectableBasicBackend {
     /// Pre-normalised row vectors.
     pub vectors: Vec<Vec<f32>>,

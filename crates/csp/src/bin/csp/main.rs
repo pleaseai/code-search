@@ -59,8 +59,10 @@ enum Command {
     /// Search for code matching a query.
     Search {
         query: String,
-        /// Source path or git URL to index (when --index is omitted).
-        path: Option<String>,
+        /// Local paths or git URLs to search together (default: current
+        /// directory). Several are merged into one ranked list, with each
+        /// `file_path` prefixed by its repo's label.
+        paths: Vec<String>,
         #[arg(long = "top-k", short = 'k')]
         top_k: Option<usize>,
         /// Lines of source per result (default: full chunk). 10 = signature +
@@ -69,19 +71,24 @@ enum Command {
         max_snippet_lines: Option<i64>,
         #[arg(long, value_enum, num_args = 1..)]
         content: Vec<ContentFilter>,
-        /// Path to a pre-built index (bypasses the auto-cache).
+        /// Path to a pre-built index (bypasses the auto-cache). Single path
+        /// only.
         #[arg(long)]
         index: Option<String>,
-        /// Branch or tag for git URLs.
+        /// Branch or tag for a git URL. Single path only.
         #[arg(long = "ref")]
         git_ref: Option<String>,
     },
     /// Find code similar to a specific location.
     #[command(name = "find-related")]
     FindRelated {
+        /// File path as shown in search results (`<label>/path` when several
+        /// paths are searched together).
         file: String,
         line: String,
-        path: Option<String>,
+        /// Local paths or git URLs to search together (default: current
+        /// directory).
+        paths: Vec<String>,
         #[arg(long = "top-k", short = 'k')]
         top_k: Option<usize>,
         /// Lines of source per result (default: full chunk). 10 = signature +
@@ -259,20 +266,14 @@ fn dispatch_with_stats(command: Command, stats_file: &Path) -> u8 {
         }
         Command::Search {
             query,
-            path,
+            paths,
             top_k,
             max_snippet_lines,
             content,
             index,
             git_ref,
         } => {
-            let source = path.unwrap_or_else(|| ".".to_string());
-            match search::load_index(
-                index.as_deref(),
-                &source,
-                resolve_content(&content),
-                git_ref,
-            ) {
+            match search::load_index(index.as_deref(), &paths, resolve_content(&content), git_ref) {
                 Ok(idx) => {
                     println!(
                         "{}",
@@ -295,17 +296,16 @@ fn dispatch_with_stats(command: Command, stats_file: &Path) -> u8 {
         Command::FindRelated {
             file,
             line,
-            path,
+            paths,
             top_k,
             max_snippet_lines,
             content,
             index,
             git_ref,
         } => {
-            let source = path.unwrap_or_else(|| ".".to_string());
             let idx = match search::load_index(
                 index.as_deref(),
-                &source,
+                &paths,
                 resolve_content(&content),
                 git_ref,
             ) {

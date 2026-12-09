@@ -32,6 +32,18 @@ pub struct FileSizes {
     parts: Vec<(String, FileSizes)>,
 }
 
+/// Manual because of the `Mutex` memo: the clone starts from a snapshot of it.
+impl Clone for FileSizes {
+    fn clone(&self) -> Self {
+        Self {
+            captured: self.captured.clone(),
+            lazy_root: self.lazy_root.clone(),
+            memo: Mutex::new(self.lock_memo().clone()),
+            parts: self.parts.clone(),
+        }
+    }
+}
+
 impl FileSizes {
     /// No sizes available — telemetry records `file_chars` as 0.
     pub fn empty() -> Self {

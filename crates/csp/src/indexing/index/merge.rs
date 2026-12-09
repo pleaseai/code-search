@@ -139,7 +139,7 @@ impl CspIndex {
 /// Any `scheme://` source also stays as-is, as in the index cache key. A path
 /// that can't be canonicalized (it doesn't exist) is normalized lexically, as
 /// Python's non-strict `resolve` does.
-pub(super) fn normalize_source(source: &str) -> String {
+pub(crate) fn normalize_source(source: &str) -> String {
     if is_url_scheme(source) || is_git_url(source) {
         return source.to_string();
     }

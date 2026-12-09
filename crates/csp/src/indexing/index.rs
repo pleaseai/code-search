@@ -36,6 +36,7 @@ mod manifest;
 mod merge;
 mod model_kind;
 pub use manifest::{parse_manifest, IndexManifest};
+pub(crate) use merge::normalize_source as resolve_source;
 
 /// Query options for [`CspIndex::search`] / [`CspIndex::find_related`].
 #[derive(Debug, Clone, Default)]
@@ -68,7 +69,7 @@ pub struct CspIndexState {
 }
 
 /// Hybrid (dense + sparse) code search index.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct CspIndex {
     pub model: Model,
     /// The lexical leg: Shimmer, or the BM25 offline fallback.

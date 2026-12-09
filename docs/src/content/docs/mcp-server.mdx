@@ -137,8 +137,10 @@ The server is launched with `bunx @pleaseai/csp mcp`. Note the `mcp` subcommand:
 
 | Tool | Description |
 |------|-------------|
-| `search` | Search a codebase with a natural-language or code query. Pass `repo` as a local directory path or an https:// git URL. |
+| `search` | Search a codebase with a natural-language or code query. Pass `repo` as a local directory path or an https:// git URL, or a list of them to search several repos together. |
 | `find_related` | Given a file path and line number, return chunks semantically similar to the code at that location. |
+
+With a list as `repo`, the repos are searched as one corpus: each is indexed and cached on its own, and the most recent merge is reused until one of its indexes is rebuilt or leaves the cache. Local paths are rebuilt when their files change; git URLs are not fetched again. Result paths are prefixed with the repo name (`service-b/src/invoices.ts`) and the output includes a `repos` map from prefix to absolute path or URL. Pass the same list and a prefixed path to `find_related`. Duplicate entries are ignored and an empty list is an error. The server's `--ref` applies only when `repo` is omitted, so it never applies to a list entry.
 
 Both tools accept `max_snippet_lines` to cap the code returned per result. It defaults to `10`, a signature-plus-first-lines preview that lets an agent confirm a location cheaply, then navigate to the file for full context. Pass `0` for the location only, or `null` for the full chunk when the preview lacks context.
 
