@@ -331,9 +331,9 @@ struct EntryManifest {
     source_id: String,
     schema_version: Option<u64>,
     content: Option<Vec<ContentType>>,
-    /// `Some(ref)` when the manifest records the ref the entry was keyed with
-    /// (`cacheKey`); `None` when it predates the field.
-    git_ref: Option<Option<String>>,
+    /// The key inputs the manifest records (`cacheKey`); `None` when it
+    /// predates the field.
+    cache_key: Option<CacheKeyInputs>,
     /// A `cacheKey` is present but malformed.
     bad_cache_key: bool,
 }
@@ -347,10 +347,10 @@ fn read_entry_manifest(dir: &Path) -> Option<EntryManifest> {
     let raw = std::fs::read_to_string(dir.join("manifest.json")).ok()?;
     let fields: ManifestKeyFields = serde_json::from_str(&raw).ok()?;
     let source_id = fields.source_id.filter(|s| !s.is_empty())?;
-    let (git_ref, bad_cache_key) = match fields.cache_key {
+    let (cache_key, bad_cache_key) = match fields.cache_key {
         None | Some(serde_json::Value::Null) => (None, false),
         Some(raw) => match serde_json::from_value::<CacheKeyInputs>(raw) {
-            Ok(inputs) => (Some(inputs.git_ref), false),
+            Ok(inputs) => (Some(inputs), false),
             Err(_) => (None, true),
         },
     };
@@ -363,7 +363,7 @@ fn read_entry_manifest(dir: &Path) -> Option<EntryManifest> {
         content: fields
             .content
             .and_then(|raw| serde_json::from_value(raw).ok()),
-        git_ref,
+        cache_key,
         bad_cache_key,
     })
 }
@@ -372,6 +372,9 @@ fn read_entry_manifest(dir: &Path) -> Option<EntryManifest> {
 /// compute for its recorded source, content and ref — so no load reads it
 /// again. Conservative: any doubt keeps the entry.
 ///
+/// - The source is the one `cacheKey` recorded (already resolved, so a
+///   retargeted symlink still names the tree that was indexed), else
+///   `sourceId`.
 /// - Only git URLs and absolute local paths whose source canonicalizes (it
 ///   exists and is reachable) are judged: an unreachable path would key
 ///   lexically and could differ from the key it was built under.
@@ -383,7 +386,10 @@ fn read_entry_manifest(dir: &Path) -> Option<EntryManifest> {
 ///   (a schema mismatch rebuilds it). A current-schema entry without `cacheKey`
 ///   may have been built with a `--ref` and is kept.
 fn has_stale_key(dir: &Path, entry: &EntryManifest, loc: &CacheLocation) -> bool {
-    let source = entry.source_id.as_str();
+    let source = entry
+        .cache_key
+        .as_ref()
+        .map_or(entry.source_id.as_str(), |inputs| inputs.source.as_str());
     let judgeable = if is_git_url(source) {
         true
     } else {
@@ -400,8 +406,8 @@ fn has_stale_key(dir: &Path, entry: &EntryManifest, loc: &CacheLocation) -> bool
     if schema > u64::from(INDEX_SCHEMA_VERSION) {
         return false;
     }
-    let (git_ref, ref_known) = match &entry.git_ref {
-        Some(git_ref) => (git_ref.clone(), true),
+    let (git_ref, ref_known) = match &entry.cache_key {
+        Some(inputs) => (inputs.git_ref.clone(), true),
         None => (None, false),
     };
     if !ref_known && schema == u64::from(INDEX_SCHEMA_VERSION) {
@@ -1145,6 +1151,11 @@ mod tests {
         std::fs::write(dir.join("manifest.json"), manifest.to_string()).unwrap();
     }
 
+    /// The `cacheKey` value the cache write records for `source` and `git_ref`.
+    fn key_inputs(source: &str, git_ref: Option<&str>) -> serde_json::Value {
+        serde_json::json!({ "source": source_key(source), "ref": git_ref })
+    }
+
     fn removed_names(removed: &[OrphanIndex]) -> Vec<(String, OrphanKind)> {
         removed
             .iter()
@@ -1174,8 +1185,8 @@ mod tests {
         let link = link.to_string_lossy().into_owned();
 
         let current = resolve_cache_dir(&link, &[ContentType::Code], &loc(&base));
-        let ref_null = serde_json::json!({ "ref": null });
-        write_manifest_at(&current, &link, INDEX_SCHEMA_VERSION, Some(ref_null));
+        let inputs = key_inputs(&link, None);
+        write_manifest_at(&current, &link, INDEX_SCHEMA_VERSION, Some(inputs));
         let old = pre_207_key_dir(&link, &loc(&base));
         assert_ne!(name_of(&old), name_of(&current), "precondition");
         write_manifest_at(&old, &link, 4, None);
@@ -1197,17 +1208,17 @@ mod tests {
         let tmp = tempdir().unwrap();
         let base = tmp.path().join(".csp");
         let spelled = "https://GitHub.com/x/y.git/";
-        let ref_null = serde_json::json!({ "ref": null });
 
         let old = pre_207_key_dir(spelled, &loc(&base));
         write_manifest_at(&old, spelled, 4, None);
         let current = resolve_cache_dir(spelled, &[ContentType::Code], &loc(&base));
         assert_ne!(name_of(&old), name_of(&current), "precondition");
-        write_manifest_at(&current, spelled, INDEX_SCHEMA_VERSION, Some(ref_null));
+        let inputs = key_inputs(spelled, None);
+        write_manifest_at(&current, spelled, INDEX_SCHEMA_VERSION, Some(inputs));
         let mut ref_loc = loc(&base);
         ref_loc.git_ref = Some("v1".to_string());
         let with_ref = resolve_cache_dir(spelled, &[ContentType::Code], &ref_loc);
-        let ref_v1 = serde_json::json!({ "ref": "v1" });
+        let ref_v1 = key_inputs(spelled, Some("v1"));
         write_manifest_at(&with_ref, spelled, INDEX_SCHEMA_VERSION, Some(ref_v1));
 
         let removed = clear_orphan_indexes(&loc(&base)).unwrap();
@@ -1229,8 +1240,8 @@ mod tests {
         std::fs::create_dir_all(&live).unwrap();
         let live = live.to_string_lossy().into_owned();
         let renamed = resolve_index_root(&loc(&base)).join("0123456789abcdef0123456789abcdef");
-        let ref_null = serde_json::json!({ "ref": null });
-        write_manifest_at(&renamed, &live, INDEX_SCHEMA_VERSION, Some(ref_null));
+        let inputs = key_inputs(&live, None);
+        write_manifest_at(&renamed, &live, INDEX_SCHEMA_VERSION, Some(inputs));
 
         let removed = clear_orphan_indexes(&loc(&base)).unwrap();
         assert_eq!(
@@ -1255,10 +1266,30 @@ mod tests {
         write_manifest_at(&unknown_ref, &live, INDEX_SCHEMA_VERSION, None);
         let root = resolve_index_root(&loc(&base));
         let newer = root.join("11111111111111111111111111111111");
-        let ref_null = serde_json::json!({ "ref": null });
-        write_manifest_at(&newer, &live, INDEX_SCHEMA_VERSION + 1, Some(ref_null));
-        let malformed = root.join("22222222222222222222222222222222");
-        write_manifest_at(&malformed, &live, 4, Some(serde_json::json!({ "ref": 7 })));
+        let inputs = key_inputs(&live, None);
+        write_manifest_at(&newer, &live, INDEX_SCHEMA_VERSION + 1, Some(inputs));
+        // A `cacheKey` missing either member is malformed, never "no ref".
+        let mut malformed = Vec::new();
+        let resolved = source_key(&live);
+        for (name, raw) in [
+            (
+                "22222222222222222222222222222222",
+                serde_json::json!({ "source": resolved, "ref": 7 }),
+            ),
+            (
+                "44444444444444444444444444444444",
+                serde_json::json!({ "source": resolved }),
+            ),
+            (
+                "55555555555555555555555555555555",
+                serde_json::json!({ "ref": null }),
+            ),
+            ("66666666666666666666666666666666", serde_json::json!({})),
+        ] {
+            let dir = root.join(name);
+            write_manifest_at(&dir, &live, 4, Some(raw));
+            malformed.push(dir);
+        }
         let schemaless = root.join("33333333333333333333333333333333");
         write_manifest_at(&schemaless, &live, 4, None);
         let mut raw: serde_json::Value = serde_json::from_str(
@@ -1269,9 +1300,48 @@ mod tests {
         std::fs::write(schemaless.join("manifest.json"), raw.to_string()).unwrap();
 
         assert!(clear_orphan_indexes(&loc(&base)).unwrap().is_empty());
-        for dir in [&unknown_ref, &newer, &malformed, &schemaless] {
+        for dir in [&unknown_ref, &newer, &schemaless]
+            .into_iter()
+            .chain(&malformed)
+        {
             assert!(dir.join("manifest.json").exists(), "{}", dir.display());
         }
+    }
+
+    /// The recorded `cacheKey.source` is the resolved tree, so retargeting the
+    /// symlink the entry was built through doesn't make it look stale: a search
+    /// of the original tree still reads it.
+    #[cfg(unix)]
+    #[test]
+    fn orphans_keeps_entry_built_through_a_retargeted_symlink() {
+        let tmp = tempdir().unwrap();
+        let base = tmp.path().join(".csp");
+        let repo_a = tmp.path().join("repo-a");
+        let repo_b = tmp.path().join("repo-b");
+        std::fs::create_dir_all(&repo_a).unwrap();
+        std::fs::create_dir_all(&repo_b).unwrap();
+        let link = tmp.path().join("link");
+        std::os::unix::fs::symlink(&repo_a, &link).unwrap();
+        let link = link.to_string_lossy().into_owned();
+        let entry = resolve_cache_dir(&link, &[ContentType::Code], &loc(&base));
+        let inputs = key_inputs(&link, None);
+        write_manifest_at(&entry, &link, INDEX_SCHEMA_VERSION, Some(inputs));
+
+        std::fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink(&repo_b, &link).unwrap();
+        let repo_a = repo_a.to_string_lossy().into_owned();
+        assert_eq!(
+            name_of(&entry),
+            name_of(&resolve_cache_dir(
+                &repo_a,
+                &[ContentType::Code],
+                &loc(&base)
+            )),
+            "precondition: the entry is what a search of repo-a reads"
+        );
+
+        assert!(clear_orphan_indexes(&loc(&base)).unwrap().is_empty());
+        assert!(entry.join("manifest.json").exists());
     }
 
     /// An old-schema entry under the key its source still gets is the one the

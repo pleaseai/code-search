@@ -20,6 +20,7 @@ use crate::indexing::index::{
     IndexManifest, LoadOptions, INDEX_SCHEMA_VERSION,
 };
 use crate::indexing::lexical::{load_retriever, LexicalIndex, Retriever};
+use crate::indexing::source::source_key;
 use crate::indexing::types::PreviousIndex;
 use crate::types::ContentType;
 use crate::utils::is_git_url;
@@ -151,6 +152,7 @@ pub fn load_or_build_index(source: &str, options: &LoadOrBuildOptions) -> Result
         &cache_dir,
         source_hash.as_deref(),
         Some(CacheKeyInputs {
+            source: source_key(source),
             git_ref: options.git_ref.clone(),
         }),
     )?;

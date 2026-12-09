@@ -593,7 +593,11 @@ fn cache_write_records_its_key_ref_and_survives_the_orphan_sweep() {
         load_or_build_index(&src_str, &opts).unwrap();
         let cache_dir = resolve_cache_dir(&src_str, DEFAULT_CONTENT, &location);
         let manifest = read_json(&cache_dir.join("manifest.json"));
-        assert_eq!(manifest["cacheKey"], serde_json::json!({ "ref": git_ref }));
+        let expected = serde_json::json!({
+            "source": crate::indexing::source::source_key(&src_str),
+            "ref": git_ref,
+        });
+        assert_eq!(manifest["cacheKey"], expected);
     }
 
     let location = CacheLocation {

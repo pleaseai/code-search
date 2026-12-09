@@ -387,8 +387,9 @@ Ported faithfully (`LazyLock<Regex>` for the static patterns, `RefCell<HashMap>`
   `_SHA_256_REGEX`), so stray directories are never swept. **Drift note:** upstream guards with
   `cache_key(root_path) == dir name` because its key is a hash of the resolved path alone. csp's
   key also folds in the content selection and the `--ref`, which the manifest recorded only
-  since #209: the cache write (`load_or_build_index`) now stores `cacheKey: {"ref": …}` (`null`
-  without a ref; an explicit `save` omits it). Without `cacheKey` the ref is unknown, so the
+  since #209: the cache write (`load_or_build_index`) now stores `cacheKey: {"source": …, "ref": …}`
+  (`source` as `source_key` resolved it, so a retargeted symlink still names the indexed tree;
+  `ref` is `null` without a ref and both are required; an explicit `save` omits it). Without `cacheKey` the ref is unknown, so the
   key is recomputed ref-less and a mismatch counts as stale only for a schema older than
   `INDEX_SCHEMA_VERSION` (unusable anyway — a schema mismatch rebuilds it in place); a
   current-schema leaf without `cacheKey` may be a `--ref` leaf and is kept. A leaf from a newer

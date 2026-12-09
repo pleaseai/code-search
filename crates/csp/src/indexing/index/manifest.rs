@@ -37,20 +37,26 @@ pub struct IndexManifest {
     /// (mirrors upstream metadata `files`; hash-keyed instead of `mtime_ns`).
     #[serde(default)]
     pub files: FileManifest,
-    /// The cache-key inputs beyond `sourceId` and `content`, recorded only when
-    /// the index is saved as a global-cache entry (`load_or_build_index`). Lets
-    /// `clear_orphan_indexes` recompute the entry's current key (#209). `None`
-    /// for an explicit `save` and for entries written before the field existed.
+    /// The cache-key inputs the entry was keyed with, recorded only when the
+    /// index is saved as a global-cache entry (`load_or_build_index`). With
+    /// `content`, they let `clear_orphan_indexes` recompute the entry's current
+    /// key (#209). `None` for an explicit `save` and for entries written before
+    /// the field existed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_key: Option<CacheKeyInputs>,
 }
 
-/// The cache-key inputs [`IndexManifest::cache_key`] records: the `--ref` the
-/// entry was keyed with (`null` when none), even for a local source, whose
-/// build ignores it.
+/// The cache-key inputs [`IndexManifest::cache_key`] records. Both members are
+/// required: a `cacheKey` missing either is malformed, never read as "no ref".
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CacheKeyInputs {
-    #[serde(rename = "ref")]
+    /// The source as the key resolved it (`source_key`): a local path with its
+    /// symlinks resolved, or a git URL in canonical form. Unlike `sourceId`, it
+    /// still names the tree that was indexed after a symlink is retargeted.
+    pub source: String,
+    /// The `--ref` the entry was keyed with (`null` when none), even for a
+    /// local source, whose build ignores it.
+    #[serde(rename = "ref", deserialize_with = "Option::deserialize")]
     pub git_ref: Option<String>,
 }
 
