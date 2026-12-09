@@ -99,10 +99,14 @@ pub(crate) struct FileToken {
 
 struct FileState {
     token: Arc<str>,
-    /// Metadata of the file version last looked at (good or not), or `None`
-    /// after a failed `stat`. A request reloads only when this changes, so a
-    /// broken file warns once instead of on every request.
-    stamp: Option<Stamp>,
+    /// Metadata of the file version `token` was read from. A request re-reads
+    /// the file whenever its metadata differs, so a failed read is retried on
+    /// the next request (a `chmod` that fixes it changes none of the stamp).
+    loaded: Stamp,
+    /// The failure last warned about — a failed `stat` (`None`) or a failed
+    /// read of one file version — so a broken file warns once, not on every
+    /// request.
+    warned: Option<Option<Stamp>>,
 }
 
 /// What a rewrite changes: modification time, size, and (on Unix) the inode,
@@ -144,7 +148,8 @@ impl FileToken {
             path: path.to_path_buf(),
             state: Mutex::new(FileState {
                 token,
-                stamp: Some(stamp),
+                loaded: stamp,
+                warned: None,
             }),
         })
     }
@@ -156,7 +161,8 @@ impl FileToken {
         let stamp = match Stamp::of(&self.path) {
             Ok(stamp) => stamp,
             Err(e) => {
-                if state.stamp.take().is_some() {
+                if state.warned != Some(None) {
+                    state.warned = Some(None);
                     eprintln!(
                         "csp mcp: warning: cannot read {TOKEN_FILE_ENV} {}: {e}; keeping the previous token",
                         self.path.display()
@@ -165,10 +171,9 @@ impl FileToken {
                 return state.token.clone();
             }
         };
-        if state.stamp == Some(stamp) {
+        if state.loaded == stamp {
             return state.token.clone();
         }
-        state.stamp = Some(stamp);
         match read_token(&self.path) {
             Ok(token) => {
                 if token != state.token {
@@ -178,11 +183,18 @@ impl FileToken {
                     );
                 }
                 state.token = token;
+                state.loaded = stamp;
+                state.warned = None;
             }
-            Err(e) => eprintln!(
-                "csp mcp: warning: {TOKEN_FILE_ENV} {}: {e:#}; keeping the previous token",
-                self.path.display()
-            ),
+            Err(e) => {
+                if state.warned != Some(Some(stamp)) {
+                    state.warned = Some(Some(stamp));
+                    eprintln!(
+                        "csp mcp: warning: {TOKEN_FILE_ENV} {}: {e:#}; keeping the previous token",
+                        self.path.display()
+                    );
+                }
+            }
         }
         state.token.clone()
     }
@@ -285,5 +297,30 @@ mod tests {
 
         rotate(&path, "next-token");
         assert_eq!(&*file.current(), "next-token", "a later good write loads");
+    }
+
+    /// A rotated file that can't be read yet loads once it becomes readable,
+    /// even though fixing its mode changes none of the metadata compared.
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_read_is_retried_when_the_file_becomes_readable() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("token");
+        std::fs::write(&path, "old-token").unwrap();
+        let file = FileToken::open(&path).unwrap();
+
+        let tmp = dir.path().join("token.tmp");
+        std::fs::write(&tmp, "new-token").unwrap();
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o000)).unwrap();
+        std::fs::rename(&tmp, &path).unwrap();
+        if std::fs::read(&path).is_err() {
+            // (Root reads a mode-000 file anyway; then there is no failure.)
+            assert_eq!(&*file.current(), "old-token", "unreadable rewrite");
+            assert_eq!(&*file.current(), "old-token", "still unreadable");
+        }
+
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(&*file.current(), "new-token");
     }
 }
