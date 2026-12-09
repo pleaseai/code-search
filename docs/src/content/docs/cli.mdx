@@ -49,7 +49,7 @@ When you run `csp search` or `csp find-related` **without** `--index`, `csp` aut
 
 A stale cache is rebuilt incrementally: only files whose content changed are re-chunked and re-embedded, and unchanged files keep their existing chunks, vectors, and sparse postings. The cache is also rebuilt in full after an upgrade that changes how files are chunked (the chunker or the tree-sitter grammars), and a file that was split by lines only because its grammar couldn't be loaded (for example, offline before the grammar was downloaded) is re-chunked once that grammar loads. On the static musl binary, only the grammars compiled into it load, so a downloaded grammar doesn't count there.
 
-Passing `--index <path>` uses that exact path instead and bypasses the auto-cache. `csp index -o <path>` is for explicit persistence only (`-o` is required) and is independent of the auto-cache. Running it again into the same `<path>` reuses the index already there the same way: only changed files are re-chunked and re-embedded. If that index was built with another model, retriever, chunker, or `--content` selection, it is rebuilt in full, and a git URL source is always built in full.
+Passing `--index <path>` uses that exact path instead and bypasses the auto-cache. `csp index -o <path>` is for explicit persistence only (`-o` is required) and is independent of the auto-cache. Running it again into the same `<path>` rebuilds incrementally from the index already there, under the same rules as the auto-cache above. If that index was built with another model, retriever, chunker, or `--content` selection, it is rebuilt in full, and a git URL source is always built in full.
 
 ### Large files
 

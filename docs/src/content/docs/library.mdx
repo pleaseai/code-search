@@ -29,7 +29,7 @@ for r in &results {
 }
 ```
 
-`CspIndex::from_path_incremental(path, &options, index_dir)` builds the same index but reuses the unchanged files of one saved in `index_dir` with `save`. When `index_dir` holds no index, or one built with other settings, it builds in full.
+`CspIndex::from_path_incremental(path, &options, index_dir)` builds the same index but reuses the unchanged files of one saved in `index_dir` with `save`. A file that was split by lines only because its grammar couldn't be loaded is re-chunked once that grammar loads. When `index_dir` holds no index, or one built with other settings, it builds in full.
 
 ## JavaScript / TypeScript
 
