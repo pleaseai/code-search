@@ -333,38 +333,11 @@ mod tests {
         );
     }
 
-    /// Reads a repository file a drift test compares against. `None` when it
-    /// is absent, as outside the repository (e.g. a crates.io source
-    /// package); any other read error fails the test.
-    fn read_repo_file(path: &Path) -> Option<String> {
-        match std::fs::read_to_string(path) {
-            Ok(text) => Some(text),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                eprintln!("skipping: {} not found", path.display());
-                None
-            }
-            Err(e) => panic!("read {}: {e}", path.display()),
-        }
-    }
-
-    #[test]
-    fn read_repo_file_skips_a_missing_file() {
-        let dir = tempdir().unwrap();
-        assert_eq!(read_repo_file(&dir.path().join("missing.md")), None);
-    }
-
-    #[test]
-    #[should_panic(expected = "read ")]
-    fn read_repo_file_fails_on_other_read_errors() {
-        let dir = tempdir().unwrap();
-        read_repo_file(dir.path());
-    }
-
     #[test]
     fn skill_template_matches_plugin_copy() {
         let plugin = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../plugins/csp/skills/csp-search/SKILL.md");
-        let Some(plugin) = read_repo_file(&plugin) else {
+        let Some(plugin) = crate::tests::read_repo_file(&plugin) else {
             return;
         };
         assert_eq!(

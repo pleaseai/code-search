@@ -329,3 +329,30 @@ fn dispatch_rejects_index_or_ref_with_several_paths() {
     });
     assert_eq!(related, EXIT_FAILURE);
 }
+
+/// Reads a repository file a drift test compares against. `None` when it
+/// is absent, as outside the repository (e.g. a crates.io source
+/// package); any other read error fails the test.
+pub(crate) fn read_repo_file(path: &std::path::Path) -> Option<String> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => Some(text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            eprintln!("skipping: {} not found", path.display());
+            None
+        }
+        Err(e) => panic!("read {}: {e}", path.display()),
+    }
+}
+
+#[test]
+fn read_repo_file_skips_a_missing_file() {
+    let dir = tempdir().unwrap();
+    assert_eq!(read_repo_file(&dir.path().join("missing.md")), None);
+}
+
+#[test]
+#[should_panic(expected = "read ")]
+fn read_repo_file_fails_on_other_read_errors() {
+    let dir = tempdir().unwrap();
+    read_repo_file(dir.path());
+}
