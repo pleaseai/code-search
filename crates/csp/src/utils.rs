@@ -260,6 +260,22 @@ mod tests {
         assert_eq!(out["results"][0]["file_path"], "a.ts");
     }
 
+    /// Serialized key order follows upstream `format_results`: top-level
+    /// `query`, `results`, `repos`; per result `file_path`, `start_line`,
+    /// `end_line`, `score`, `content`; `repos` in merge order, not by label.
+    #[test]
+    fn format_results_serializes_keys_in_upstream_order() {
+        let repos = IndexMap::from([
+            ("zeta".to_string(), "/a/zeta".to_string()),
+            ("alpha".to_string(), "/b/alpha".to_string()),
+        ]);
+        let out = format_results("q", &[result("x")], None, &repos);
+        assert_eq!(
+            out.to_string(),
+            r#"{"query":"q","results":[{"file_path":"a.ts","start_line":1,"end_line":3,"score":0.5,"content":"x"}],"repos":{"zeta":"/a/zeta","alpha":"/b/alpha"}}"#
+        );
+    }
+
     #[test]
     fn result_to_dict_truncates_to_n_lines() {
         let entry = result_to_dict(&result("line1\nline2\nline3\nline4"), Some(2));
