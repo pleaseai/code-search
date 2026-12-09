@@ -239,6 +239,11 @@ run_rel 0 npm/dist/@x__cli-darwin-arm64 csp .
 expect_publish_specs ./npm/dist/@x__cli-darwin-arm64 ./csp .
 expect_on_registry @x/cli-darwin-arm64@1.0.0 @x/cli@1.0.0 @x/root@1.0.0
 
+new_case "empty dir argument fails instead of publishing the current directory"
+printf '{"name":"%s","version":"%s"}\n' @x/root 1.0.0 > "$case_dir/pkgs/package.json"
+run_rel 1 ""
+expect_publishes
+
 new_case "unreadable package.json fails instead of being skipped"
 mkdir -p "$case_dir/pkgs/broken"
 run 1 broken

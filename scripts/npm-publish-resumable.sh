@@ -120,7 +120,11 @@ local_path() {
 
 failed=()
 for dir in "$@"; do
-  if ! publish_one "$(local_path "$dir")"; then
+  # An empty dir (or `/`) would otherwise become `./` and publish the cwd.
+  if [ -z "${dir%/}" ]; then
+    echo "::error::empty package dir argument '$dir'"
+    failed+=("'$dir'")
+  elif ! publish_one "$(local_path "$dir")"; then
     failed+=("$dir")
   fi
 done
