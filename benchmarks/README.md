@@ -95,9 +95,10 @@ Two BM25 reports sit next to it:
 `csp-bm25-baseline.json` is the gate the Shimmer switch had to pass
 (`compare csp-bm25-baseline.json csp-default.json --fail-on-regression`).
 `csp-bm25.json` measures what the offline fallback scores with today's
-constants. Before #97 weighted repeated query terms by their count (upstream
-`query_tf`), it scored 0.8547, which separated the effect of the retuned
-constants (+0.0047) from the effect of Shimmer itself (+0.0025).
+constants. #97 adopted upstream's `query_tf` weighting of repeated query
+terms; before it, when csp de-duplicated them, the fallback scored 0.8547, which
+separated the effect of the retuned constants (+0.0047) from the effect of
+Shimmer itself (+0.0025).
 
 ### Against semble
 

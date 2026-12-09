@@ -66,17 +66,13 @@ hash** instead of `mtime_ns`:
 - A stale cache now costs roughly `O(changed files)` embedding work plus one hash pass over the
   tree, instead of a full re-embed. The hit path is unchanged.
 - Existing v1 caches are rebuilt once (schema bump), then benefit from incremental reuse.
-- The BM25 **scoring** is intentionally unchanged from the previous csp implementation (Lucene
-  IDF with the `(k1+1)` numerator, de-duplicated query terms). Upstream's own class dropped the
-  `(k1+1)` factor and weights repeated query terms by their query frequency. Only the first is
-  rank-neutral: `(k1+1)` is a global constant, but the query-frequency weight varies per term,
-  so for a query with a repeated token the two implementations can order documents differently.
-  That was a pre-existing parity gap, out of scope here and tracked in
-  `.please/docs/references/semble.md` §6.1 item 10.
-  **Closed by [#97](https://github.com/pleaseai/code-search/issues/97) (2026-12-09):**
-  `Bm25Index::get_scores` now multiplies each term's contribution by its query count, as
-  upstream's last BM25 scorer does (`bm25.py` at `22a6c4c^`). Only the rank-neutral `(k1+1)`
-  numerator remains as a csp adaptation (semble.md §6.1 item 10).
+- BM25 **scoring** (updated by [#97](https://github.com/pleaseai/code-search/issues/97),
+  2026-12-09): `Bm25Index::get_scores` weights each query term by its query count, as
+  upstream's last BM25 scorer does (`bm25.py` at `22a6c4c^`), and keeps the Lucene IDF with
+  the `(k1+1)` numerator. Upstream's class dropped that factor, but it is a global constant and
+  so rank-neutral; it is the only remaining csp adaptation (semble.md §6.1 item 10). When this
+  ADR was written csp still de-duplicated query terms, which ordered documents differently from
+  upstream for queries with a repeated token; #97 closed that parity gap.
 - Git sources (`from_git`) are URL+ref keyed and never take the incremental path, matching
   upstream (which only seeds `from_path`).
 
