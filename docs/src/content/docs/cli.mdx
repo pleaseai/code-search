@@ -31,7 +31,7 @@ csp find-related src/auth.ts 42 ./my-project
 
 `--content` accepts `code` (default), `docs`, `config`, or `all`. `path` defaults to the current directory when omitted; git URLs are accepted.
 
-Passing several paths or URLs searches them as one corpus, so a query from repo A can find an endpoint defined in repo B. Each index is cached per repo and merged at query time; the merged index is never saved. Result paths are prefixed with the repo name (`service-b/src/invoices.ts`; a repeated name becomes `service-b-2`) and the output includes a `repos` map from prefix to absolute path or URL. To search across all repos from a known location, pass the prefixed path to `find-related` along with the same paths (`csp find-related service-b/src/invoices.ts 12 ./service-a ./service-b`). `--index` and `--ref` each name a single source, so combining either with several paths is an error.
+Passing several paths or URLs searches them as one corpus, so a query from repo A can find an endpoint defined in repo B. Each index is cached per repo and merged at query time; the merged index is never saved. Result paths are prefixed with the repo name (`service-b/src/invoices.ts`; a repeated name becomes `service-b-2`) and the output includes a `repos` map from prefix to absolute path or URL. To search across all repos from a known location, pass the prefixed path to `find-related` along with the same paths (`csp find-related service-b/src/invoices.ts 12 ./service-a ./service-b`). Spellings of the same repo (`./r` and `r/`, or a git URL with and without a trailing `/` or `.git`) are searched once, under the first spelling given. `--index` and `--ref` each name a single source, so combining either with several paths is an error.
 
 <Render file="not-on-path" />
 

@@ -1,29 +1,31 @@
 //! `CspIndex::merge` — one index over several repos. Port of upstream
 //! `SembleIndex.merge` (semble #263; Shimmer sparse merge since #341).
 
-use std::path::{Component, Path, PathBuf};
+use std::collections::HashMap;
+use std::path::Path;
 
 use indexmap::IndexMap;
 
 use super::{CspIndex, CspIndexState};
-use crate::indexing::cache::{home_dir, is_url_scheme};
 use crate::indexing::dense::SelectableBasicBackend;
 use crate::indexing::file_sizes::FileSizes;
 use crate::indexing::lexical::LexicalIndex;
+use crate::indexing::source::{is_remote, source_key};
 use crate::indexing::types::FileManifest;
-use crate::utils::is_git_url;
 
 impl CspIndex {
     /// Merge indexes built from several repos into one that searches them
     /// together, mirroring upstream `SembleIndex.merge`.
     ///
     /// `parts` are `(source, index)` pairs, where `source` is the local path or
-    /// git URL the index was built from. Local sources are normalized (`~`
-    /// expanded, made absolute, resolved) and the pairs sorted by source, so the
-    /// same set of repos always gets the same labels whatever the argument
-    /// order. Each label is the source's basename without `.git`; a repeated
+    /// git URL the index was built from. Each is keyed by its source key (a
+    /// local path made absolute and resolved; a git URL in
+    /// its canonical form, so `r` and `r.git` are one repo) and the pairs sorted
+    /// by it, so the same set of repos always gets the same labels whatever the
+    /// argument order. Each label is the source's basename without `.git`; a repeated
     /// name gets `-2`, `-3`, …. Chunk paths become `"{label}/{path}"` and the
-    /// result's [`sources`](Self::sources) maps each label to its source.
+    /// result's [`sources`](Self::sources) maps each label to its source (the
+    /// resolved path, or the URL as given).
     ///
     /// Dense vectors are stacked and the sparse indexes merged into one corpus
     /// (BM25 IDF and average length span every repo). Per-file metadata
@@ -65,10 +67,17 @@ impl CspIndex {
             }
         }
 
-        let mut resolved: Vec<(String, CspIndex)> = parts
-            .into_iter()
-            .map(|(source, index)| (normalize_source(&source), index))
-            .collect();
+        // Parts are compared and sorted by source key. A local part is listed
+        // under that resolved path, a URL under the spelling the caller gave.
+        let mut spelled: HashMap<String, String> = HashMap::new();
+        let mut resolved: Vec<(String, CspIndex)> = Vec::with_capacity(parts.len());
+        for (source, index) in parts {
+            let key = source_key(&source);
+            if is_remote(&source) {
+                spelled.insert(key.clone(), source);
+            }
+            resolved.push((key, index));
+        }
         // Sort by resolved source so labels don't depend on argument order.
         resolved.sort_by(|a, b| a.0.cmp(&b.0));
         let mut duplicates: Vec<&str> = resolved
@@ -112,7 +121,8 @@ impl CspIndex {
                 chunk
             }));
             vectors.extend(index.semantic_index.vectors);
-            sources.insert(label.clone(), source);
+            let shown = spelled.remove(&source).unwrap_or(source);
+            sources.insert(label.clone(), shown);
             file_sizes.push((label, index.file_sizes));
         }
 
@@ -132,58 +142,6 @@ impl CspIndex {
         merged.file_sizes = FileSizes::merged(file_sizes);
         Ok(merged)
     }
-}
-
-/// Upstream's source normalization: a git URL as-is, a local path with `~`
-/// expanded and resolved to an absolute path (`Path(s).expanduser().resolve()`).
-/// Any `scheme://` source also stays as-is, as in the index cache key. A path
-/// that can't be canonicalized (it doesn't exist) is normalized lexically, as
-/// Python's non-strict `resolve` does.
-pub(crate) fn normalize_source(source: &str) -> String {
-    if is_url_scheme(source) || is_git_url(source) {
-        return source.to_string();
-    }
-    let expanded = match source.strip_prefix('~') {
-        Some("") => home_dir(),
-        Some(rest) if rest.starts_with(['/', std::path::MAIN_SEPARATOR]) => {
-            home_dir().join(&rest[1..])
-        }
-        _ => PathBuf::from(source),
-    };
-    let absolute = std::path::absolute(&expanded).unwrap_or(expanded);
-    match absolute.canonicalize() {
-        // Resolves symlinks (and Windows junctions), so two spellings of one
-        // repo are caught as the same source.
-        Ok(resolved) => strip_verbatim(&resolved.to_string_lossy()),
-        Err(_) => normalize_lexically(&absolute)
-            .to_string_lossy()
-            .into_owned(),
-    }
-}
-
-/// Drop the `\\?\` verbatim prefix Windows `canonicalize` adds, giving the
-/// spelling Python's `resolve` returns (`C:\x`, `\\server\share\x`).
-fn strip_verbatim(path: &str) -> String {
-    if let Some(unc) = path.strip_prefix(r"\\?\UNC\") {
-        format!(r"\\{unc}")
-    } else {
-        path.strip_prefix(r"\\?\").unwrap_or(path).to_string()
-    }
-}
-
-/// Drop `.` components and fold `..` into its parent, without touching disk.
-fn normalize_lexically(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                out.pop();
-            }
-            other => out.push(other),
-        }
-    }
-    out
 }
 
 /// Upstream's labels: each source's basename without `.git`, with `-2`, `-3`,
