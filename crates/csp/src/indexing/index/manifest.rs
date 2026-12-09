@@ -37,6 +37,48 @@ pub struct IndexManifest {
     /// (mirrors upstream metadata `files`; hash-keyed instead of `mtime_ns`).
     #[serde(default)]
     pub files: FileManifest,
+    /// The cache-key inputs the entry was keyed with, recorded only when the
+    /// index is saved as a global-cache entry (`load_or_build_index`). With
+    /// `content`, they let `clear_orphan_indexes` recompute the entry's current
+    /// key (#209). `None` for an explicit `save` and for entries written before
+    /// the field existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_key: Option<CacheKeyInputs>,
+}
+
+/// The cache-key inputs [`IndexManifest::cache_key`] records. Both members are
+/// required: a `cacheKey` missing either is malformed, never read as "no ref".
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "serde_json::Map<String, serde_json::Value>")]
+pub struct CacheKeyInputs {
+    /// The source as the key resolved it (`source_key`): a local path with its
+    /// symlinks resolved, or a git URL in canonical form. Unlike `sourceId`, a
+    /// local path still names the tree that was indexed after a symlink is
+    /// retargeted.
+    pub source: String,
+    /// The `--ref` the entry was keyed with (`null` when none), even for a
+    /// local source, whose build ignores it.
+    #[serde(rename = "ref")]
+    pub git_ref: Option<String>,
+}
+
+impl TryFrom<serde_json::Map<String, serde_json::Value>> for CacheKeyInputs {
+    type Error = String;
+
+    /// Requires `source` (a string) and `ref` (a string or `null`), so a
+    /// missing `ref` can't pass as "keyed without a ref".
+    fn try_from(map: serde_json::Map<String, serde_json::Value>) -> Result<Self, String> {
+        let source = match map.get("source") {
+            Some(serde_json::Value::String(source)) => source.clone(),
+            _ => return Err("cacheKey.source must be a string".to_string()),
+        };
+        let git_ref = match map.get("ref") {
+            Some(serde_json::Value::Null) => None,
+            Some(serde_json::Value::String(git_ref)) => Some(git_ref.clone()),
+            _ => return Err("cacheKey.ref must be a string or null".to_string()),
+        };
+        Ok(Self { source, git_ref })
+    }
 }
 
 /// Parse and validate a persisted manifest (an on-disk trust boundary).
@@ -108,6 +150,13 @@ pub fn parse_manifest(raw: &serde_json::Value) -> Result<IndexManifest, String> 
     }
 
     let files = parse_file_manifest(obj.get("files"))?;
+    let cache_key = match obj.get("cacheKey") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(raw) => Some(
+            serde_json::from_value(raw.clone())
+                .map_err(|e| format!("Invalid manifest: cacheKey: {e}"))?,
+        ),
+    };
 
     Ok(IndexManifest {
         schema_version: u32::try_from(schema_version)
@@ -122,6 +171,7 @@ pub fn parse_manifest(raw: &serde_json::Value) -> Result<IndexManifest, String> 
         sparse_model_id,
         chunker_fingerprint,
         files,
+        cache_key,
     })
 }
 

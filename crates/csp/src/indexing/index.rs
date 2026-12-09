@@ -1,7 +1,7 @@
 //! `CspIndex` — the hybrid (dense + sparse) search orchestrator. Port of semble
 //! `index/index.py`.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use std::process::Command;
 
@@ -12,7 +12,7 @@ use crate::indexing::cache::sha256_hex;
 use crate::indexing::cache_orchestrator::load_previous_for_incremental;
 use crate::indexing::create::{create_index_from_path, CreateIndexOptions};
 use crate::indexing::dense::{load_model, make_stub_model, Model, SelectableBasicBackend};
-use crate::indexing::file_sizes::{read_file_chars, FileSizes};
+use crate::indexing::file_sizes::FileSizes;
 use crate::indexing::grammars::chunker_fingerprint;
 use crate::indexing::lexical::{load_retriever, retriever_for_manifest, LexicalIndex, Retriever};
 use crate::indexing::types::{validate_layout, FileManifest, PreviousIndex};
@@ -38,7 +38,7 @@ mod chunks_file;
 mod manifest;
 mod merge;
 mod model_kind;
-pub use manifest::{parse_manifest, IndexManifest};
+pub use manifest::{parse_manifest, CacheKeyInputs, IndexManifest};
 
 /// Query options for [`CspIndex::search`] / [`CspIndex::find_related`].
 #[derive(Debug, Clone, Default)]
@@ -86,10 +86,8 @@ pub struct CspIndex {
     /// Per-file content hash + chunk range, used for incremental reindexing.
     pub files: FileManifest,
     /// Per-file character counts (repo-relative path → UTF-16 length) for
-    /// token-savings telemetry: read lazily from a still-present local source
-    /// root, or captured at build time when the source won't outlive the build
-    /// (a git clone's temp checkout). Derived metadata, not part of
-    /// [`CspIndexState`].
+    /// token-savings telemetry, as `files` recorded them at build time.
+    /// Derived metadata, not part of [`CspIndexState`].
     pub file_sizes: FileSizes,
     /// Repo label → source (local path or git URL), in sorted source order.
     /// Set only on an index built by [`merge`](Self::merge), whose chunk paths
@@ -106,6 +104,7 @@ pub(crate) fn content_or_default(content: Option<Vec<ContentType>>) -> Vec<Conte
 
 impl CspIndex {
     pub fn new(state: CspIndexState) -> Self {
+        let file_sizes = FileSizes::from_manifest(&state.files);
         Self {
             model: state.model,
             sparse_index: state.sparse_index,
@@ -116,7 +115,7 @@ impl CspIndex {
             root: state.root,
             content: state.content,
             files: state.files,
-            file_sizes: FileSizes::empty(),
+            file_sizes,
             sources: IndexMap::new(),
         }
     }
@@ -207,7 +206,7 @@ impl CspIndex {
         // Absolute, like upstream's `path.resolve()`, so an index built from
         // `.` still finds its source tree when loaded from another cwd.
         let root = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
-        let mut index = Self::new(CspIndexState {
+        Ok(Self::new(CspIndexState {
             model,
             sparse_index: result.sparse_index,
             sparse_model_id: retriever.model_id().map(str::to_string),
@@ -217,10 +216,7 @@ impl CspIndex {
             root: Some(root.to_string_lossy().into_owned()),
             content,
             files: result.files,
-        });
-        // The source tree stays on disk, so sizes are read lazily per result.
-        index.file_sizes = FileSizes::lazy(root);
-        Ok(index)
+        }))
     }
 
     /// Build an index from a remote git URL (shallow clone into a temp dir).
@@ -241,12 +237,9 @@ impl CspIndex {
 
         clone_shallow(url, dir.path(), git_ref)?;
         let index = Self::from_path(dir.path(), options)?;
-        // Capture file sizes from the checkout now: the temp dir is removed when
-        // `dir` drops, so they can't be read lazily at search time.
-        let file_sizes = FileSizes::captured(compute_file_sizes(dir.path(), &index.chunks));
         // Re-root at the URL so a persisted manifest records a stable sourceId
         // (the temp checkout is removed when `dir` drops).
-        let mut rerooted = Self::new(CspIndexState {
+        Ok(Self::new(CspIndexState {
             model: index.model,
             sparse_index: index.sparse_index,
             sparse_model_id: index.sparse_model_id,
@@ -256,9 +249,7 @@ impl CspIndex {
             root: Some(url.to_string()),
             content: index.content,
             files: index.files,
-        });
-        rerooted.file_sizes = file_sizes;
-        Ok(rerooted)
+        }))
     }
 
     /// Aggregate index statistics.
@@ -394,6 +385,17 @@ impl CspIndex {
     /// no single source to record or rebuild from, so — as upstream never
     /// persists one — save each part instead.
     pub fn save(&self, dir: &Path, content_hash: Option<&str>) -> Result<(), String> {
+        self.save_with_cache_key(dir, content_hash, None)
+    }
+
+    /// [`save`](Self::save), recording `cache_key` in the manifest. Only the
+    /// global-cache write (`load_or_build_index`) passes one.
+    pub(crate) fn save_with_cache_key(
+        &self,
+        dir: &Path,
+        content_hash: Option<&str>,
+        cache_key: Option<CacheKeyInputs>,
+    ) -> Result<(), String> {
         if !self.sources.is_empty() {
             return Err(
                 "A merged index cannot be saved; save each of its parts instead".to_string(),
@@ -421,6 +423,7 @@ impl CspIndex {
             sparse_model_id: self.sparse_model_id.clone(),
             chunker_fingerprint: Some(chunker_fingerprint().to_string()),
             files: self.files.clone(),
+            cache_key,
         };
         let manifest_json = serde_json::to_string(&manifest).map_err(|e| e.to_string())?;
         std::fs::write(dir.join("manifest.json"), manifest_json).map_err(|e| e.to_string())
@@ -516,7 +519,7 @@ impl CspIndex {
             model_kind::QueryModel::StubOfIndexDim => make_stub_model(semantic_index.dim),
         };
 
-        let mut index = Self::new(CspIndexState {
+        Ok(Self::new(CspIndexState {
             model,
             sparse_index,
             sparse_model_id: retriever.model_id().map(str::to_string),
@@ -526,38 +529,8 @@ impl CspIndex {
             root: manifest.source_id,
             content: manifest.content,
             files: manifest.files,
-        });
-        // Read file sizes lazily from the source when it's a still-present local
-        // directory — a deliberate divergence from upstream semble, which
-        // recomputes them eagerly in `SembleIndex.__init__`. A git URL or a moved
-        // source leaves this unavailable → `file_chars` is simply 0.
-        if let Some(root) = index.root.as_deref() {
-            let root_path = Path::new(root);
-            if root_path.is_dir() {
-                index.file_sizes = FileSizes::lazy(root_path.to_path_buf());
-            }
-        }
-        Ok(index)
+        }))
     }
-}
-
-/// Per-file UTF-16 character counts for the unique files referenced by `chunks`,
-/// read from `root`. Mirrors semble `_compute_file_sizes` (unreadable files are
-/// skipped). Used for sources that won't outlive the build (a git clone's temp
-/// checkout); local paths read lazily via [`FileSizes::lazy`] instead.
-fn compute_file_sizes(root: &Path, chunks: &[Chunk]) -> HashMap<String, u64> {
-    // Canonicalize once (`read_file_chars` needs a canonical root) and dedup
-    // paths first so an unreadable file is attempted once, not once per chunk.
-    let Ok(root) = root.canonicalize() else {
-        return HashMap::new();
-    };
-    chunks
-        .iter()
-        .map(|c| &c.file_path)
-        .collect::<HashSet<_>>()
-        .into_iter()
-        .filter_map(|path| read_file_chars(&root, path).map(|chars| (path.clone(), chars)))
-        .collect()
 }
 
 /// Read and validate `<dir>/chunks.json`, including each chunk's slot.

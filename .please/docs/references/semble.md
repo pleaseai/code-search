@@ -246,7 +246,7 @@ in which case the file is re-chunked like a changed one; otherwise the file is d
 its old sparse postings removed and new ones added (`reindex_file`), and its chunks embedded. Paths in
 the previous manifest that the walk no longer yields have their postings removed. Finally
 `set_doc_order(chunk_ids)` and the rows are wrapped via `SelectableBasicBackend::from_normalized`.
-Returns chunks + sparse index + dense + a `files: FileManifest` (`{hash, start, count, missingGrammar?}`
+Returns chunks + sparse index + dense + a `files: FileManifest` (`{hash, start, count, missingGrammar?, chars?}`
 per file; a valid file that yields no chunks gets `count = 0`). A `previous` whose manifest has another
 `chunkerFingerprint` never gets here: `load_previous_for_incremental` rejects it, so the build is full. Empty → error. Divergence from upstream: the reuse
 key is the content hash, not `mtime_ns` (ADR-0005); the "same vector layout → mutate in place"
@@ -276,7 +276,7 @@ The public façade (parallels `SembleIndex`):
   label → source (a resolved path, or a URL as the caller wrote it; empty on an unmerged index). Rejects no parts, a different dense model (csp also
   compares model kind and dimension, not just the id) or sparse retriever/model, and the same repo
   twice. csp-only: the `files` manifest (incl. `missingGrammar`) is re-keyed and re-offset, and
-  `file_sizes` delegate per label so lazy local reads stay lazy; `save` refuses a merged index
+  `file_sizes` delegate per label (`"{label}/{path}"`); `save` refuses a merged index
   (upstream never persists one).
 - `load_or_build_index` (`LoadOrBuildOptions`) — the cache-aware entry the CLI/MCP use: load from
   `~/.csp/index/<hash>` on a validated hit; on a miss for a local path, seed the rebuild with
@@ -374,26 +374,36 @@ Ported faithfully (`LazyLock<Regex>` for the static patterns, `RefCell<HashMap>`
   `std::path::absolute`, which keeps `..` segments and symlinks, so `source_is_gone` checks
   both spellings. A key change (#204 moved symlinked sources, and on macOS everything under
   `/tmp` and `/var`, to their `/private/...` form) orphans the old leaf: it is rebuilt once
-  under the new key, and the stale leaf stays until `csp clear index` (the orphan sweep only
-  removes leaves whose source is gone).
+  under the new key, and `csp clear orphans` removes the stale leaf (#209, below).
 - `clear_index_cache` removes only the index dir — never the `~/.csp` home (which also holds
   `savings.jsonl`).
 - `clear_orphan_indexes` (← upstream `cli.py::_clear_orphans`, #243) removes per-source leaves
-  whose manifest `sourceId` is a local path that is now `NotFound`. Same root guard as
-  `clear_index_cache`; a leaf is considered only when its directory name has the cache-key
-  shape (32 lowercase hex, mirroring upstream's `_SHA_256_REGEX`), so stray directories are
-  never swept. **Drift note:** upstream can guard with `cache_key(root_path) == dir name`
-  because its key is a hash of the resolved path alone; csp's key also folds in the content
-  selection and the `--ref`, neither of which the manifest fully records (a local entry built
-  with `--ref` keeps the ref only in its key), and leaves written before #204 were keyed
-  lexically — so the key must not be re-derived here. Git leaves are excluded by `is_git_url(sourceId)`
+  of two kinds (`OrphanKind`). **Source gone:** the manifest `sourceId` is a local path that is
+  now `NotFound`. **Stale key** (csp-only, #209): the source still exists (or is a git URL), but
+  the leaf's name differs from the key `resolve_cache_dir` computes today from the manifest's
+  `sourceId`, `content` and ref — a leaf left behind by a key change (#204/#205), which no load
+  reads again. Same root guard as `clear_index_cache`; a leaf is considered only when its
+  directory name has the cache-key shape (32 lowercase hex, mirroring upstream's
+  `_SHA_256_REGEX`), so stray directories are never swept. **Drift note:** upstream guards with
+  `cache_key(root_path) == dir name` because its key is a hash of the resolved path alone. csp's
+  key also folds in the content selection and the `--ref`, which the manifest recorded only
+  since #209: the cache write (`load_or_build_index`) now stores `cacheKey: {"source": …, "ref": …}`
+  (`source` as `source_key` resolved it, so a retargeted symlink still names the indexed tree — a
+  local leaf is judged by it, a git leaf by `sourceId`, since canonicalizing a URL twice strips a
+  second `.git`;
+  `ref` is `null` without a ref and both are required; an explicit `save` omits it). Without `cacheKey` the ref is unknown, so the
+  key is recomputed ref-less and a mismatch counts as stale only for a schema older than
+  `INDEX_SCHEMA_VERSION` (unusable anyway — a schema mismatch rebuilds it in place); a
+  current-schema leaf without `cacheKey` may be a `--ref` leaf and is kept. A leaf from a newer
+  schema, a malformed `cacheKey`, an unreachable local source (its key would fall back to the
+  lexical form) and a relative `sourceId` are never judged stale. Git leaves are never "gone"
   (`from_git` re-roots the manifest to the URL, unlike upstream, which stores the temp clone
   dir). Relative `sourceId`s are skipped (they would resolve against the caller's cwd), and
   only a `NotFound` counts as gone — a source that errors for another reason (unreadable
   parent, stale network handle) keeps its cache; an unmounted volume's path is simply absent
   and is swept like upstream. Traversal errors in the index root fail the sweep instead of
-  being skipped. Exposed as `csp clear orphans`; not part of `clear all` (matches
-  upstream).
+  being skipped. Exposed as `csp clear orphans` (stale-key removals print as "stale-key
+  index"); not part of `clear all` (matches upstream).
 - **Cache validity** (`try_reuse`): a cached index is reused only when the manifest's
   `chunk_size` equals the current `DESIRED_CHUNK_LENGTH_CHARS` (a manifest predating the field
   → `None` → rebuild) **and**, for local sources, the live source-file content hash matches.
@@ -414,14 +424,16 @@ Ported faithfully (`LazyLock<Regex>` for the static patterns, `RefCell<HashMap>`
   (Total saved, efficiency bar, By Period; By Call Type gated behind `--verbose`). `clear_savings`.
 - **Divergence**: fixed `~/.csp/savings.jsonl` (not the OS cache dir); no `flock` (sub-4KB
   appends are atomic on POSIX); header is "Csp".
-- **Divergence** (issue #90): `file_chars` sizes come from `indexing::file_sizes::FileSizes` —
-  a local source root is read lazily per returned result with a memo (misses memoized too), where
-  upstream `_compute_file_sizes` runs eagerly over every indexed file in `SembleIndex.__init__`.
-  Git sources still capture eagerly at clone time (the temp checkout is gone by search time).
-  Because the read now happens inside a live search, it is bounded by `get_max_file_bytes()` (the
-  same ceiling the indexer applies) — upstream, running at construction time, has no such bound.
-  Decoding matches upstream `read_file_text` (`errors="replace"`) and the csp indexer
-  (`String::from_utf8_lossy`), so a non-UTF-8 file that got indexed still gets sized.
+- **Divergence** (#90, #93): `file_chars` sizes come from `indexing::file_sizes::FileSizes`,
+  built from the per-file manifest: the indexer records each file's UTF-16 length
+  (`FileManifestEntry::chars`, persisted as `files.<path>.chars` in `manifest.json`) while it reads
+  the file to hash it, for reused files too, so a partial reindex refreshes every entry and drops
+  removed files. Upstream `_compute_file_sizes` re-reads every indexed file eagerly in
+  `SembleIndex.__init__`, so its sizes describe the tree as it is now. csp's describe the indexed
+  content, need no search-time I/O, and also work for a git index reloaded from cache and for a
+  moved local source. Decoding matches upstream `read_file_text` (`errors="replace"`) and the csp
+  indexer (`String::from_utf8_lossy`). An index written before `chars` existed (a schema-5 dev
+  build) loads with no sizes, so its `file_chars` is 0 until it is rebuilt.
 
 ### 4.16 MCP — `csp/src/mcp.rs` (core) + `csp/src/bin/csp/mcp_server.rs` (rmcp transport)
 

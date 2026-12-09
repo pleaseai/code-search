@@ -515,29 +515,43 @@ mod tests {
     }
 
     #[test]
-    fn save_reads_sizes_through_a_lazy_root() {
-        // The variant every local `from_path` / `load_from_disk` index uses:
-        // `save_search_stats` must resolve repo-relative result paths against
-        // the source root, not just a pre-seeded map.
-        let root = tempdir().unwrap();
-        std::fs::write(root.path().join("a.ts"), "0123456789").unwrap();
+    fn save_reads_sizes_from_the_file_manifest() {
+        // The variant every built or loaded index uses: sizes come from the
+        // per-file manifest, and a file it has no size for contributes 0.
+        use crate::indexing::types::{FileManifest, FileManifestEntry};
+        let entry = |chars| FileManifestEntry {
+            hash: "h".to_string(),
+            start: 0,
+            count: 1,
+            missing_grammar: None,
+            chars,
+        };
+        let files: FileManifest = [
+            ("a.ts".to_string(), entry(Some(10))),
+            ("old.ts".to_string(), entry(None)),
+        ]
+        .into_iter()
+        .collect();
         let dir = tempdir().unwrap();
         let file = dir.path().join("savings.jsonl");
-        let results = vec![result("hello", "a.ts"), result("world", "gone.ts")];
+        let results = vec![
+            result("hello", "a.ts"),
+            result("world", "old.ts"),
+            result("again", "gone.ts"),
+        ];
 
         save_search_stats(
             &file,
             &results,
             CallType::Search,
-            &FileSizes::lazy(root.path().to_path_buf()),
+            &FileSizes::from_manifest(&files),
             None,
         );
 
         let content = std::fs::read_to_string(&file).unwrap();
         let record: StatsRecord = serde_json::from_str(content.lines().next().unwrap()).unwrap();
-        // `a.ts` resolves off the root; the missing path simply contributes 0.
         assert_eq!(record.file_chars, 10);
-        assert_eq!(record.snippet_chars, 10);
+        assert_eq!(record.snippet_chars, 15);
     }
 
     #[test]
