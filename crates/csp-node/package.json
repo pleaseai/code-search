@@ -46,6 +46,7 @@
   "scripts": {
     "build": "napi build --platform --release",
     "build:debug": "napi build --platform",
+    "test": "node --test \"__test__/*.test.mjs\"",
     "artifacts": "napi artifacts",
     "version": "napi version"
   },

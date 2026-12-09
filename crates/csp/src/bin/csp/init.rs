@@ -250,9 +250,7 @@ mod tests {
     fn plugin_agent_copy_matches_claude_template() {
         let path =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/csp/agents/csp-search.md");
-        // Absent outside the repository (e.g. a crates.io source package).
-        let Ok(plugin) = std::fs::read_to_string(&path) else {
-            eprintln!("skipping: {} not found", path.display());
+        let Some(plugin) = crate::tests::read_repo_file(&path) else {
             return;
         };
         assert_eq!(

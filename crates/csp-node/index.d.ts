@@ -54,6 +54,12 @@ export interface IndexStats {
   /** language → chunk count. */
   languages: Record<string, number>
 }
+/** One input to `CspIndex.merge`: an index and the source it was built from. */
+export interface MergePart {
+  /** The local path or git URL `index` was built from. */
+  source: string
+  index: CspIndex
+}
 /** Hybrid (dense + learned sparse) code-search index. */
 export class CspIndex {
   /** Build an index from a local directory. Runs on a worker thread. */
@@ -62,6 +68,22 @@ export class CspIndex {
   static fromGit(url: string, options?: LoadOptions | undefined | null, gitRef?: string | undefined | null): Promise<CspIndex>
   /** Load an index previously persisted with `save`. Runs on a worker thread. */
   static loadFromDisk(dir: string): Promise<CspIndex>
+  /**
+   * Merge indexes built from several repos into one that searches them
+   * together. Each part's chunk paths become `"{label}/{path}"`, where the
+   * label is the source's basename (`-2`, `-3`, … on a repeated name);
+   * `sources` maps each label back to its source. The inputs are copied and
+   * stay usable. Throws on an empty list, the same repo twice, or indexes
+   * built with different models or sparse retrievers. The merged index lives
+   * in memory only: `save` throws on it.
+   */
+  static merge(parts: Array<MergePart>): CspIndex
+  /**
+   * A merged index's repo labels mapped to their sources, in merge order;
+   * empty for a single-source index. JS lists integer-like keys (a repo
+   * named `123`) first, ahead of that order.
+   */
+  get sources(): Record<string, string>
   /** Hybrid search over the indexed chunks. */
   search(query: string, options?: QueryOptions | undefined | null): Array<SearchResult>
   /** Find chunks similar to a seed chunk, excluding the seed itself. */

@@ -244,6 +244,27 @@ mod tests {
 
     /// Spellings of one repo are searched once, under the first spelling,
     /// instead of `merge` rejecting them as the same repo twice.
+    /// `repos` follows the merge's order (by source path), not the labels'
+    /// alphabetical order: `/a/zeta` comes before `/b/alpha`.
+    #[test]
+    fn merged_output_lists_repos_in_merge_order() {
+        let (root, _, options) = two_repos();
+        let mut paths = Vec::new();
+        for (parent, name) in [("b", "alpha"), ("a", "zeta")] {
+            let dir = root.path().join(parent).join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("m.ts"), "export function greet() {}\n").unwrap();
+            paths.push(dir.to_string_lossy().into_owned());
+        }
+        let idx = load_index_with(None, &paths, options).unwrap();
+        let out = search_output(&idx, "greet", 5, None, None);
+        let value: serde_json::Value = serde_json::from_str(&out).unwrap();
+        let repos = value["repos"].as_object().unwrap();
+        assert_eq!(repos.keys().collect::<Vec<_>>(), ["zeta", "alpha"]);
+        let keys: Vec<&String> = value.as_object().unwrap().keys().collect();
+        assert_eq!(keys, ["query", "results", "repos"]);
+    }
+
     #[test]
     fn several_spellings_of_one_path_search_as_one_repo() {
         let (root, paths, options) = two_repos();
