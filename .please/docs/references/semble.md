@@ -388,7 +388,9 @@ Ported faithfully (`LazyLock<Regex>` for the static patterns, `RefCell<HashMap>`
   `cache_key(root_path) == dir name` because its key is a hash of the resolved path alone. csp's
   key also folds in the content selection and the `--ref`, which the manifest recorded only
   since #209: the cache write (`load_or_build_index`) now stores `cacheKey: {"source": …, "ref": …}`
-  (`source` as `source_key` resolved it, so a retargeted symlink still names the indexed tree;
+  (`source` as `source_key` resolved it, so a retargeted symlink still names the indexed tree — a
+  local leaf is judged by it, a git leaf by `sourceId`, since canonicalizing a URL twice strips a
+  second `.git`;
   `ref` is `null` without a ref and both are required; an explicit `save` omits it). Without `cacheKey` the ref is unknown, so the
   key is recomputed ref-less and a mismatch counts as stale only for a schema older than
   `INDEX_SCHEMA_VERSION` (unusable anyway — a schema mismatch rebuilds it in place); a

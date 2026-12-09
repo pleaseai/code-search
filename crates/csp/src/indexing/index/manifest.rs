@@ -49,15 +49,36 @@ pub struct IndexManifest {
 /// The cache-key inputs [`IndexManifest::cache_key`] records. Both members are
 /// required: a `cacheKey` missing either is malformed, never read as "no ref".
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "serde_json::Map<String, serde_json::Value>")]
 pub struct CacheKeyInputs {
     /// The source as the key resolved it (`source_key`): a local path with its
-    /// symlinks resolved, or a git URL in canonical form. Unlike `sourceId`, it
-    /// still names the tree that was indexed after a symlink is retargeted.
+    /// symlinks resolved, or a git URL in canonical form. Unlike `sourceId`, a
+    /// local path still names the tree that was indexed after a symlink is
+    /// retargeted.
     pub source: String,
     /// The `--ref` the entry was keyed with (`null` when none), even for a
     /// local source, whose build ignores it.
-    #[serde(rename = "ref", deserialize_with = "Option::deserialize")]
+    #[serde(rename = "ref")]
     pub git_ref: Option<String>,
+}
+
+impl TryFrom<serde_json::Map<String, serde_json::Value>> for CacheKeyInputs {
+    type Error = String;
+
+    /// Requires `source` (a string) and `ref` (a string or `null`), so a
+    /// missing `ref` can't pass as "keyed without a ref".
+    fn try_from(map: serde_json::Map<String, serde_json::Value>) -> Result<Self, String> {
+        let source = match map.get("source") {
+            Some(serde_json::Value::String(source)) => source.clone(),
+            _ => return Err("cacheKey.source must be a string".to_string()),
+        };
+        let git_ref = match map.get("ref") {
+            Some(serde_json::Value::Null) => None,
+            Some(serde_json::Value::String(git_ref)) => Some(git_ref.clone()),
+            _ => return Err("cacheKey.ref must be a string or null".to_string()),
+        };
+        Ok(Self { source, git_ref })
+    }
 }
 
 /// Parse and validate a persisted manifest (an on-disk trust boundary).

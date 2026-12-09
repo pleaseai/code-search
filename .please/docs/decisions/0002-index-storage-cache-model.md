@@ -150,8 +150,9 @@ is never read again, but `csp clear orphans` only removed leaves whose source wa
 - **`manifest.json` records `cacheKey: {"source": <resolved source>, "ref": <string|null>}`**
   when `load_or_build_index` writes a cache entry (an explicit `save` omits it). `source` is the
   source as the key resolved it, so a symlink retargeted after the build still leaves the entry
-  tied to the tree it indexed. With `content`, that is every input of the key, so the key can
-  be recomputed. Both members are required; a `cacheKey` missing either is malformed.
+  tied to the tree it indexed; a local entry is judged by it. A git entry is judged by
+  `sourceId`, because canonicalizing a URL twice is not a no-op (`r.git.git` → `r.git` → `r`).
+  With `content`, that is every input of the key, so the key can be recomputed. Both members are required; a `cacheKey` missing either is malformed.
 - **`clear_orphan_indexes` also removes a leaf whose name differs from that recomputed key**,
   reported as a stale key. The leaf under the current key is never removed.
 - **Doubt keeps a leaf.** Without `cacheKey` the ref is unknown: the key is recomputed ref-less,

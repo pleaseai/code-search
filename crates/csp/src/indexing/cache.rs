@@ -372,9 +372,12 @@ fn read_entry_manifest(dir: &Path) -> Option<EntryManifest> {
 /// compute for its recorded source, content and ref — so no load reads it
 /// again. Conservative: any doubt keeps the entry.
 ///
-/// - The source is the one `cacheKey` recorded (already resolved, so a
-///   retargeted symlink still names the tree that was indexed), else
-///   `sourceId`.
+/// - A local entry is judged by the source `cacheKey` recorded (already
+///   resolved, so a retargeted symlink still names the tree that was
+///   indexed), else by `sourceId`. Re-resolving an existing canonical path
+///   gives it back unchanged. A git entry is always judged by `sourceId`,
+///   the spelling the key was computed from: canonicalizing a URL twice is
+///   not a no-op (`r.git.git` → `r.git` → `r`).
 /// - Only git URLs and absolute local paths whose source canonicalizes (it
 ///   exists and is reachable) are judged: an unreachable path would key
 ///   lexically and could differ from the key it was built under.
@@ -386,10 +389,10 @@ fn read_entry_manifest(dir: &Path) -> Option<EntryManifest> {
 ///   (a schema mismatch rebuilds it). A current-schema entry without `cacheKey`
 ///   may have been built with a `--ref` and is kept.
 fn has_stale_key(dir: &Path, entry: &EntryManifest, loc: &CacheLocation) -> bool {
-    let source = entry
-        .cache_key
-        .as_ref()
-        .map_or(entry.source_id.as_str(), |inputs| inputs.source.as_str());
+    let source = match &entry.cache_key {
+        Some(inputs) if !is_git_url(&entry.source_id) => inputs.source.as_str(),
+        _ => entry.source_id.as_str(),
+    };
     let judgeable = if is_git_url(source) {
         true
     } else {
@@ -1228,6 +1231,27 @@ mod tests {
         );
         assert!(current.join("manifest.json").exists());
         assert!(with_ref.join("manifest.json").exists());
+    }
+
+    /// Canonicalizing a git URL twice strips a second `.git`, so the sweep
+    /// recomputes a git key from `sourceId`, never from the recorded canonical
+    /// source: the current entry for `r.git.git` must stay.
+    #[test]
+    fn orphans_keeps_current_git_entry_whose_canonical_form_is_not_a_fixed_point() {
+        let tmp = tempdir().unwrap();
+        let base = tmp.path().join(".csp");
+        let spelled = "https://github.com/x/project.git.git";
+        assert_ne!(
+            source_key(&source_key(spelled)),
+            source_key(spelled),
+            "precondition"
+        );
+        let current = resolve_cache_dir(spelled, &[ContentType::Code], &loc(&base));
+        let inputs = key_inputs(spelled, None);
+        write_manifest_at(&current, spelled, INDEX_SCHEMA_VERSION, Some(inputs));
+
+        assert!(clear_orphan_indexes(&loc(&base)).unwrap().is_empty());
+        assert!(current.join("manifest.json").exists());
     }
 
     /// An entry whose manifest records its `cacheKey` is judged exactly, at any
