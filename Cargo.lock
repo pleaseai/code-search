@@ -654,6 +654,7 @@ name = "csp-node"
 version = "0.1.15"
 dependencies = [
  "code-search-please",
+ "indexmap",
  "napi",
  "napi-build",
  "napi-derive",
@@ -1676,6 +1677,7 @@ checksum = "55740c4ae1d8696773c78fdafd5d0e5fe9bc9f1b071c7ba493ba5c413a9184f3"
 dependencies = [
  "bitflags",
  "ctor",
+ "indexmap",
  "napi-derive",
  "napi-sys",
  "once_cell",

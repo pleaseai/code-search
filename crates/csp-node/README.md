@@ -29,9 +29,18 @@ updated.save('./.csp-index')
 // Related chunks (sync, per-query)
 const [top] = reloaded.search('auth middleware')
 reloaded.findRelated(top.chunk, { topK: 10 })
+
+// Search several repos at once (sync). Paths come back as `<label>/<path>`.
+const api = await CspIndex.fromPath('./api')
+const web = await CspIndex.fromPath('./web')
+const both = CspIndex.merge([{ source: './api', index: api }, { source: './web', index: web }])
+both.search('auth middleware')[0].chunk.filePath // e.g. 'web/src/auth.ts'
+both.sources // { api: '/abs/path/api', web: '/abs/path/web' }
 ```
 
-`fromPath` / `fromGit` / `loadFromDisk` are async (`Promise<CspIndex>`) — the heavy indexing / clone / disk read runs off the Node event loop. `search` / `findRelated` / `save` / `stats` are synchronous.
+`fromPath` / `fromGit` / `loadFromDisk` are async (`Promise<CspIndex>`) — the heavy indexing / clone / disk read runs off the Node event loop. `merge` / `search` / `findRelated` / `save` / `stats` are synchronous.
+
+`merge` takes `{ source, index }` objects (`source` is the path or git URL the index was built from). Each repo's paths get a `<label>/` prefix, the label being the source's basename (`-2`, `-3`, … on a repeated name), and `sources` maps each label back to its source in merge order (empty on an index that wasn't merged; JS lists integer-like labels such as `123` first). The inputs are copied and stay usable. It throws on an empty list, the same repo twice, or indexes built with different models or sparse retrievers; `save` throws on a merged index.
 
 `indexDir` is only read: when the index there was built with other settings (model, retriever, chunker, or `content`), `fromPath` ignores it and builds in full, and nothing is written until you call `save`. `fromGit` rejects `indexDir`.
 
@@ -53,6 +62,8 @@ cd crates/csp-node
 bun install                # @napi-rs/cli
 bun run build              # napi build --platform --release  → csp-sdk.<triple>.node + index.js
 ```
+
+`bun run test` runs the Node tests in `__test__/` against the built addon (build it first, e.g. `bun run build:debug`).
 
 `index.d.ts` is committed as the authoritative type surface; `napi build` regenerates it with the same shape. The compiled `*.node`, generated `index.js`, and per-platform `npm/` packages are gitignored.
 

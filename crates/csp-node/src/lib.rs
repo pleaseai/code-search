@@ -6,8 +6,9 @@
 //! launcher under `npm/`, which execs the standalone `csp` binary.
 //!
 //! The public surface mirrors the README library contract: a `CspIndex` class
-//! with `fromPath` / `fromGit` / `loadFromDisk` factories and `search` /
-//! `findRelated` / `save` / `stats` methods, over camelCase `Chunk` /
+//! with `fromPath` / `fromGit` / `loadFromDisk` factories, a `merge` combinator
+//! for multi-repo search, and `search` / `findRelated` / `save` / `stats`
+//! methods plus a `sources` getter, over camelCase `Chunk` /
 //! `SearchResult` shapes. napi-rs converts Rust `snake_case` identifiers to JS
 //! `camelCase` automatically (so `file_path` → `filePath`, `from_path` →
 //! `fromPath`).
@@ -15,14 +16,15 @@
 //! The build entrypoints (`fromPath` / `fromGit` / `loadFromDisk`) do heavy work
 //! — file walking, embedding, and (for git) a network clone — so they run on the
 //! libuv worker pool via napi [`AsyncTask`] and resolve a `Promise`; they do NOT
-//! block the Node event loop. The per-query methods (`search` / `findRelated` /
-//! `stats`) and `save` stay synchronous: they are fast and/or borrow `&self`,
+//! block the Node event loop. `merge` (in-memory, no I/O), the per-query methods
+//! (`search` / `findRelated` / `stats`) and `save` stay synchronous: they are fast and/or borrow `&self`,
 //! which cannot cross to a worker thread without cloning the whole index.
 
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
+use indexmap::IndexMap;
 use napi::bindgen_prelude::*;
 use napi::Task;
 use napi_derive::napi;
@@ -96,6 +98,14 @@ pub struct IndexStats {
     pub languages: HashMap<String, u32>,
 }
 
+/// One input to `CspIndex.merge`: an index and the source it was built from.
+#[napi(object, object_to_js = false)]
+pub struct MergePart {
+    /// The local path or git URL `index` was built from.
+    pub source: String,
+    pub index: ClassInstance<CspIndex>,
+}
+
 /// Hybrid (dense + learned sparse) code-search index.
 #[napi(js_name = "CspIndex")]
 pub struct CspIndex {
@@ -133,6 +143,27 @@ impl CspIndex {
     #[napi(ts_return_type = "Promise<CspIndex>")]
     pub fn load_from_disk(dir: String) -> AsyncTask<LoadFromDisk> {
         AsyncTask::new(LoadFromDisk { dir })
+    }
+
+    /// Merge indexes built from several repos into one that searches them
+    /// together. Each part's chunk paths become `"{label}/{path}"`, where the
+    /// label is the source's basename (`-2`, `-3`, … on a repeated name);
+    /// `sources` maps each label back to its source. The inputs are copied and
+    /// stay usable. Throws on an empty list, the same repo twice, or indexes
+    /// built with different models or sparse retrievers. The merged index lives
+    /// in memory only: `save` throws on it.
+    #[napi]
+    pub fn merge(parts: Vec<MergePart>) -> Result<CspIndex> {
+        let parts = parts.into_iter().map(|p| (p.source, p.index.inner.clone()));
+        merge_parts(parts.collect()).map_err(to_napi_err)
+    }
+
+    /// A merged index's repo labels mapped to their sources, in merge order;
+    /// empty for a single-source index. JS lists integer-like keys (a repo
+    /// named `123`) first, ahead of that order.
+    #[napi(getter)]
+    pub fn sources(&self) -> IndexMap<String, String> {
+        self.inner.sources.clone()
     }
 
     /// Hybrid search over the indexed chunks.
@@ -262,6 +293,17 @@ fn build_from_path(
         Some(dir) => CoreIndex::from_path_incremental(path, &core_options, Path::new(&dir)),
         None => CoreIndex::from_path(path, &core_options),
     }
+}
+
+/// `merge`: clones each part, since its JS handle keeps it alive and usable.
+fn merge_parts(parts: Vec<(String, Arc<CoreIndex>)>) -> std::result::Result<CspIndex, String> {
+    let parts = parts
+        .into_iter()
+        .map(|(source, index)| (source, Arc::unwrap_or_clone(index)))
+        .collect();
+    CoreIndex::merge(parts).map(|merged| CspIndex {
+        inner: Arc::new(merged),
+    })
 }
 
 /// `fromGit`: rejects `indexDir` (before cloning) rather than ignoring it.

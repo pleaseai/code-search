@@ -1,4 +1,4 @@
-//! Unit tests for the `indexDir` build dispatch (no JS runtime needed).
+//! Unit tests for the build and merge dispatch (no JS runtime needed).
 
 use super::*;
 
@@ -56,4 +56,46 @@ fn from_git_rejects_index_dir_before_cloning() {
     )
     .unwrap_err();
     assert!(err.contains("indexDir"), "{err}");
+}
+
+#[test]
+fn merge_parts_prefixes_paths_and_lists_sources_in_merge_order() {
+    let root = tempfile::tempdir().unwrap();
+    let mut parts = Vec::new();
+    // `/b/alpha` sorts after `/a/zeta`, so the merge lists `zeta` first.
+    for (parent, name) in [("b", "alpha"), ("a", "zeta")] {
+        let dir = root.path().join(parent).join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("m.ts"), "export function greet() {}\n").unwrap();
+        let source = dir.to_string_lossy().into_owned();
+        let index = build_from_path(&source, None).unwrap();
+        parts.push((source, Arc::new(index)));
+    }
+    let alpha = Arc::clone(&parts[0].1);
+
+    let merged = merge_parts(parts.clone()).unwrap();
+    assert_eq!(
+        merged.sources().keys().collect::<Vec<_>>(),
+        ["zeta", "alpha"]
+    );
+    let mut files: Vec<&str> = merged
+        .inner
+        .chunks
+        .iter()
+        .map(|c| c.file_path.as_str())
+        .collect();
+    files.sort_unstable();
+    assert_eq!(files, ["alpha/m.ts", "zeta/m.ts"]);
+    // The parts are cloned, not consumed.
+    assert_eq!(alpha.chunks[0].file_path, "m.ts");
+
+    let saved = merged.save(
+        root.path().join("saved").to_string_lossy().into_owned(),
+        None,
+    );
+    assert!(saved.unwrap_err().reason.contains("cannot be saved"));
+    assert!(merge_parts(Vec::new()).is_err());
+    let twice = vec![parts[0].clone(), parts[0].clone()];
+    let err = merge_parts(twice).err().unwrap();
+    assert!(err.contains("more than once"), "{err}");
 }

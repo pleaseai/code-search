@@ -53,9 +53,18 @@ for (const { chunk, score } of results) {
 index.save('./.csp-index')
 const updated = await CspIndex.fromPath('./my-project', { content: [ContentType.Code], indexDir: './.csp-index' })
 updated.save('./.csp-index')
+
+// Search several repos at once (sync). Paths come back as `<label>/<path>`.
+const api = await CspIndex.fromPath('./api')
+const web = await CspIndex.fromPath('./web')
+const both = CspIndex.merge([{ source: './api', index: api }, { source: './web', index: web }])
+both.search('auth middleware')[0].chunk.filePath // e.g. 'web/src/auth.ts'
+both.sources // { api: '/abs/path/api', web: '/abs/path/web' }
 ```
 
-`CspIndex` exposes `fromPath`, `fromGit`, and `loadFromDisk` (async), plus `search`, `findRelated`, `save`, and `stats` (sync). `fromPath`'s `indexDir` option is only read: an index there that was built with other settings is ignored and the index is built in full, and nothing is written until you call `save`. `fromGit` rejects `indexDir`. Chunk fields are camel-cased at the JS boundary: `chunk.filePath`, `chunk.startLine`, `chunk.endLine`.
+`CspIndex` exposes `fromPath`, `fromGit`, and `loadFromDisk` (async), plus `merge`, `search`, `findRelated`, `save`, and `stats` (sync). `fromPath`'s `indexDir` option is only read: an index there that was built with other settings is ignored and the index is built in full, and nothing is written until you call `save`. `fromGit` rejects `indexDir`. Chunk fields are camel-cased at the JS boundary: `chunk.filePath`, `chunk.startLine`, `chunk.endLine`.
+
+`CspIndex.merge(parts)` takes `{ source, index }` objects, where `source` is the local path or git URL the index was built from, and returns one index that searches them all. Each repo gets a label, the source's basename (`-2`, `-3`, … on a repeated name), and its file paths become `<label>/<path>`. The `sources` getter maps each label back to its source, in merge order (sorted by source), except that JS lists integer-like labels such as `123` first; it is empty on an index that wasn't merged. The inputs are copied and stay usable. `merge` throws on an empty list, the same repo twice, or indexes built with different models or sparse retrievers, and a merged index lives in memory only: `save` throws on it.
 
 <Aside type="note" title="Two npm packages">
   **`@pleaseai/csp`** ships the `csp` **CLI + MCP server** behind a launcher (it does not expose a JS API), while **`@pleaseai/csp-sdk`** is the in-process **library** SDK. Both are built from the one Rust core; the crate is on crates.io as [`code-search-please`](https://crates.io/crates/code-search-please) with library name `csp`.

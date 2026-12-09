@@ -22,7 +22,10 @@ crate-type = ["cdylib", "lib"]
 
 [dependencies]
 csp = { workspace = true }
-napi = { workspace = true }
+indexmap = { workspace = true }
+# `object_indexmap`: `sources` crosses to JS with its keys set in merge order
+# (JS still lists integer-like keys first).
+napi = { workspace = true, features = ["object_indexmap"] }
 napi-derive = { workspace = true }
 
 [build-dependencies]
