@@ -576,12 +576,12 @@ Stats are stored in `~/.csp/savings.jsonl`.
 csp clear savings  # delete ~/.csp/savings.jsonl
 csp clear index    # delete the global index cache at ~/.csp/index/
 csp clear all      # delete both the index cache and savings
-csp clear orphans  # delete cached indexes whose source directory no longer exists
+csp clear orphans  # delete cached indexes whose source is gone or whose cache key is stale
 ```
 
 `clear index` removes the global index cache at `~/.csp/index/` (where `csp search`/`find-related` auto-cache indexes) and reports how many cached entries were removed; your `~/.csp/savings.jsonl` is preserved. `clear all` removes both `~/.csp/index/` and `~/.csp/savings.jsonl` as two independent actions.
 
-`clear orphans` walks `~/.csp/index/` and removes only the entries whose recorded local source path no longer exists (for example, a repo you deleted or moved). Indexes built from git URLs are never treated as orphans, and a source that merely cannot be read right now (for example, a permission error) is left alone. A source on an unmounted or unplugged volume is indistinguishable from a deleted one and is swept — remount it before running `clear orphans`. `clear orphans` is a separate choice — `clear all` does not run it.
+`clear orphans` walks `~/.csp/index/` and removes two kinds of entries: those whose recorded local source path no longer exists (for example, a repo you deleted or moved), and those stored under a cache key csp no longer computes for their source, reported as "stale key" (for example, entries left behind when an upgrade changed how symlinked paths or git URLs are keyed; the source is re-indexed under its new key, and the old copy is never read again). The stale-key check never removes the entry under a source's current key, and it keeps any entry whose key it can't recompute with certainty: one written in the current index format before csp recorded its key inputs, one written by a newer csp, or one whose source can't be resolved right now. An index built from a git URL is never treated as gone, only as stale-keyed, and a source that merely cannot be read right now (for example, a permission error) is left alone. A source on an unmounted or unplugged volume is indistinguishable from a deleted one and is swept — remount it before running `clear orphans`. `clear orphans` is a separate choice — `clear all` does not run it.
 
 Explicit index paths written with `csp index -o <path>` are not part of the auto-cache, so `clear` never touches them — delete those directories yourself.
 

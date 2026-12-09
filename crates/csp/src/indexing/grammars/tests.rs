@@ -9,6 +9,7 @@ fn entry(missing_grammar: Option<&str>) -> FileManifestEntry {
         start: 0,
         count: 0,
         missing_grammar: missing_grammar.map(str::to_string),
+        chars: None,
     }
 }
 

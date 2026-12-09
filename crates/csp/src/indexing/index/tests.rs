@@ -448,51 +448,7 @@ fn from_git_clones_and_builds() {
 }
 
 #[test]
-fn compute_file_sizes_skips_paths_that_escape_root() {
-    let outer = tempdir().unwrap();
-    let root = outer.path().join("repo");
-    std::fs::create_dir(&root).unwrap();
-    std::fs::write(root.join("inside.ts"), "abc").unwrap();
-    std::fs::write(outer.path().join("secret.txt"), "top secret").unwrap();
-    let abs = root.join("inside.ts").to_string_lossy().into_owned();
-
-    let chunks = vec![
-        make_chunk("inside.ts", 1, 1, None, "abc"),
-        make_chunk("../secret.txt", 1, 1, None, "x"),
-        make_chunk(&abs, 1, 1, None, "x"),
-    ];
-    let sizes = compute_file_sizes(&root, &chunks);
-
-    assert_eq!(sizes.get("inside.ts"), Some(&3));
-    assert!(!sizes.contains_key("../secret.txt"));
-    assert!(!sizes.contains_key(abs.as_str()));
-}
-
-#[cfg(unix)]
-#[test]
-fn compute_file_sizes_skips_symlinks_and_non_regular_files() {
-    let outer = tempdir().unwrap();
-    let root = outer.path().join("repo");
-    std::fs::create_dir(&root).unwrap();
-    std::fs::write(root.join("real.ts"), "abcd").unwrap();
-    std::fs::write(outer.path().join("secret.txt"), "top secret").unwrap();
-    std::os::unix::fs::symlink(outer.path().join("secret.txt"), root.join("link.ts")).unwrap();
-    std::fs::create_dir(root.join("dir.ts")).unwrap();
-
-    let chunks = vec![
-        make_chunk("real.ts", 1, 1, None, "abcd"),
-        make_chunk("link.ts", 1, 1, None, "x"),
-        make_chunk("dir.ts", 1, 1, None, "x"),
-    ];
-    let sizes = compute_file_sizes(&root, &chunks);
-
-    assert_eq!(sizes.get("real.ts"), Some(&4));
-    assert!(!sizes.contains_key("link.ts"));
-    assert!(!sizes.contains_key("dir.ts"));
-}
-
-#[test]
-fn from_path_reads_file_sizes_lazily() {
+fn from_path_records_file_sizes() {
     let dir = tempdir().unwrap();
     std::fs::write(dir.path().join("sample.ts"), "export const x = 1\n").unwrap();
 
@@ -504,21 +460,82 @@ fn from_path_reads_file_sizes_lazily() {
     // `file_chars` at telemetry time.
     assert_eq!(idx.chunks[0].file_path, "sample.ts");
     assert_eq!(idx.file_sizes.get(&idx.chunks[0].file_path), Some(19));
+    assert_eq!(idx.files["sample.ts"].chars, Some(19));
 }
 
+/// #93: sizes are persisted with the index, so they survive save/load even
+/// once the source is gone, and describe the indexed content rather than the
+/// file as it is now.
 #[test]
-fn load_from_disk_has_no_file_sizes_when_source_is_gone() {
+fn load_from_disk_keeps_the_indexed_file_sizes() {
+    let source = tempdir().unwrap();
+    std::fs::write(source.path().join("sample.ts"), "export const x = 1\n").unwrap();
+    std::fs::write(source.path().join("other.ts"), "export const y = 22\n").unwrap();
+    let idx = CspIndex::from_path(source.path(), &LoadOptions::default()).unwrap();
+    let cache = tempdir().unwrap();
+    idx.save(cache.path(), None).unwrap();
+    // Edited after indexing: the loaded index still reports the indexed size.
+    std::fs::write(source.path().join("sample.ts"), "x".repeat(500)).unwrap();
+
+    let loaded = CspIndex::load_from_disk(cache.path()).unwrap();
+    assert_eq!(loaded.file_sizes.get("sample.ts"), Some(19));
+
+    std::fs::remove_dir_all(source.path()).unwrap();
+    let loaded = CspIndex::load_from_disk(cache.path()).unwrap();
+    assert_eq!(loaded.file_sizes.get("sample.ts"), Some(19));
+    assert_eq!(loaded.file_sizes.get("other.ts"), Some(20));
+}
+
+/// A schema-5 index written before sizes were persisted (a dev build since
+/// #208) still loads; its files simply have no size (`file_chars` 0).
+#[test]
+fn load_from_disk_accepts_a_manifest_without_file_sizes() {
     let source = tempdir().unwrap();
     std::fs::write(source.path().join("sample.ts"), "export const x = 1\n").unwrap();
     let idx = CspIndex::from_path(source.path(), &LoadOptions::default()).unwrap();
     let cache = tempdir().unwrap();
     idx.save(cache.path(), None).unwrap();
-    std::fs::remove_dir_all(source.path()).unwrap();
+    let manifest_path = cache.path().join("manifest.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&manifest_path).unwrap()).unwrap();
+    for entry in manifest["files"].as_object_mut().unwrap().values_mut() {
+        entry.as_object_mut().unwrap().remove("chars");
+    }
+    std::fs::write(&manifest_path, manifest.to_string()).unwrap();
 
     let loaded = CspIndex::load_from_disk(cache.path()).unwrap();
-
+    assert_eq!(loaded.chunks.len(), idx.chunks.len());
     assert!(!loaded.file_sizes.is_available());
     assert_eq!(loaded.file_sizes.get("sample.ts"), None);
+}
+
+/// #93: a partial reindex records the changed file's new size, keeps the
+/// unchanged file's, and drops the removed file's.
+#[test]
+fn from_path_incremental_refreshes_file_sizes() {
+    let source = tempdir().unwrap();
+    std::fs::write(source.path().join("kept.ts"), "export const k = 1\n").unwrap();
+    std::fs::write(source.path().join("edited.ts"), "export const e = 1\n").unwrap();
+    std::fs::write(source.path().join("removed.ts"), "export const r = 1\n").unwrap();
+    let index_dir = tempdir().unwrap();
+    CspIndex::from_path(source.path(), &LoadOptions::default())
+        .unwrap()
+        .save(index_dir.path(), None)
+        .unwrap();
+    std::fs::write(
+        source.path().join("edited.ts"),
+        "export const edited = 12345\n",
+    )
+    .unwrap();
+    std::fs::remove_file(source.path().join("removed.ts")).unwrap();
+
+    let idx =
+        CspIndex::from_path_incremental(source.path(), &LoadOptions::default(), index_dir.path())
+            .unwrap();
+    assert_eq!(idx.file_sizes.get("kept.ts"), Some(19));
+    assert_eq!(idx.file_sizes.get("edited.ts"), Some(28));
+    assert_eq!(idx.file_sizes.get("removed.ts"), None);
+    assert!(!idx.files.contains_key("removed.ts"));
 }
 
 #[test]
@@ -542,3 +559,46 @@ mod layout;
 mod merge;
 mod model_kind;
 mod retriever;
+
+/// #93: a git index reloaded from the cache (its source is a URL, with nothing
+/// on disk to read) reports the sizes captured from the clone.
+#[test]
+fn git_index_reloaded_from_cache_keeps_file_sizes() {
+    use crate::indexing::index::{load_or_build_index, LoadOrBuildOptions};
+    let repo = tempdir().unwrap();
+    let run = |args: &[&str]| {
+        Command::new("git")
+            .args(args)
+            .current_dir(repo.path())
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .output()
+            .ok()
+    };
+    let Some(output) = run(&["init", "-q"]) else {
+        return; // git unavailable — skip rather than fail.
+    };
+    if !output.status.success() {
+        return;
+    }
+    run(&["config", "user.email", "test@example.com"]);
+    run(&["config", "user.name", "Test"]);
+    run(&["config", "commit.gpgsign", "false"]);
+    std::fs::write(repo.path().join("a.ts"), "export const x = 1\n").unwrap();
+    run(&["add", "."]);
+    run(&["commit", "-q", "-m", "initial"]);
+
+    let home = tempdir().unwrap();
+    let url = format!("file://{}", repo.path().display());
+    let opts = LoadOrBuildOptions {
+        base_dir: Some(home.path().join(".csp")),
+        ..Default::default()
+    };
+    let built = load_or_build_index(&url, &opts).unwrap();
+    assert_eq!(built.file_sizes.get("a.ts"), Some(19));
+    // The source is gone too, so a hit can't read anything off disk.
+    std::fs::remove_dir_all(repo.path()).unwrap();
+
+    let reloaded = load_or_build_index(&url, &opts).unwrap();
+    assert_eq!(reloaded.root.as_deref(), Some(url.as_str()));
+    assert_eq!(reloaded.file_sizes.get("a.ts"), Some(19));
+}

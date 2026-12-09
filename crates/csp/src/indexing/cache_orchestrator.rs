@@ -16,10 +16,11 @@ use crate::indexing::files::get_extensions;
 use crate::indexing::files::get_max_file_bytes;
 use crate::indexing::grammars::{chunker_fingerprint, files_to_rechunk, grammar_available_offline};
 use crate::indexing::index::{
-    content_or_default, ensure_dir, parse_manifest, read_chunks, CspIndex, IndexManifest,
-    LoadOptions, INDEX_SCHEMA_VERSION,
+    content_or_default, ensure_dir, parse_manifest, read_chunks, CacheKeyInputs, CspIndex,
+    IndexManifest, LoadOptions, INDEX_SCHEMA_VERSION,
 };
 use crate::indexing::lexical::{load_retriever, LexicalIndex, Retriever};
+use crate::indexing::source::source_key;
 use crate::indexing::types::PreviousIndex;
 use crate::types::ContentType;
 use crate::utils::is_git_url;
@@ -145,7 +146,16 @@ pub fn load_or_build_index(source: &str, options: &LoadOrBuildOptions) -> Result
             expected_model.to_string(),
         )?
     };
-    index.save(&cache_dir, source_hash.as_deref())?;
+    // Record the ref the entry is keyed with, so `clear_orphan_indexes` can
+    // recompute the key and tell a current entry from a stale one (#209).
+    index.save_with_cache_key(
+        &cache_dir,
+        source_hash.as_deref(),
+        Some(CacheKeyInputs {
+            source: source_key(source),
+            git_ref: options.git_ref.clone(),
+        }),
+    )?;
     Ok(index)
 }
 

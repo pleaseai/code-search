@@ -1,47 +1,24 @@
 //! Per-file character counts feeding the `file_chars` side of token-savings
 //! telemetry (`crate::stats`).
 //!
-//! Deliberate divergence from upstream semble, which recomputes every indexed
-//! file's size eagerly in `SembleIndex.__init__`: a local source root is read
-//! lazily, per result, with a memo — only the handful of files a query actually
-//! returns is touched. Git sources still capture eagerly, at clone time.
+//! The indexer records each file's UTF-16 length in the per-file manifest
+//! (`FileManifestEntry::chars`, persisted in `manifest.json`), so sizes always
+//! describe the indexed content and need no I/O at search time — also for a
+//! git index reloaded from cache or a local source that has since moved
+//! (#93). Upstream semble recomputes them eagerly from the source tree in
+//! `SembleIndex.__init__`.
 
 use std::collections::HashMap;
-use std::io::Read as _;
-use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
-use crate::indexing::files::get_max_file_bytes;
+use crate::indexing::types::FileManifest;
 
-/// UTF-16 character counts per repo-relative file path, resolved eagerly
-/// (captured) or lazily (read from a local root on demand).
-#[derive(Debug, Default)]
+/// UTF-16 character counts per repo-relative file path, captured at build time.
+#[derive(Debug, Default, Clone)]
 pub struct FileSizes {
-    /// Sizes captured while the source tree was on disk (git clones: the temp
-    /// checkout is gone by search time).
     captured: HashMap<String, u64>,
-    /// Local source root read on demand for paths not in `captured`.
-    lazy_root: Option<PathBuf>,
-    /// Memo of lazily resolved sizes, negatives included — a path that cannot
-    /// be read must not re-pay the syscalls (and, for a file the indexer
-    /// accepted, a full read) on every later query. `Mutex` because `CspIndex`
-    /// is shared as `Arc<CspIndex>` across MCP calls.
-    memo: Mutex<HashMap<String, Option<u64>>>,
     /// A merged index's parts: `"{label}/{path}"` resolves through the sizes of
     /// the part labelled `label` (see `CspIndex::merge`).
     parts: Vec<(String, FileSizes)>,
-}
-
-/// Manual because of the `Mutex` memo: the clone starts from a snapshot of it.
-impl Clone for FileSizes {
-    fn clone(&self) -> Self {
-        Self {
-            captured: self.captured.clone(),
-            lazy_root: self.lazy_root.clone(),
-            memo: Mutex::new(self.lock_memo().clone()),
-            parts: self.parts.clone(),
-        }
-    }
 }
 
 impl FileSizes {
@@ -50,7 +27,7 @@ impl FileSizes {
         Self::default()
     }
 
-    /// Sizes already read off a source tree that is no longer available.
+    /// Sizes keyed by repo-relative path.
     pub fn captured(sizes: HashMap<String, u64>) -> Self {
         Self {
             captured: sizes,
@@ -58,21 +35,21 @@ impl FileSizes {
         }
     }
 
-    /// Sizes read on demand from a still-present local source root. The root
-    /// is canonicalized once here so each lookup's containment check is a plain
-    /// prefix comparison; a root that cannot be canonicalized is kept as-is and
-    /// every lookup then fails containment, which is the safe outcome.
-    pub fn lazy(root: PathBuf) -> Self {
-        let root = root.canonicalize().unwrap_or(root);
-        Self {
-            lazy_root: Some(root),
-            ..Self::default()
-        }
+    /// The sizes a file manifest records. A file whose entry has none (an
+    /// index written before sizes were persisted) has no size, so it
+    /// contributes 0 `file_chars`.
+    pub fn from_manifest(files: &FileManifest) -> Self {
+        Self::captured(
+            files
+                .iter()
+                .filter_map(|(path, entry)| entry.chars.map(|chars| (path.clone(), chars)))
+                .collect(),
+        )
     }
 
     /// Sizes of a merged index: `"{label}/{path}"` is looked up as `path` in
-    /// the part labelled `label`. Upstream copies each part's eager size map
-    /// under the label prefix; delegating keeps each part's lazy reads lazy.
+    /// the part labelled `label`, like upstream copies each part's size map
+    /// under the label prefix.
     pub fn merged(parts: Vec<(String, FileSizes)>) -> Self {
         Self {
             parts,
@@ -80,228 +57,37 @@ impl FileSizes {
         }
     }
 
-    /// Character count for `file_path`: captured → merged parts (`"{label}/{path}"`
-    /// delegated to the part labelled `label`) → memo → read from the lazy
-    /// root. `None` when unavailable or unreadable; both outcomes are memoized,
-    /// so an unreadable path costs one read attempt per index, not one per
-    /// query. The memo lock is released across the read so concurrent lookups
-    /// of different files don't serialize.
+    /// Character count for `file_path`: captured, else the merged part
+    /// labelled by its first segment. `None` when unknown.
     pub fn get(&self, file_path: &str) -> Option<u64> {
         if let Some(size) = self.captured.get(file_path) {
             return Some(*size);
         }
-        if !self.parts.is_empty() {
-            return self.parts.iter().find_map(|(label, sizes)| {
-                let path = file_path.strip_prefix(label.as_str())?.strip_prefix('/')?;
-                sizes.get(path)
-            });
-        }
-        let root = self.lazy_root.as_deref()?;
-        if let Some(size) = self.lock_memo().get(file_path) {
-            return *size;
-        }
-        let size = read_file_chars(root, file_path);
-        self.lock_memo().insert(file_path.to_string(), size);
-        size
-    }
-
-    /// `true` when sizes can be produced at all. Prefer this over inspecting
-    /// the map: a lazy root reports available before anything has been read.
-    pub fn is_available(&self) -> bool {
-        !self.captured.is_empty()
-            || self.lazy_root.is_some()
-            || self.parts.iter().any(|(_, sizes)| sizes.is_available())
-    }
-
-    fn lock_memo(&self) -> std::sync::MutexGuard<'_, HashMap<String, Option<u64>>> {
-        self.memo.lock().unwrap_or_else(|e| e.into_inner())
-    }
-}
-
-/// UTF-16 character count of the repo-relative `file_path` under `root`, or
-/// `None` when it cannot be read. `root` must already be canonical (see
-/// [`FileSizes::lazy`]); the containment check below is a prefix comparison
-/// against it. UTF-16 keeps it consistent with `stats::save_search_stats`'s
-/// snippet accounting.
-///
-/// Chunk paths are repo-relative by construction; a path that is absolute or
-/// escapes `root` via `..` can only come from a tampered on-disk index, so it is
-/// skipped rather than resolved (path traversal guard — a deliberate addition
-/// over upstream, which joins the path unchecked). Only regular files are read:
-/// the file walker never follows symlinks, and a path that has since become a
-/// symlink, FIFO, or device must not be able to redirect or stall the read.
-///
-/// The read is bounded by [`get_max_file_bytes`], the same ceiling
-/// `create_index_from_path` applies — lazily, this runs inside a live search,
-/// so a file that has grown past the indexing limit since it was chunked must
-/// not be slurped whole on the query path. Decoding is lossy, matching the
-/// indexer (`String::from_utf8_lossy`) and upstream `read_file_text`'s
-/// `errors="replace"`: a file with invalid UTF-8 still gets indexed, so it must
-/// still be sized instead of silently contributing 0 `file_chars`.
-pub(crate) fn read_file_chars(root: &Path, file_path: &str) -> Option<u64> {
-    let rel = Path::new(file_path);
-    if !is_safe_relative_path(rel) {
-        return None;
-    }
-    let full = root.join(rel);
-    // Reject a symlink at the leaf (the walker never indexes one) and, via
-    // canonicalization, a symlinked intermediate directory that would resolve
-    // the read outside `root`.
-    if std::fs::symlink_metadata(&full).ok()?.is_symlink() {
-        return None;
-    }
-    let canonical = full.canonicalize().ok()?;
-    if !canonical.starts_with(root) {
-        return None;
-    }
-    // Reject a non-regular file *before* opening it: `open(2)` on a FIFO
-    // blocks until a writer shows up, which would stall the search path, and
-    // opening a device node can have side effects. The fstat below re-checks
-    // the opened handle so the regular-file and size checks apply to what is
-    // actually read, and the read itself is capped.
-    if !std::fs::symlink_metadata(&canonical).ok()?.is_file() {
-        return None;
-    }
-    // Residual race: `canonicalize` and `File::open` are separate path walks,
-    // so a writer swapping a parent directory for a symlink in between can make
-    // the open follow it to a regular file outside `root`. Closing that needs a
-    // descriptor-relative no-follow walk (`openat` + `O_NOFOLLOW` per component),
-    // which `std` does not expose portably. The exposure is a UTF-16 length of
-    // that file written to the user's own `savings.jsonl`, never its content, by
-    // a local writer who already controls the indexed tree.
-    let file = std::fs::File::open(&canonical).ok()?;
-    let meta = file.metadata().ok()?;
-    let max_file_bytes = get_max_file_bytes();
-    if !meta.is_file() || meta.len() > max_file_bytes {
-        return None;
-    }
-    let mut bytes = Vec::with_capacity(meta.len() as usize);
-    file.take(max_file_bytes.saturating_add(1))
-        .read_to_end(&mut bytes)
-        .ok()?;
-    if bytes.len() as u64 > max_file_bytes {
-        return None;
-    }
-    Some(String::from_utf8_lossy(&bytes).encode_utf16().count() as u64)
-}
-
-/// `true` when `path` is relative and contains no `..` or root component, so
-/// joining it onto an index root cannot resolve outside that root.
-fn is_safe_relative_path(path: &Path) -> bool {
-    use std::path::Component;
-    !path.is_absolute()
-        && !path.components().any(|c| {
-            matches!(
-                c,
-                Component::ParentDir | Component::RootDir | Component::Prefix(_)
-            )
+        self.parts.iter().find_map(|(label, sizes)| {
+            let path = file_path.strip_prefix(label.as_str())?.strip_prefix('/')?;
+            sizes.get(path)
         })
+    }
+
+    /// `true` when any size is known.
+    pub fn is_available(&self) -> bool {
+        !self.captured.is_empty() || self.parts.iter().any(|(_, sizes)| sizes.is_available())
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tempfile::tempdir;
+    use crate::indexing::types::FileManifestEntry;
 
-    #[test]
-    fn lazy_reads_and_memoizes_regular_files() {
-        let root = tempdir().unwrap();
-        std::fs::write(root.path().join("a.ts"), "abcd").unwrap();
-        let sizes = FileSizes::lazy(root.path().to_path_buf());
-
-        assert!(sizes.is_available());
-        assert_eq!(sizes.get("a.ts"), Some(4));
-        // Memoized: the value survives the file going away.
-        std::fs::remove_file(root.path().join("a.ts")).unwrap();
-        assert_eq!(sizes.get("a.ts"), Some(4));
-    }
-
-    #[test]
-    fn lazy_returns_none_for_unreadable_paths() {
-        let outer = tempdir().unwrap();
-        let root = outer.path().join("repo");
-        std::fs::create_dir(&root).unwrap();
-        std::fs::write(outer.path().join("secret.txt"), "top secret").unwrap();
-        std::fs::write(root.join("real.ts"), "abcd").unwrap();
-        std::fs::create_dir(root.join("dir.ts")).unwrap();
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(outer.path().join("secret.txt"), root.join("link.ts")).unwrap();
-        let abs = root.join("real.ts").to_string_lossy().into_owned();
-        let sizes = FileSizes::lazy(root.clone());
-
-        assert_eq!(sizes.get("../secret.txt"), None);
-        assert_eq!(sizes.get(&abs), None);
-        assert_eq!(sizes.get("missing.ts"), None);
-        assert_eq!(sizes.get("dir.ts"), None);
-        #[cfg(unix)]
-        assert_eq!(sizes.get("link.ts"), None);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn lazy_rejects_symlinked_intermediate_directory() {
-        let outer = tempdir().unwrap();
-        let root = outer.path().join("repo");
-        std::fs::create_dir(&root).unwrap();
-        let outside = outer.path().join("outside");
-        std::fs::create_dir(&outside).unwrap();
-        std::fs::write(outside.join("leak.ts"), "top secret").unwrap();
-        // `repo/vendor` -> `../outside`: the leaf is a regular file, but the
-        // path only reaches it through a symlinked directory.
-        std::os::unix::fs::symlink(&outside, root.join("vendor")).unwrap();
-
-        let sizes = FileSizes::lazy(root);
-        assert_eq!(sizes.get("vendor/leak.ts"), None);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn lazy_rejects_fifo_without_blocking() {
-        let root = tempdir().unwrap();
-        let fifo = root.path().join("pipe.ts");
-        let status = std::process::Command::new("mkfifo")
-            .arg(&fifo)
-            .status()
-            .unwrap();
-        assert!(status.success());
-
-        // A FIFO with no writer would block `File::open` forever; the
-        // pre-open regular-file check must skip it instead.
-        let sizes = FileSizes::lazy(root.path().to_path_buf());
-        assert_eq!(sizes.get("pipe.ts"), None);
-    }
-
-    #[test]
-    fn lazy_memoizes_misses_so_they_are_read_once() {
-        let root = tempdir().unwrap();
-        let sizes = FileSizes::lazy(root.path().to_path_buf());
-
-        assert_eq!(sizes.get("later.ts"), None);
-        // The miss is cached: a file appearing afterwards does not resurrect it,
-        // which is what proves no second read was attempted.
-        std::fs::write(root.path().join("later.ts"), "abcd").unwrap();
-        assert_eq!(sizes.get("later.ts"), None);
-    }
-
-    #[test]
-    fn lazy_sizes_non_utf8_files_lossily_like_the_indexer() {
-        let root = tempdir().unwrap();
-        // Latin-1 byte: `create_index_from_path` decodes it lossily and indexes
-        // the file, so sizing must not reject it.
-        std::fs::write(root.path().join("legacy.js"), b"ab\xffcd").unwrap();
-        let sizes = FileSizes::lazy(root.path().to_path_buf());
-
-        assert_eq!(sizes.get("legacy.js"), Some(5));
-    }
-
-    #[test]
-    fn lazy_skips_files_larger_than_the_indexing_ceiling() {
-        let root = tempdir().unwrap();
-        let big = vec![b'a'; get_max_file_bytes() as usize + 1];
-        std::fs::write(root.path().join("grown.ts"), &big).unwrap();
-        let sizes = FileSizes::lazy(root.path().to_path_buf());
-
-        assert_eq!(sizes.get("grown.ts"), None);
+    fn entry(chars: Option<u64>) -> FileManifestEntry {
+        FileManifestEntry {
+            hash: "h".to_string(),
+            start: 0,
+            count: 1,
+            missing_grammar: None,
+            chars,
+        }
     }
 
     #[test]
@@ -311,6 +97,31 @@ mod tests {
         assert!(sizes.is_available());
         assert_eq!(sizes.get("a.ts"), Some(7));
         assert_eq!(sizes.get("b.ts"), None);
+    }
+
+    #[test]
+    fn from_manifest_skips_entries_without_a_size() {
+        let files: FileManifest = [
+            ("a.ts".to_string(), entry(Some(7))),
+            ("old.ts".to_string(), entry(None)),
+        ]
+        .into_iter()
+        .collect();
+        let sizes = FileSizes::from_manifest(&files);
+
+        assert_eq!(sizes.get("a.ts"), Some(7));
+        assert_eq!(sizes.get("old.ts"), None);
+    }
+
+    #[test]
+    fn merged_resolves_label_prefixed_paths() {
+        let part = FileSizes::captured([("a.ts".to_string(), 3u64)].into_iter().collect());
+        let sizes = FileSizes::merged(vec![("repo".to_string(), part)]);
+
+        assert!(sizes.is_available());
+        assert_eq!(sizes.get("repo/a.ts"), Some(3));
+        assert_eq!(sizes.get("a.ts"), None);
+        assert_eq!(sizes.get("other/a.ts"), None);
     }
 
     #[test]

@@ -35,6 +35,7 @@ impl LoadOrBuild for GrammarSeam {
             start: 0,
             count: 0,
             missing_grammar: Some("fakelang".to_string()),
+            chars: None,
         };
         let files: FileManifest = [("a.ts".to_string(), entry)].into_iter().collect();
         Ok(CspIndex::new(CspIndexState {
