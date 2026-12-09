@@ -176,12 +176,19 @@ Every request must carry `Authorization: Bearer <token>`; anything else gets `40
 To rotate the token without restarting the server (which would drop the warm model and index cache), keep the token in a file and point `CSP_MCP_TOKEN_FILE` at it instead of setting `CSP_MCP_TOKEN`. Setting both is an error. The server reads the file at startup, where a missing or empty file is an error, and re-reads it whenever the file changes (it checks on each request, so no signal or restart is needed). Write the new token to a temporary file next to the old one and rename it into place, so the server never reads a half-written file:
 
 ```bash
-umask 077 && mkdir -p ~/.csp
-openssl rand -hex 32 > ~/.csp/mcp-token
+mkdir -p ~/.csp
+# New files only, so umask makes them private (redirecting into an existing file keeps its mode).
+rm -f ~/.csp/mcp-token && (umask 077 && openssl rand -hex 32 > ~/.csp/mcp-token)
+unset CSP_MCP_TOKEN   # setting both variables is an error
 CSP_MCP_TOKEN_FILE=~/.csp/mcp-token csp mcp --http
 
-# Rotate: write a new file, then rename it over the old one.
-openssl rand -hex 32 > ~/.csp/mcp-token.new && mv ~/.csp/mcp-token.new ~/.csp/mcp-token
+# Register clients with the token read from the file:
+claude mcp add --transport http csp http://127.0.0.1:8000/mcp \
+  --header "Authorization: Bearer $(cat ~/.csp/mcp-token)"
+
+# Rotate: write a new private file, then rename it over the old one.
+rm -f ~/.csp/mcp-token.new && (umask 077 && openssl rand -hex 32 > ~/.csp/mcp-token.new) \
+  && mv ~/.csp/mcp-token.new ~/.csp/mcp-token
 ```
 
 There is no overlap window: from the next request on, the old token gets `401`, so update the clients' `Authorization` header right after rotating. If a re-read fails or finds the file empty, the server logs a warning and keeps the last good token.

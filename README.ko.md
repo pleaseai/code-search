@@ -380,12 +380,19 @@ claude mcp add --transport http csp http://127.0.0.1:8000/mcp \
 서버를 재시작하지 않고 토큰을 바꾸려면(재시작하면 메모리에 올라간 모델과 인덱스 캐시를 잃습니다) 토큰을 파일에 넣고, `CSP_MCP_TOKEN` 대신 `CSP_MCP_TOKEN_FILE`에 그 파일 경로를 지정하세요. 두 변수를 함께 설정하면 오류입니다. 서버는 시작할 때 파일을 읽고(파일이 없거나 비어 있으면 오류), 이후에는 요청이 올 때마다 파일이 바뀌었는지 확인해 다시 읽습니다. 시그널을 보내거나 재시작할 필요가 없습니다. 서버가 반쯤 쓰인 파일을 읽지 않도록, 새 토큰은 같은 디렉터리의 임시 파일에 먼저 쓴 다음 원래 파일 이름으로 rename 하세요.
 
 ```bash
-umask 077 && mkdir -p ~/.csp
-openssl rand -hex 32 > ~/.csp/mcp-token
+mkdir -p ~/.csp
+# umask는 새로 만드는 파일에만 적용되므로(기존 파일에 리다이렉트하면 권한이 그대로) 먼저 지웁니다.
+rm -f ~/.csp/mcp-token && (umask 077 && openssl rand -hex 32 > ~/.csp/mcp-token)
+unset CSP_MCP_TOKEN   # 두 변수를 함께 설정하면 오류
 CSP_MCP_TOKEN_FILE=~/.csp/mcp-token csp mcp --http
 
-# 교체: 새 파일을 쓴 뒤 기존 파일 위로 rename
-openssl rand -hex 32 > ~/.csp/mcp-token.new && mv ~/.csp/mcp-token.new ~/.csp/mcp-token
+# 클라이언트 등록: 토큰은 파일에서 읽어 넘깁니다.
+claude mcp add --transport http csp http://127.0.0.1:8000/mcp \
+  --header "Authorization: Bearer $(cat ~/.csp/mcp-token)"
+
+# 교체: 권한이 제한된 새 파일을 쓴 뒤 기존 파일 위로 rename
+rm -f ~/.csp/mcp-token.new && (umask 077 && openssl rand -hex 32 > ~/.csp/mcp-token.new) \
+  && mv ~/.csp/mcp-token.new ~/.csp/mcp-token
 ```
 
 이전 토큰과 새 토큰을 함께 받아 주는 유예 기간은 없습니다. 교체 직후 요청부터 이전 토큰은 `401`을 받으므로, 교체하자마자 클라이언트의 `Authorization` 헤더도 바꿔 주세요. 파일을 다시 읽다가 실패하거나 파일이 비어 있으면, 서버는 경고를 남기고 마지막으로 읽은 정상 토큰을 계속 씁니다.
