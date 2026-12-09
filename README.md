@@ -372,7 +372,7 @@ The server binds to `127.0.0.1` only and rejects requests whose `Host` header is
 
 ## Sub-agent setup
 
-Claude Code, Gemini CLI, Cursor, OpenCode, GitHub Copilot CLI, Kiro, Antigravity, Command Code, Pi, and Reasonix all support a dedicated `csp` search sub-agent. Run `csp init` once in your project root:
+Claude Code, Gemini CLI, Cursor, OpenCode, GitHub Copilot CLI, Kiro, Antigravity, Command Code, Pi, Reasonix, Grok Build, Qwen Code, and Kilo Code all support a dedicated `csp` search sub-agent. Run `csp init` once in your project root:
 
 ```bash
 csp init                      # Claude Code  → .claude/agents/csp-search.md
@@ -385,6 +385,9 @@ csp init --agent antigravity  # Antigravity  → .antigravity/agents/csp-search.
 csp init --agent commandcode  # Command Code → .commandcode/agents/csp-search.md
 csp init --agent pi           # Pi           → .pi/agents/csp-search.md
 csp init --agent reasonix     # Reasonix     → .reasonix/agents/csp-search.md
+csp init --agent grok         # Grok Build   → .grok/agents/csp-search.md
+csp init --agent qwen         # Qwen Code    → .qwen/agents/csp-search.md
+csp init --agent kilo         # Kilo Code    → .kilo/agents/csp-search.md
 ```
 
 If `csp` is not on `$PATH`, prefix the command with `bunx @pleaseai/csp`.
@@ -437,6 +440,9 @@ Without `--global`, the pointer goes into the project's `AGENTS.md`, plus `CLAUD
 | `kiro` | `~/.kiro/steering/csp.md` |
 | `commandcode` | `~/.commandcode/AGENTS.md` |
 | `reasonix` | `~/.config/reasonix/REASONIX.md` |
+| `grok` | `~/.grok/AGENTS.md` |
+| `qwen` | `~/.qwen/QWEN.md` |
+| `kilo` | `$XDG_CONFIG_HOME/kilo/AGENTS.md` (default `~/.config/kilo/AGENTS.md`) |
 
 Cursor, GitHub Copilot, and Pi have no user-level instructions file, so `--global --pointer` exits with an error for them. The file is created if it is missing; otherwise the block is appended, and running the command again leaves exactly one block. Text outside the markers is never changed. If the markers already hold something other than the pointer, csp warns and leaves the file alone. The pointer block itself needs no `--force`, but the command still refuses without `--force` when the skill files already exist, so add `--force` to add the pointer to an existing install. To remove it, delete the lines from `<!-- CSP_START -->` through `<!-- CSP_END -->`.
 

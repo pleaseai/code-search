@@ -122,7 +122,9 @@ impl Bm25Index {
                 .expect("positional ids are unique");
             order.push(chunk_id);
         }
-        index.set_doc_order(order);
+        index
+            .set_doc_order(order)
+            .expect("order lists every indexed document once");
         index
     }
 
@@ -198,17 +200,29 @@ impl Bm25Index {
     }
 
     /// Set the global chunk-list order that `get_scores` output is aligned to.
-    /// Ids not (or no longer) indexed simply score 0 at their position.
-    pub fn set_doc_order(&mut self, chunk_ids: Vec<String>) {
+    /// Errors (leaving the index unchanged) unless `chunk_ids` lists every
+    /// indexed document exactly once (upstream semble #284).
+    pub fn set_doc_order(&mut self, chunk_ids: Vec<String>) -> Result<(), String> {
+        let mut slots = Vec::with_capacity(chunk_ids.len());
+        let mut seen = HashSet::with_capacity(chunk_ids.len());
+        for chunk_id in &chunk_ids {
+            match self.ids.get(chunk_id) {
+                Some(&slot) if seen.insert(slot) => slots.push(slot),
+                _ => break,
+            }
+        }
+        if slots.len() != chunk_ids.len() || slots.len() != self.ids.len() {
+            return Err("Document order must list every indexed document exactly once".into());
+        }
+
         for position in self.order_positions.iter_mut() {
             *position = None;
         }
-        for (i, chunk_id) in chunk_ids.iter().enumerate() {
-            if let Some(&slot) = self.ids.get(chunk_id) {
-                self.order_positions[slot as usize] = Some(i);
-            }
+        for (i, slot) in slots.into_iter().enumerate() {
+            self.order_positions[slot as usize] = Some(i);
         }
         self.doc_order = chunk_ids;
+        Ok(())
     }
 
     /// The current document order (aligned with `get_scores` output).
@@ -347,7 +361,9 @@ impl Bm25Index {
                 .insert_document(&chunk_id, terms, length)
                 .map_err(|e| invalid(&e))?;
         }
-        index.set_doc_order(parsed.doc_order);
+        index
+            .set_doc_order(parsed.doc_order)
+            .map_err(|e| invalid(&e))?;
         Ok(index)
     }
 }

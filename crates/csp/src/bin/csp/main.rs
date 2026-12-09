@@ -45,9 +45,12 @@ enum Agent {
     Copilot,
     Cursor,
     Gemini,
+    Grok,
+    Kilo,
     Kiro,
     Opencode,
     Pi,
+    Qwen,
     Reasonix,
 }
 
