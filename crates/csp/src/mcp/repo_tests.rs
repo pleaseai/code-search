@@ -4,13 +4,18 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::Arc;
+use std::time::Instant;
 
+use serde_json::json;
+
+use super::cache::CACHE_MAX_SIZE;
 use super::*;
 use crate::indexing::dense::{make_stub_model, SelectableBasicBackend};
-use crate::indexing::index::CspIndexState;
+use crate::indexing::index::{CspIndex, CspIndexState};
 use crate::indexing::lexical::LexicalIndex;
 use crate::indexing::sparse::Bm25Index;
-use crate::types::Chunk;
+use crate::types::{Chunk, ContentType};
 
 const CODE: &[ContentType] = &[ContentType::Code];
 const API: &str = "/tmp/csp-repo-tests/api";
