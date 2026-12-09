@@ -539,5 +539,6 @@ fn from_path_incremental_builds_fully_without_a_seed() {
 }
 
 mod layout;
+mod merge;
 mod model_kind;
 mod retriever;

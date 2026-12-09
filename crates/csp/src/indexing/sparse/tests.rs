@@ -322,3 +322,47 @@ fn load_rejects_inconsistent_document_order() {
     let err = Bm25Index::load(dir.path()).unwrap_err();
     assert!(err.to_string().contains("document state"));
 }
+
+// --- merge (upstream #263 `BM25.merge`) ---
+
+#[test]
+fn merge_matches_single_corpus() {
+    // Port of upstream `test_merge_matches_single_corpus`: the merged index
+    // scores exactly like one built over every document with prefixed ids, so
+    // IDF and the average length span both parts.
+    let single = build_ids(&[
+        ("l/a", &["invoice", "client"]),
+        ("l/b", &["invoice", "endpoint"]),
+        ("r/c", &["config", "host"]),
+    ]);
+    let left = build_ids(&[
+        ("a", &["invoice", "client"]),
+        ("b", &["invoice", "endpoint"]),
+    ]);
+    let right = build_ids(&[("c", &["config", "host"])]);
+    let merged = Bm25Index::merge(&[("l", &left), ("r", &right)]).unwrap();
+
+    assert_eq!(merged.doc_order(), single.doc_order());
+    let q = query(&["invoice", "host"]);
+    assert_eq!(merged.get_scores(&q, None), single.get_scores(&q, None));
+    // "invoice" is in every left document, so it carries less IDF there alone
+    // than across the merged corpus.
+    let alone = left.get_scores(&query(&["invoice"]), None)[0];
+    assert!(merged.get_scores(&query(&["invoice"]), None)[0] > alone);
+}
+
+#[test]
+fn merge_orders_exactly_the_merged_documents() {
+    // The merged order lists every carried document once, so the strict
+    // `set_doc_order` accepts it and the corpus is the parts' union.
+    let left = build_ids(&[("a", &["x"]), ("b", &["y"])]);
+    let right = build_ids(&[("a", &["z"])]);
+    let merged = Bm25Index::merge(&[("l", &left), ("r", &right)]).unwrap();
+    assert_eq!(merged.corpus_size(), 3);
+    assert_eq!(merged.doc_order(), ["l/a", "l/b", "r/a"]);
+
+    // A document added but not yet ordered can't be placed: refused.
+    let mut pending = build_ids(&[("a", &["x"])]);
+    pending.add_document("b", &query(&["y"])).unwrap();
+    assert!(Bm25Index::merge(&[("p", &pending)]).is_err());
+}

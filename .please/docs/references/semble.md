@@ -83,7 +83,7 @@ The full ranking in `ranking::{boosting,penalties}` is now **wired** into `searc
 | `index/dense.py` | `csp/src/indexing/dense.rs` | ported (real + stub) | `Model` enum, `embed_chunks`, `SelectableBasicBackend` cosine |
 | `index/sparse.py` | `csp/src/indexing/sparse.rs` | ported (+ BM25 fallback) | `enrich_for_sparse` (stem ×3), selector→mask; keeps the id-keyed incremental `Bm25Index` (`bm25.json`) that upstream deleted in #341, as the offline fallback |
 | `model2vec.sparse.SparseStaticModel` (dependency) | `csp/src/indexing/shimmer.rs` | ported (encoder) | Shimmer document/query encoding over a CSR code matrix; hf-hub/local-dir loading, `CSP_SPARSE_MODEL_NAME`; parity-tested against model2vec 0.12.1 |
-| `index/sparse_index.py` | `csp/src/indexing/sparse_index.rs` | ported (no `merge`) | incremental inverted index of Shimmer weights (add/remove/strict `set_doc_order`), `sparse_index.bin` |
+| `index/sparse_index.py` | `csp/src/indexing/sparse_index.rs` | ported | incremental inverted index of Shimmer weights (add/remove/strict `set_doc_order`), `sparse_index.bin` |
 | — | `csp/src/indexing/lexical.rs` | new | `Retriever` / `LexicalIndex`: Shimmer by default, BM25 fallback with a warning (ADR-0006) |
 | `index/types.py` | `csp/src/indexing/types.rs` | adapted (hash, not mtime) | `FileManifestEntry {hash,start,count}`, `PreviousIndex::try_new` alignment checks, `make_chunk_id` |
 | `index/create.py` | `csp/src/indexing/create.rs` | ported (incremental) | build sparse + dense + chunks + `files` manifest from a path, reusing a `PreviousIndex`'s unchanged files |
@@ -220,8 +220,12 @@ its diagonal is each token's own code value.
   ids. `add_document` queues encoded weights, `remove_document` drops postings, and
   `set_doc_order(ids)` is **strict** (upstream raises): it rejects an order that does not list
   every live document exactly once, then rebuilds the postings in that order. `get_scores(query,
-  mask)` is the sparse dot product. Upstream's `merge` (used by its parallel build, #114) is not
-  ported.
+  mask)` is the sparse dot product. `merge(parts)` (upstream #263, used by `CspIndex::merge`)
+  concatenates the parts' postings under `"{label}/{chunk_id}"` ids; unlike upstream, which takes
+  the largest vocabulary, it refuses parts loaded with another model (the `Retriever::matches`
+  rule) and a repeated merged id. `Bm25Index::merge` is its
+  fallback counterpart (upstream's pre-#341 `BM25.merge`), and `LexicalIndex::merge` rejects a
+  Shimmer/BM25 mix.
 - **`lexical.rs`** — `Retriever::{Shimmer, Bm25}` and `LexicalIndex::{Shimmer(SparseIndex),
   Bm25(Bm25Index)}`. `load_retriever()` resolves the model name, loads it once, and on failure
   prints one `csp: could not load sparse model … Falling back to BM25` warning and returns
@@ -261,6 +265,16 @@ The public façade (parallels `SembleIndex`):
   `missingGrammar` (#94, ADR-0005 amendment); `INDEX_SCHEMA_VERSION = 4`; load rejects other
   versions and chunk/vector/sparse-order count mismatches, and loads the model the manifest
   names, failing when its kind differs from the manifest's `modelKind` — csp-only, #166). `from_path_with_retriever` is the seam tests use to pin a retriever.
+- `merge(Vec<(source, CspIndex)>)` (`index/merge.rs`, upstream #263) — one in-memory index over
+  several repos: sources normalized (git URL or any `scheme://` as-is, local path `~`-expanded and
+  resolved, without Windows' `\\?\` prefix) and
+  sorted; labels are basenames without `.git`, repeats `-2`, `-3`…; chunk paths become
+  `"{label}/{path}"`; dense rows stacked, sparse indexes merged into one corpus; `sources` maps
+  label → source (empty on an unmerged index). Rejects no parts, a different dense model (csp also
+  compares model kind and dimension, not just the id) or sparse retriever/model, and the same repo
+  twice. csp-only: the `files` manifest (incl. `missingGrammar`) is re-keyed and re-offset, and
+  `file_sizes` delegate per label so lazy local reads stay lazy; `save` refuses a merged index
+  (upstream never persists one).
 - `load_or_build_index` (`LoadOrBuildOptions`) — the cache-aware entry the CLI/MCP use: load from
   `~/.csp/index/<hash>` on a validated hit; on a miss for a local path, seed the rebuild with
   `load_previous_for_incremental` so unchanged files are reused (ADR-0005), then persist.
@@ -494,7 +508,7 @@ Clean two-layer split:
     rebuilt once the model is reachable).
 12. **Sparse index persistence** — upstream writes `index.npz` (NumPy); csp writes
     `sparse_index.bin`, a little-endian binary layout (magic `CSPSPIX\0`, version, vocab size,
-    doc ids, offsets, docs, weights) validated on load (ADR-0006). No `merge` (#114).
+    doc ids, offsets, docs, weights) validated on load (ADR-0006).
 
 ### 6.2 Open stubs & gaps (verify before claiming runtime parity)
 
@@ -530,6 +544,10 @@ Clean two-layer split:
 - **`.git/info/exclude` (#330, `aaeb5f6`) — ported** ([#143](https://github.com/pleaseai/code-search/issues/143)):
   `walk_files` applies the root repo's exclude file after the default dirs and before per-directory
   ignore files, including from a linked worktree. See §4.4.
+- **Multi-repo search (#263, `d6a7c2a`) — library ported** ([#114](https://github.com/pleaseai/code-search/issues/114)):
+  `CspIndex::merge` + `sources`, `SparseIndex::merge` / `Bm25Index::merge` (§4.7, §4.9). Not yet
+  ported: multiple CLI paths, the MCP `repo: str | list[str]` with a memoized merged entry, the
+  `repos` key in `format_results`, the SDK binding, and the agent-template guidance.
 
 ---
 

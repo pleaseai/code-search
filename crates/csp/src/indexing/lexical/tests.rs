@@ -132,3 +132,20 @@ fn search_works_through_the_bm25_fallback() {
     );
     assert_eq!(results[0].chunk.file_path, "auth.py");
 }
+
+#[test]
+fn merge_rejects_mixed_retrievers() {
+    let shimmer = Retriever::Shimmer {
+        model: identity_model(),
+        model_id: "csp-test/identity".to_string(),
+    }
+    .empty_index();
+    let bm25 = Retriever::Bm25.empty_index();
+    let err = LexicalIndex::merge(&[("a", &shimmer), ("b", &bm25)]).unwrap_err();
+    assert!(err.contains("same sparse retriever"), "{err}");
+    assert!(LexicalIndex::merge(&[("b", &bm25), ("a", &shimmer)]).is_err());
+    assert_eq!(
+        LexicalIndex::merge(&[("a", &shimmer)]).unwrap().kind(),
+        SHIMMER
+    );
+}

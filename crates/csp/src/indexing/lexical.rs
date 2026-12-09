@@ -148,6 +148,10 @@ pub fn retriever_for_manifest(kind: &str, model_id: Option<&str>) -> Result<Retr
     }
 }
 
+fn mixed_retrievers() -> String {
+    "Indexes to merge must use the same sparse retriever".into()
+}
+
 /// One document prepared by [`Retriever::encode_document`].
 #[derive(Debug, Clone)]
 pub enum LexicalDoc {
@@ -203,6 +207,40 @@ impl LexicalIndex {
         match self {
             LexicalIndex::Shimmer(index) => index.set_doc_order(chunk_ids),
             LexicalIndex::Bm25(index) => index.set_doc_order(chunk_ids),
+        }
+    }
+
+    /// Combine indexes of one retriever into a single corpus, prefixing every
+    /// chunk id with its part's label (see [`SparseIndex::merge`] and
+    /// [`Bm25Index::merge`]). Errors on no parts or a mix of retrievers: Shimmer
+    /// weights and BM25 term counts can't be scored together.
+    pub fn merge(parts: &[(&str, &LexicalIndex)]) -> Result<Self, String> {
+        let Some((_, first)) = parts.first() else {
+            return Err("No sparse indexes to merge".into());
+        };
+        match first {
+            LexicalIndex::Shimmer(_) => {
+                let shimmer = parts
+                    .iter()
+                    .map(|&(label, part)| match part {
+                        LexicalIndex::Shimmer(index) => Some((label, index)),
+                        LexicalIndex::Bm25(_) => None,
+                    })
+                    .collect::<Option<Vec<_>>>()
+                    .ok_or_else(mixed_retrievers)?;
+                SparseIndex::merge(&shimmer).map(LexicalIndex::Shimmer)
+            }
+            LexicalIndex::Bm25(_) => {
+                let bm25 = parts
+                    .iter()
+                    .map(|&(label, part)| match part {
+                        LexicalIndex::Bm25(index) => Some((label, index)),
+                        LexicalIndex::Shimmer(_) => None,
+                    })
+                    .collect::<Option<Vec<_>>>()
+                    .ok_or_else(mixed_retrievers)?;
+                Bm25Index::merge(&bm25).map(LexicalIndex::Bm25)
+            }
         }
     }
 

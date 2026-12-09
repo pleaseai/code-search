@@ -197,3 +197,69 @@ fn load_rejects_truncated_corrupt_or_foreign_files() {
     );
     assert!(SparseIndex::load(dir.path(), identity_model()).is_ok());
 }
+
+// --- merge (upstream `SparseIndex.merge`) ---
+
+fn encoded(model: &Arc<ShimmerModel>, docs: &[(&str, Vec<(u32, f32)>)]) -> SparseIndex {
+    let mut index = SparseIndex::new(model.clone());
+    for (id, weights) in docs {
+        index.add_encoded(id, weights.clone()).unwrap();
+    }
+    index
+        .set_doc_order(docs.iter().map(|(id, _)| id.to_string()).collect())
+        .unwrap();
+    index
+}
+
+#[test]
+fn merge_matches_single_corpus() {
+    // Port of upstream `test_merge_matches_single_corpus`.
+    let model = identity_model();
+    let single = encoded(
+        &model,
+        &[
+            ("l/a", vec![(0, 1.0), (1, 0.5)]),
+            ("l/b", vec![(0, 2.0)]),
+            ("r/c", vec![(2, 3.0), (0, 0.25)]),
+        ],
+    );
+    let left = encoded(
+        &model,
+        &[("a", vec![(0, 1.0), (1, 0.5)]), ("b", vec![(0, 2.0)])],
+    );
+    let right = encoded(&model, &[("c", vec![(2, 3.0), (0, 0.25)])]);
+    let merged = SparseIndex::merge(&[("l", &left), ("r", &right)]).unwrap();
+
+    assert_eq!(merged.doc_order(), single.doc_order());
+    let q = [(0, 1.0), (2, 0.5)];
+    assert_eq!(
+        merged.get_scores_encoded(&q, None),
+        single.get_scores_encoded(&q, None)
+    );
+}
+
+#[test]
+fn merge_rejects_unapplied_changes_other_models_and_repeated_ids() {
+    let model = identity_model();
+    let left = encoded(&model, &[("a", vec![(0, 1.0)])]);
+    let mut pending = encoded(&model, &[("b", vec![(1, 1.0)])]);
+    pending.add_encoded("c", vec![(2, 1.0)]).unwrap();
+    assert!(SparseIndex::merge(&[("l", &left), ("p", &pending)]).is_err());
+
+    // Same vocabulary, but a separately loaded model: its weights can't be
+    // scored with `left`'s.
+    let same_dim = encoded(&identity_model(), &[("b", vec![(1, 1.0)])]);
+    let err = SparseIndex::merge(&[("l", &left), ("s", &same_dim)]).unwrap_err();
+    assert!(err.contains("same sparse model"), "{err}");
+
+    // The same label twice would repeat "l/a".
+    let err = SparseIndex::merge(&[("l", &left), ("l", &left)]).unwrap_err();
+    assert!(err.contains("repeat a document id"), "{err}");
+
+    let wider = Arc::new(
+        ShimmerModel::from_csr(None, vec![0, 1, 2], vec![0, 1], vec![1.0; 2], 0.2, 0.4).unwrap(),
+    );
+    let other = SparseIndex::new(wider);
+    assert!(SparseIndex::merge(&[("l", &left), ("o", &other)]).is_err());
+    assert!(SparseIndex::merge(&[]).is_err());
+}
