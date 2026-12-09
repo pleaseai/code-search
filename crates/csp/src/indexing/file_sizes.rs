@@ -27,6 +27,9 @@ pub struct FileSizes {
     /// accepted, a full read) on every later query. `Mutex` because `CspIndex`
     /// is shared as `Arc<CspIndex>` across MCP calls.
     memo: Mutex<HashMap<String, Option<u64>>>,
+    /// A merged index's parts: `"{label}/{path}"` resolves through the sizes of
+    /// the part labelled `label` (see `CspIndex::merge`).
+    parts: Vec<(String, FileSizes)>,
 }
 
 impl FileSizes {
@@ -55,6 +58,16 @@ impl FileSizes {
         }
     }
 
+    /// Sizes of a merged index: `"{label}/{path}"` is looked up as `path` in
+    /// the part labelled `label`. Upstream copies each part's eager size map
+    /// under the label prefix; delegating keeps each part's lazy reads lazy.
+    pub fn merged(parts: Vec<(String, FileSizes)>) -> Self {
+        Self {
+            parts,
+            ..Self::default()
+        }
+    }
+
     /// Character count for `file_path`: captured → memo → read from the lazy
     /// root. `None` when unavailable or unreadable; both outcomes are memoized,
     /// so an unreadable path costs one read attempt per index, not one per
@@ -63,6 +76,12 @@ impl FileSizes {
     pub fn get(&self, file_path: &str) -> Option<u64> {
         if let Some(size) = self.captured.get(file_path) {
             return Some(*size);
+        }
+        if !self.parts.is_empty() {
+            return self.parts.iter().find_map(|(label, sizes)| {
+                let path = file_path.strip_prefix(label.as_str())?.strip_prefix('/')?;
+                sizes.get(path)
+            });
         }
         let root = self.lazy_root.as_deref()?;
         if let Some(size) = self.lock_memo().get(file_path) {
@@ -76,7 +95,9 @@ impl FileSizes {
     /// `true` when sizes can be produced at all. Prefer this over inspecting
     /// the map: a lazy root reports available before anything has been read.
     pub fn is_available(&self) -> bool {
-        !self.captured.is_empty() || self.lazy_root.is_some()
+        !self.captured.is_empty()
+            || self.lazy_root.is_some()
+            || self.parts.iter().any(|(_, sizes)| sizes.is_available())
     }
 
     fn lock_memo(&self) -> std::sync::MutexGuard<'_, HashMap<String, Option<u64>>> {

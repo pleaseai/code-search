@@ -178,6 +178,44 @@ impl SparseIndex {
         self.pending.clear();
     }
 
+    /// Combine indexes into one corpus, prefixing every chunk id with its
+    /// part's label (`"{label}/{chunk_id}"`). Port of upstream
+    /// `SparseIndex.merge`: each part's postings keep their weights, renumbered
+    /// past the documents of the parts before it, so the merged index scores
+    /// exactly like one built over all documents. Scored with the first part's
+    /// model. Errors on no parts, a part with unapplied changes, or parts over
+    /// different vocabularies (upstream takes the largest; csp refuses, since
+    /// only one sparse model can score the merged postings).
+    pub fn merge(parts: &[(&str, &SparseIndex)]) -> Result<Self, String> {
+        let Some((_, first)) = parts.first() else {
+            return Err("No sparse indexes to merge".into());
+        };
+        let vocab = first.vocab_size();
+        let mut doc_order = Vec::with_capacity(parts.iter().map(|(_, p)| p.num_docs()).sum());
+        let mut entries: Vec<(u32, u32, f32)> = Vec::new();
+        for (label, part) in parts {
+            if part.vocab_size() != vocab {
+                return Err("Sparse indexes to merge must share one vocabulary".into());
+            }
+            if !part.pending.is_empty() || part.positions.len() != part.doc_order.len() {
+                return Err("sparse index has unapplied changes; call set_doc_order first".into());
+            }
+            let start = doc_order.len() as u32;
+            for t in 0..vocab {
+                for p in part.offsets[t]..part.offsets[t + 1] {
+                    entries.push((t as u32, part.docs[p] + start, part.weights[p]));
+                }
+            }
+            doc_order.extend(part.doc_order.iter().map(|id| format!("{label}/{id}")));
+        }
+        // Stable, like upstream's argsort over the concatenated parts: within a
+        // token, postings stay in part order.
+        entries.sort_by_key(|&(t, _, _)| t);
+        let mut index = Self::new(first.model.clone());
+        index.replace(doc_order, vocab, entries);
+        Ok(index)
+    }
+
     /// The current document order (aligned with `get_scores` output).
     pub fn doc_order(&self) -> &[String] {
         &self.doc_order

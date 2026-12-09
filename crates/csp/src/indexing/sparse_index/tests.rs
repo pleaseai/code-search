@@ -197,3 +197,51 @@ fn load_rejects_truncated_corrupt_or_foreign_files() {
     );
     assert!(SparseIndex::load(dir.path(), identity_model()).is_ok());
 }
+
+// --- merge (upstream `SparseIndex.merge`) ---
+
+fn encoded(docs: &[(&str, Vec<(u32, f32)>)]) -> SparseIndex {
+    let mut index = SparseIndex::new(identity_model());
+    for (id, weights) in docs {
+        index.add_encoded(id, weights.clone()).unwrap();
+    }
+    index
+        .set_doc_order(docs.iter().map(|(id, _)| id.to_string()).collect())
+        .unwrap();
+    index
+}
+
+#[test]
+fn merge_matches_single_corpus() {
+    // Port of upstream `test_merge_matches_single_corpus`.
+    let single = encoded(&[
+        ("l/a", vec![(0, 1.0), (1, 0.5)]),
+        ("l/b", vec![(0, 2.0)]),
+        ("r/c", vec![(2, 3.0), (0, 0.25)]),
+    ]);
+    let left = encoded(&[("a", vec![(0, 1.0), (1, 0.5)]), ("b", vec![(0, 2.0)])]);
+    let right = encoded(&[("c", vec![(2, 3.0), (0, 0.25)])]);
+    let merged = SparseIndex::merge(&[("l", &left), ("r", &right)]).unwrap();
+
+    assert_eq!(merged.doc_order(), single.doc_order());
+    let q = [(0, 1.0), (2, 0.5)];
+    assert_eq!(
+        merged.get_scores_encoded(&q, None),
+        single.get_scores_encoded(&q, None)
+    );
+}
+
+#[test]
+fn merge_rejects_unapplied_changes_and_other_vocabularies() {
+    let left = encoded(&[("a", vec![(0, 1.0)])]);
+    let mut pending = encoded(&[("b", vec![(1, 1.0)])]);
+    pending.add_encoded("c", vec![(2, 1.0)]).unwrap();
+    assert!(SparseIndex::merge(&[("l", &left), ("p", &pending)]).is_err());
+
+    let wider = Arc::new(
+        ShimmerModel::from_csr(None, vec![0, 1, 2], vec![0, 1], vec![1.0; 2], 0.2, 0.4).unwrap(),
+    );
+    let other = SparseIndex::new(wider);
+    assert!(SparseIndex::merge(&[("l", &left), ("o", &other)]).is_err());
+    assert!(SparseIndex::merge(&[]).is_err());
+}

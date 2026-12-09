@@ -5,6 +5,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::process::Command;
 
+use indexmap::IndexMap;
+
 use crate::chunking::source::DESIRED_CHUNK_LENGTH_CHARS;
 use crate::indexing::cache::sha256_hex;
 use crate::indexing::cache_orchestrator::load_previous_for_incremental;
@@ -31,6 +33,7 @@ pub const DEFAULT_CONTENT: &[ContentType] = &[ContentType::Code];
 const DEFAULT_TOP_K: usize = 5;
 
 mod manifest;
+mod merge;
 mod model_kind;
 pub use manifest::{parse_manifest, IndexManifest};
 
@@ -85,6 +88,10 @@ pub struct CspIndex {
     /// (a git clone's temp checkout). Derived metadata, not part of
     /// [`CspIndexState`].
     pub file_sizes: FileSizes,
+    /// Repo label → source (local path or git URL), in sorted source order.
+    /// Set only on an index built by [`merge`](Self::merge), whose chunk paths
+    /// are `"{label}/{path}"`; empty otherwise.
+    pub sources: IndexMap<String, String>,
 }
 
 pub(crate) fn normalize_content(content: Option<Vec<ContentType>>) -> Vec<ContentType> {
@@ -104,6 +111,7 @@ impl CspIndex {
             content: state.content,
             files: state.files,
             file_sizes: FileSizes::empty(),
+            sources: IndexMap::new(),
         }
     }
 
@@ -375,7 +383,16 @@ impl CspIndex {
 
     /// Persist the index to `dir` (chunks.json / sparse_index.bin or bm25.json /
     /// vectors.bin / args.json / manifest.json). `content_hash` overrides the manifest hash.
+    ///
+    /// Errors on a merged index (non-empty [`sources`](Self::sources)): it has
+    /// no single source to record or rebuild from, so — as upstream never
+    /// persists one — save each part instead.
     pub fn save(&self, dir: &Path, content_hash: Option<&str>) -> Result<(), String> {
+        if !self.sources.is_empty() {
+            return Err(
+                "A merged index cannot be saved; save each of its parts instead".to_string(),
+            );
+        }
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
 
         let serialized: Vec<ChunkDict> = self.chunks.iter().map(chunk_to_dict).collect();

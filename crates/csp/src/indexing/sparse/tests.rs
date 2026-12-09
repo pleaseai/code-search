@@ -288,3 +288,42 @@ fn load_rejects_inconsistent_document_order() {
     let err = Bm25Index::load(dir.path()).unwrap_err();
     assert!(err.to_string().contains("document state"));
 }
+
+// --- merge (upstream #263 `BM25.merge`) ---
+
+#[test]
+fn merge_matches_single_corpus() {
+    // Port of upstream `test_merge_matches_single_corpus`: the merged index
+    // scores exactly like one built over every document with prefixed ids, so
+    // IDF and the average length span both parts.
+    let single = build_ids(&[
+        ("l/a", &["invoice", "client"]),
+        ("l/b", &["invoice", "endpoint"]),
+        ("r/c", &["config", "host"]),
+    ]);
+    let left = build_ids(&[
+        ("a", &["invoice", "client"]),
+        ("b", &["invoice", "endpoint"]),
+    ]);
+    let right = build_ids(&[("c", &["config", "host"])]);
+    let merged = Bm25Index::merge(&[("l", &left), ("r", &right)]).unwrap();
+
+    assert_eq!(merged.doc_order(), single.doc_order());
+    let q = query(&["invoice", "host"]);
+    assert_eq!(merged.get_scores(&q, None), single.get_scores(&q, None));
+    // "invoice" is in every left document, so it carries less IDF there alone
+    // than across the merged corpus.
+    let alone = left.get_scores(&query(&["invoice"]), None)[0];
+    assert!(merged.get_scores(&query(&["invoice"]), None)[0] > alone);
+}
+
+#[test]
+fn merge_carries_documents_outside_the_order() {
+    // Upstream adds every indexed document, ordered or not, so corpus
+    // statistics match the parts'.
+    let mut left = build_ids(&[("a", &["x"]), ("b", &["y"])]);
+    left.set_doc_order(vec!["a".to_string()]);
+    let merged = Bm25Index::merge(&[("l", &left)]).unwrap();
+    assert_eq!(merged.corpus_size(), 2);
+    assert_eq!(merged.doc_order(), ["l/a"]);
+}

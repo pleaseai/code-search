@@ -211,6 +211,36 @@ impl Bm25Index {
         self.doc_order = chunk_ids;
     }
 
+    /// Combine indexes into one corpus, prefixing every chunk id with its
+    /// part's label (`"{label}/{chunk_id}"`) — the BM25 counterpart of
+    /// [`SparseIndex::merge`](crate::indexing::sparse_index::SparseIndex::merge),
+    /// mirroring upstream's pre-#341 `BM25.merge` (#263). Term counts and
+    /// lengths are copied, so the document frequencies, corpus size, and average
+    /// length behind IDF span every part: the merged index scores exactly like
+    /// one built over all documents. Like upstream, every indexed document is
+    /// carried (in chunk-id order, for deterministic slots) and the document
+    /// order is the parts' orders, concatenated.
+    pub fn merge(parts: &[(&str, &Bm25Index)]) -> Result<Self, String> {
+        let mut index = Self::new();
+        let mut order = Vec::with_capacity(parts.iter().map(|(_, p)| p.num_docs()).sum());
+        for (label, part) in parts {
+            let mut ids: Vec<(&String, &u32)> = part.ids.iter().collect();
+            ids.sort_unstable();
+            for (chunk_id, &slot) in ids {
+                if let Some(doc) = part.docs[slot as usize].as_ref() {
+                    index.insert_document(
+                        &format!("{label}/{chunk_id}"),
+                        doc.terms.clone(),
+                        doc.length,
+                    )?;
+                }
+            }
+            order.extend(part.doc_order().iter().map(|id| format!("{label}/{id}")));
+        }
+        index.set_doc_order(order);
+        Ok(index)
+    }
+
     /// The current document order (aligned with `get_scores` output).
     pub fn doc_order(&self) -> &[String] {
         &self.doc_order
