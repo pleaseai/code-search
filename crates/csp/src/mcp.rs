@@ -346,10 +346,11 @@ impl<S: LoadOrBuild> IndexCache<S> {
             }
         } else {
             // Local paths go through the same normalizer as the on-disk cache
-            // key, so `.`, `./r/../r`, and `/abs/r` name one session entry too —
+            // key (symlinks resolved), so `.`, `./r/../r`, and `/abs/r` name one
+            // session entry, while `link/../x` and `x` stay two —
             // a second spelling of the same repo must not cost a duplicate
             // `Arc<CspIndex>` and an LRU slot, or make `evict` silently miss.
-            crate::indexing::cache::normalize_source(source)
+            crate::indexing::source::source_key(source)
         };
         CacheKey {
             source,
@@ -532,7 +533,7 @@ pub fn get_repo_index<S: LoadOrBuild>(
 /// twice. Only compared, never loaded: each repo loads under the caller's
 /// spelling.
 fn dedup_key(repo: &str) -> String {
-    crate::indexing::index::resolve_source(repo)
+    crate::indexing::source::source_key(repo)
 }
 
 /// `search` tool handler. Returns a JSON string (results or `{error}`), or an

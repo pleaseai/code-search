@@ -162,6 +162,28 @@ fn repo_list_keeps_two_repos_a_symlinked_parent_tells_apart() {
     )
     .unwrap();
     assert_eq!(merged.sources.len(), 2);
+    // Each part is its own session entry (#204): before the session key
+    // resolved symlinks, `through_link` was served `local`'s cached index.
+    assert_eq!(cache.seam.builds(&local), 1);
+    assert_eq!(cache.seam.builds(&through_link), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn session_key_resolves_a_symlink_before_dotdot() {
+    let tmp = tempfile::tempdir().unwrap();
+    for dir in ["work/x", "elsewhere/dir", "elsewhere/x"] {
+        std::fs::create_dir_all(tmp.path().join(dir)).unwrap();
+    }
+    let link = tmp.path().join("work/link");
+    std::os::unix::fs::symlink(tmp.path().join("elsewhere/dir"), &link).unwrap();
+    let path = |p: &str| tmp.path().join(p).to_string_lossy().into_owned();
+    let cache = IndexCache::with_seam(PerRepo::default());
+    let key = |source: &str| cache.compute_key(source, None, CODE);
+
+    assert_ne!(key(&path("work/link/../x")), key(&path("work/x")));
+    assert_eq!(key(&path("work/link/../x")), key(&path("elsewhere/x")));
+    assert_eq!(key(&path("work/link")), key(&path("elsewhere/dir/")));
 }
 
 #[test]

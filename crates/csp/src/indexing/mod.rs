@@ -16,6 +16,7 @@ pub mod index;
 pub mod lexical;
 pub(crate) mod model_cache;
 pub mod shimmer;
+pub(crate) mod source;
 pub mod sparse;
 pub mod sparse_index;
 pub mod types;

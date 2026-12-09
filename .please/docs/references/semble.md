@@ -348,13 +348,21 @@ Ported faithfully (`LazyLock<Regex>` for the static patterns, `RefCell<HashMap>`
 - Cache home `$HOME/.csp` (override via `CacheLocation`), index root `<home>/index`, per-source
   leaf `<home>/index/<sha256-key>`. `ensure_cache_dir` creates the chain with **0700** perms
   (NFR-003), tightening pre-existing dirs on Unix.
-- **Cache key source identity** (`normalize_source`): local paths are made absolute with
-  `std::path::absolute` and then path-normalized before hashing, so `.`, `./r/../r`, and
-  `/abs/r` share one leaf and two repos searched with the default `.` no longer collide
-  (#100; upstream `cache_key` uses `Path.resolve()`). Anything `is_git_url` accepts (scheme
-  URLs and scp-style remotes) stays verbatim. The keyed form is **not** byte-identical to the
-  manifest `sourceId`: `from_path` records bare `std::path::absolute`, which keeps `..`
-  segments the key collapses, so `source_is_gone` normalizes both sides before comparing.
+- **Cache key source identity** (`indexing/source.rs` `source_key`, the one normalizer shared with
+  the MCP session key, the orphan sweep, `merge`'s duplicate check and the `repo`-list
+  de-duplication): a local path has `~` expanded, is made absolute and canonicalized
+  (symlinks resolved before `..`, Windows verbatim prefix stripped), as upstream `cache_key`'s
+  `Path(p).expanduser().resolve()` does (#100, #204). So `.`, `./r/../r`, `r/`, a symlink to `r`,
+  and `/abs/r` share one leaf, while `link/../x` (with `link` a symlink) keys the folder it names
+  rather than the lexical sibling `x`. A path that doesn't exist yet is normalized lexically, as
+  Python's non-strict `resolve` does, so it still keys deterministically. Anything
+  `is_git_url` accepts (scheme URLs and scp-style remotes) stays verbatim. The keyed form is
+  **not** byte-identical to the manifest `sourceId`: `from_path` records bare
+  `std::path::absolute`, which keeps `..` segments and symlinks, so `source_is_gone` checks
+  both spellings. A key change (#204 moved symlinked sources, and on macOS everything under
+  `/tmp` and `/var`, to their `/private/...` form) orphans the old leaf: it is rebuilt once
+  under the new key, and the stale leaf stays until `csp clear index` (the orphan sweep only
+  removes leaves whose source is gone).
 - `clear_index_cache` removes only the index dir — never the `~/.csp` home (which also holds
   `savings.jsonl`).
 - `clear_orphan_indexes` (← upstream `cli.py::_clear_orphans`, #243) removes per-source leaves
@@ -362,10 +370,10 @@ Ported faithfully (`LazyLock<Regex>` for the static patterns, `RefCell<HashMap>`
   `clear_index_cache`; a leaf is considered only when its directory name has the cache-key
   shape (32 lowercase hex, mirroring upstream's `_SHA_256_REGEX`), so stray directories are
   never swept. **Drift note:** upstream can guard with `cache_key(root_path) == dir name`
-  because its `cache_key` resolves the path (`Path(p).expanduser().resolve()`); csp's
-  `resolve_cache_dir` normalizes only lexically while the manifest records
-  `std::path::absolute`, so the two never agree for a relative source (`csp search "q" .`) —
-  the key must not be re-derived here. Git leaves are excluded by `is_git_url(sourceId)`
+  because its key is a hash of the resolved path alone; csp's key also folds in the content
+  selection and the `--ref`, neither of which the manifest fully records (a local entry built
+  with `--ref` keeps the ref only in its key), and leaves written before #204 were keyed
+  lexically — so the key must not be re-derived here. Git leaves are excluded by `is_git_url(sourceId)`
   (`from_git` re-roots the manifest to the URL, unlike upstream, which stores the temp clone
   dir). Relative `sourceId`s are skipped (they would resolve against the caller's cwd), and
   only a `NotFound` counts as gone — a source that errors for another reason (unreadable

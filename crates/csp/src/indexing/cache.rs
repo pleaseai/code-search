@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
+use crate::indexing::source::source_key;
 use crate::types::ContentType;
 use crate::utils::is_git_url;
 
@@ -101,76 +102,6 @@ pub(crate) fn is_url_scheme(source: &str) -> bool {
     }
 }
 
-/// POSIX `path.normalize`: collapse `.`/`..`/duplicate slashes, preserving a
-/// leading and (non-root) trailing slash.
-fn normalize_posix(path: &str) -> String {
-    let is_abs = path.starts_with('/');
-    let has_trailing = path.len() > 1 && path.ends_with('/');
-    let mut out: Vec<&str> = Vec::new();
-    for seg in path.split('/') {
-        match seg {
-            "" | "." => continue,
-            ".." => {
-                if let Some(&last) = out.last() {
-                    if last == ".." {
-                        out.push("..");
-                    } else {
-                        out.pop();
-                    }
-                } else if !is_abs {
-                    out.push("..");
-                }
-            }
-            other => out.push(other),
-        }
-    }
-    let mut joined = out.join("/");
-    if is_abs {
-        joined.insert(0, '/');
-    } else if joined.is_empty() {
-        joined.push('.');
-    }
-    if has_trailing && !joined.ends_with('/') {
-        joined.push('/');
-    }
-    joined
-}
-
-/// Normalize a source identity: URLs (any `scheme://`, or anything `is_git_url`
-/// accepts, including scp-style `user@host:path`) are kept
-/// verbatim; local paths are made absolute against the current directory and
-/// then path-normalized, so `.`, `./repo/../repo`, and `/abs/repo` all key the
-/// same entry (mirrors upstream `cache_key`'s `Path.resolve()`). Absolutizing
-/// here — rather than only at the CLI edge — is what keeps every caller of
-/// `resolve_cache_dir` (CLI, MCP, SDK) on one key.
-/// `std::path::absolute` does not touch the filesystem, so a path that does not
-/// exist yet still keys deterministically.
-///
-/// This is *not* byte-identical to the manifest `sourceId`: `from_path` records
-/// bare `std::path::absolute(root)`, which keeps `..` segments this function
-/// collapses. Anything comparing the two (notably [`source_is_gone`]) must
-/// normalize both sides rather than assume they already agree.
-pub(crate) fn normalize_source(source: &str) -> String {
-    // `is_git_url` is the same classifier `load_or_build_index` uses to pick
-    // `from_git`, so every remote spelling it accepts — including non-`git`
-    // scp-style ones like `deploy@host:org/repo.git` — stays verbatim instead
-    // of being absolutized against the caller's cwd.
-    if is_url_scheme(source) || is_git_url(source) {
-        return source.to_string();
-    }
-    let absolute = std::path::absolute(source)
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_else(|_| source.to_string());
-    // Only Windows spells its separator `\`. On Unix a backslash is an ordinary
-    // filename byte, so rewriting it would fold `/home/u/a\b` onto the unrelated
-    // `/home/u/a/b` (and `..\x` into a `..` segment `normalize_posix` then
-    // collapses) — two distinct repos sharing one cache leaf, thrashing each
-    // other's index on every search.
-    #[cfg(windows)]
-    let absolute = absolute.replace('\\', "/");
-    normalize_posix(&absolute)
-}
-
 #[derive(Serialize)]
 struct CacheKeyPayload {
     #[serde(rename = "sourceId")]
@@ -193,7 +124,7 @@ pub fn resolve_cache_dir(source: &str, content: &[ContentType], loc: &CacheLocat
     content_key.sort_unstable();
 
     let payload = CacheKeyPayload {
-        source_id: normalize_source(source),
+        source_id: source_key(source),
         content: content_key,
         git_ref: loc.git_ref.clone(),
     };
@@ -393,8 +324,8 @@ fn read_manifest_source_id(dir: &Path) -> Option<String> {
 /// below an *unmounted* volume is not distinguishable from a deleted one at
 /// this level — its path is simply absent — and is swept, as upstream does.
 ///
-/// Both the recorded spelling and its lexically normalized form must be
-/// `NotFound`: `from_path` records `std::path::absolute`, which does **not**
+/// Both the recorded spelling and its [`source_key`] (lexical here: a
+/// `NotFound` path can't be canonicalized) must be `NotFound`: `from_path` records `std::path::absolute`, which does **not**
 /// collapse `..`, and the kernel resolves `..` component-by-component. So
 /// `csp search "q" ../b` records `/cwd/../b`, and deleting `/cwd` alone makes
 /// that spelling `NotFound` while `/b` — the actual source — is still there.
@@ -410,7 +341,7 @@ fn source_is_gone(source_id: &str) -> bool {
     if !is_not_found(source_id) {
         return false;
     }
-    let normalized = normalize_source(source_id);
+    let normalized = source_key(source_id);
     normalized == source_id || is_not_found(&normalized)
 }
 
@@ -528,7 +459,7 @@ mod tests {
         let mut names: Vec<&'static str> = content.iter().map(|c| c.as_str()).collect();
         names.sort_unstable();
         let json = serde_json::to_string(&CacheKeyPayload {
-            source_id: normalize_source(source),
+            source_id: source_key(source),
             content: names,
             git_ref: loc.git_ref.clone(),
         })
@@ -625,23 +556,6 @@ mod tests {
         let literal = resolve_cache_dir("/repos/x/..\\y", &[ContentType::Code], &loc(base));
         let traversed = resolve_cache_dir("/repos/y", &[ContentType::Code], &loc(base));
         assert_ne!(literal, traversed);
-    }
-
-    /// Every remote spelling `is_git_url` accepts must stay verbatim — not only
-    /// `git@…` — or the same remote keys differently from each cwd.
-    #[test]
-    fn normalize_source_keeps_scp_remotes_verbatim() {
-        for remote in [
-            "deploy@host:org/repo.git",
-            "user@host:repo",
-            "git@github.com:x/r.git",
-        ] {
-            assert_eq!(normalize_source(remote), remote);
-        }
-        // `user@host:/abs` is not scp syntax; it is a local path and gets keyed as one.
-        let local = normalize_source("user@host:/abs");
-        assert_ne!(local, "user@host:/abs");
-        assert!(Path::new(&local).is_absolute());
     }
 
     #[test]
@@ -881,7 +795,7 @@ mod tests {
     /// Write a cache entry whose directory is keyed on `key_source` but whose
     /// manifest records `manifest_source`. Production can split the two: the key
     /// also folds in `CacheLocation::git_ref`, which the manifest never records,
-    /// and `from_path` keeps the `..` segments `normalize_source` collapses.
+    /// and `from_path` keeps the `..` segments `source_key` collapses.
     fn write_entry_keyed(
         key_source: &str,
         manifest_source: &str,
