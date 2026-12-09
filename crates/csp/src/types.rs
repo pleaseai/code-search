@@ -5,6 +5,8 @@
 //! untrusted JSON (the Rust counterpart of the TypeScript `TypeError` guards) so
 //! corrupt input cannot pollute the index.
 
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize};
 
 /// Call type for token-savings tracking.
@@ -18,8 +20,8 @@ pub enum CallType {
 }
 
 /// Content type for indexing and search pipeline selection.
-/// Variant order is canonical (`code < docs < config`): `Ord` drives the
-/// normalized content list used as the MCP session-cache key.
+/// Variant order is canonical (`code < docs < config`): `Ord` drives
+/// [`ContentType::normalize`], the content list both cache keys derive from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ContentType {
@@ -37,6 +39,19 @@ impl ContentType {
             ContentType::Docs => "docs",
             ContentType::Config => "config",
         }
+    }
+
+    /// Canonical form of a content list: every type present, once, in enum
+    /// (`Ord`) order — so `[Docs, Code, Docs]` and `[Code, Docs]` name the same
+    /// index. The one normalizer behind both the MCP session-cache key and the
+    /// on-disk cache key (`indexing::cache::resolve_cache_dir`).
+    pub fn normalize(content: &[ContentType]) -> Vec<ContentType> {
+        content
+            .iter()
+            .copied()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect()
     }
 }
 
@@ -169,6 +184,20 @@ mod tests {
     use serde_json::json;
 
     // Mirrors src/types.test.ts (port-parity with semble test_types.py).
+
+    #[test]
+    fn normalize_dedups_into_enum_order() {
+        use ContentType::{Code, Config, Docs};
+        assert_eq!(ContentType::normalize(&[]), vec![]);
+        assert_eq!(
+            ContentType::normalize(&[Docs, Code, Docs]),
+            vec![Code, Docs]
+        );
+        assert_eq!(
+            ContentType::normalize(&[Config, Docs, Code, Config]),
+            vec![Code, Docs, Config]
+        );
+    }
 
     #[test]
     fn content_type_enum_values_match() {

@@ -16,7 +16,7 @@ use crate::indexing::files::get_extensions;
 use crate::indexing::files::get_max_file_bytes;
 use crate::indexing::grammars::{chunker_fingerprint, files_to_rechunk, grammar_available_offline};
 use crate::indexing::index::{
-    ensure_dir, normalize_content, parse_manifest, read_chunks, CspIndex, IndexManifest,
+    content_or_default, ensure_dir, parse_manifest, read_chunks, CspIndex, IndexManifest,
     LoadOptions, INDEX_SCHEMA_VERSION,
 };
 use crate::indexing::lexical::{load_retriever, LexicalIndex, Retriever};
@@ -74,7 +74,7 @@ pub fn source_fingerprint(source: &str, content: &[ContentType]) -> Option<Strin
 
 /// Load a cached index for `source` if fresh, else build, persist, and return.
 pub fn load_or_build_index(source: &str, options: &LoadOrBuildOptions) -> Result<CspIndex, String> {
-    let content = normalize_content(options.content.clone());
+    let content = content_or_default(options.content.clone());
     let is_git = is_git_url(source);
     // Fail on a bad local path before anything else: no cache directory is
     // created, no model download starts, and no fallback warning is printed.

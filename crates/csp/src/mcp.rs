@@ -9,7 +9,6 @@
 //! testable. [`IndexCache`] holds `Arc<CspIndex>` so it can be shared across the
 //! async server's tokio tasks.
 
-use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -54,16 +53,10 @@ pub enum ContentSelection {
     All,
 }
 
-/// Canonical form of a content list: every [`ContentType`] present, once, in
-/// enum (`Ord`) order — so `[Docs, Code, Docs]` and `[Code, Docs]` name the
-/// same index.
+/// Canonical form of a content list — delegates to [`ContentType::normalize`],
+/// the single normalizer the on-disk cache key also derives from.
 pub fn normalize_content(content: &[ContentType]) -> Vec<ContentType> {
-    content
-        .iter()
-        .copied()
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect()
+    ContentType::normalize(content)
 }
 
 /// Resolve a per-call `content` selection to exact index content types:

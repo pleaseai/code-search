@@ -184,7 +184,12 @@ struct CacheKeyPayload {
 /// where `key` is a sha256 (first 32 hex chars) over the normalized source, the
 /// order-normalized content selection, and the optional git ref.
 pub fn resolve_cache_dir(source: &str, content: &[ContentType], loc: &CacheLocation) -> PathBuf {
-    let mut content_key: Vec<&'static str> = content.iter().map(|c| c.as_str()).collect();
+    // The canonical list's names are hashed in alphabetical order, the order
+    // this key has always used, so existing cache entries keep their key.
+    let mut content_key: Vec<&'static str> = ContentType::normalize(content)
+        .into_iter()
+        .map(ContentType::as_str)
+        .collect();
     content_key.sort_unstable();
 
     let payload = CacheKeyPayload {
@@ -515,6 +520,55 @@ mod tests {
         let a = resolve_cache_dir("/repo", &[ContentType::Code, ContentType::Docs], &loc(base));
         let b = resolve_cache_dir("/repo", &[ContentType::Docs, ContentType::Code], &loc(base));
         assert_eq!(a, b);
+    }
+
+    /// The on-disk key as computed before #104: the input's names sorted
+    /// alphabetically, without dedup.
+    fn legacy_cache_dir(source: &str, content: &[ContentType], loc: &CacheLocation) -> PathBuf {
+        let mut names: Vec<&'static str> = content.iter().map(|c| c.as_str()).collect();
+        names.sort_unstable();
+        let json = serde_json::to_string(&CacheKeyPayload {
+            source_id: normalize_source(source),
+            content: names,
+            git_ref: loc.git_ref.clone(),
+        })
+        .unwrap();
+        let digest = to_hex(&Sha256::digest(json.as_bytes()));
+        cache_home(loc).join("index").join(&digest[..KEY_LENGTH])
+    }
+
+    #[test]
+    fn cache_dir_is_unchanged_and_invariant_under_order_and_duplicates() {
+        use crate::indexing::index::content_or_default;
+        use ContentType::{Code, Config, Docs};
+        let base = Path::new("/h/.csp");
+        let at = |content: &[ContentType]| resolve_cache_dir("/repo", content, &loc(base));
+        // Every non-empty selection in canonical form keeps its pre-#104 key.
+        let subsets: [&[ContentType]; 7] = [
+            &[Code],
+            &[Docs],
+            &[Config],
+            &[Code, Docs],
+            &[Code, Config],
+            &[Docs, Config],
+            &[Code, Docs, Config],
+        ];
+        for subset in subsets {
+            let expected = legacy_cache_dir("/repo", subset, &loc(base));
+            assert_eq!(at(subset), expected, "{subset:?}");
+            let mut reversed = subset.to_vec();
+            reversed.reverse();
+            assert_eq!(at(&reversed), expected, "{reversed:?}");
+            let doubled: Vec<ContentType> =
+                subset.iter().chain(subset.iter().rev()).copied().collect();
+            assert_eq!(at(&doubled), expected, "{doubled:?}");
+        }
+        assert_eq!(at(&[Config, Code, Docs]), at(&[Docs, Config, Code]));
+        // `None` resolves to the default selection's key.
+        assert_eq!(
+            at(&content_or_default(None)),
+            legacy_cache_dir("/repo", &[Code], &loc(base))
+        );
     }
 
     #[test]

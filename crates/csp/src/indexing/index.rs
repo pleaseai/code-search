@@ -94,7 +94,10 @@ pub struct CspIndex {
     pub sources: IndexMap<String, String>,
 }
 
-pub(crate) fn normalize_content(content: Option<Vec<ContentType>>) -> Vec<ContentType> {
+/// The caller's content selection, or [`DEFAULT_CONTENT`] when none was given.
+/// Does not dedup or reorder; cache keys canonicalize with
+/// [`ContentType::normalize`].
+pub(crate) fn content_or_default(content: Option<Vec<ContentType>>) -> Vec<ContentType> {
     content.unwrap_or_else(|| DEFAULT_CONTENT.to_vec())
 }
 
@@ -149,7 +152,7 @@ impl CspIndex {
         // the model and retriever the rebuild then uses.
         let retriever = load_retriever();
         let (model, model_path) = load_model(options.model_path.as_deref());
-        let content = normalize_content(options.content.clone());
+        let content = content_or_default(options.content.clone());
         let previous =
             load_previous_for_incremental(index_dir, &model_path, &retriever, &model, &content);
         Self::from_path_with_models(path, options, previous, retriever, model, model_path)
@@ -182,7 +185,7 @@ impl CspIndex {
         model_path: String,
     ) -> Result<Self, String> {
         ensure_dir(path)?;
-        let content = normalize_content(options.content.clone());
+        let content = content_or_default(options.content.clone());
 
         let result = create_index_from_path(
             path,

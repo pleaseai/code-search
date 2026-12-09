@@ -372,7 +372,7 @@ claude mcp add --transport http csp http://127.0.0.1:8000/mcp \
 
 ## 서브 에이전트 설정
 
-Claude Code, Gemini CLI, Cursor, OpenCode, GitHub Copilot CLI, Kiro, Antigravity, Command Code, Pi, Reasonix는 모두 전용 `csp` 검색 서브 에이전트를 지원합니다. 프로젝트 루트에서 `csp init`을 한 번 실행하세요.
+Claude Code, Gemini CLI, Cursor, OpenCode, GitHub Copilot CLI, Kiro, Antigravity, Command Code, Pi, Reasonix, Grok Build, Qwen Code, Kilo Code는 모두 전용 `csp` 검색 서브 에이전트를 지원합니다. 프로젝트 루트에서 `csp init`을 한 번 실행하세요.
 
 ```bash
 csp init                      # Claude Code  → .claude/agents/csp-search.md
@@ -385,6 +385,9 @@ csp init --agent antigravity  # Antigravity  → .antigravity/agents/csp-search.
 csp init --agent commandcode  # Command Code → .commandcode/agents/csp-search.md
 csp init --agent pi           # Pi           → .pi/agents/csp-search.md
 csp init --agent reasonix     # Reasonix     → .reasonix/agents/csp-search.md
+csp init --agent grok         # Grok Build   → .grok/agents/csp-search.md
+csp init --agent qwen         # Qwen Code    → .qwen/agents/csp-search.md
+csp init --agent kilo         # Kilo Code    → .kilo/agents/csp-search.md
 ```
 
 `csp`가 `$PATH`에 없다면 명령 앞에 `bunx @pleaseai/csp`를 붙이세요.
@@ -437,6 +440,9 @@ csp init --skill --global --pointer --agent claude  # → ~/.claude/CLAUDE.md
 | `kiro` | `~/.kiro/steering/csp.md` |
 | `commandcode` | `~/.commandcode/AGENTS.md` |
 | `reasonix` | `~/.config/reasonix/REASONIX.md` |
+| `grok` | `~/.grok/AGENTS.md` |
+| `qwen` | `~/.qwen/QWEN.md` |
+| `kilo` | `$XDG_CONFIG_HOME/kilo/AGENTS.md` (기본값 `~/.config/kilo/AGENTS.md`) |
 
 Cursor, GitHub Copilot, Pi는 사용자 단위 지침 파일이 없어서 `--global --pointer`를 주면 오류로 끝납니다. 파일이 없으면 새로 만들고, 있으면 블록을 끝에 덧붙입니다. 다시 실행해도 블록은 하나만 남고, 마커 바깥의 내용은 건드리지 않습니다. 마커 사이에 포인터가 아닌 다른 내용이 있으면 경고만 하고 파일은 그대로 둡니다. 포인터 블록 자체는 `--force`가 필요 없지만, 스킬 파일이 이미 있으면 명령 전체가 거부되므로 기존 설치에 포인터만 더하려면 `--force`를 함께 주세요. 지우려면 `<!-- CSP_START -->`부터 `<!-- CSP_END -->`까지 줄을 삭제하세요.
 

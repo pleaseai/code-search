@@ -184,8 +184,14 @@ fn build_ids(input: &[(&str, &[&str])]) -> Bm25Index {
     for (chunk_id, tokens) in input {
         index.add_document(chunk_id, &query(tokens)).unwrap();
     }
-    index.set_doc_order(input.iter().map(|(id, _)| id.to_string()).collect());
     index
+        .set_doc_order(input.iter().map(|(id, _)| id.to_string()).collect())
+        .unwrap();
+    index
+}
+
+fn ids(input: &[&str]) -> Vec<String> {
+    input.iter().map(|id| id.to_string()).collect()
 }
 
 #[test]
@@ -206,20 +212,48 @@ fn scoring_matches_lucene_formula() {
 }
 
 #[test]
-fn removed_and_unordered_documents_stop_scoring() {
+fn removed_documents_stop_scoring() {
     let mut index = build_ids(&[("a", &["authenticate"]), ("b", &["login"])]);
     index.remove_document("missing");
-    index.set_doc_order(vec!["b".to_string()]);
-    assert_eq!(index.get_scores(&query(&["authenticate"]), None), vec![0.0]);
-
     index.remove_document("a");
-    index.set_doc_order(vec!["a".to_string(), "b".to_string()]);
-    assert_eq!(
-        index.get_scores(&query(&["authenticate"]), None),
-        vec![0.0, 0.0]
-    );
+    index.set_doc_order(ids(&["b"])).unwrap();
+    assert_eq!(index.get_scores(&query(&["authenticate"]), None), vec![0.0]);
     assert_eq!(index.corpus_size(), 1);
-    assert_eq!(index.num_docs(), 2);
+    assert_eq!(index.num_docs(), 1);
+}
+
+#[test]
+fn set_doc_order_rejects_unknown_id() {
+    let mut index = build_ids(&[("a", &["x"]), ("b", &["y"])]);
+    assert!(index.set_doc_order(ids(&["a", "b", "c"])).is_err());
+    // A removed document is unknown too.
+    index.remove_document("a");
+    assert!(index.set_doc_order(ids(&["a", "b"])).is_err());
+}
+
+#[test]
+fn set_doc_order_rejects_missing_id() {
+    let mut index = build_ids(&[("a", &["x"]), ("b", &["y"])]);
+    assert!(index.set_doc_order(ids(&["b"])).is_err());
+    assert!(index.set_doc_order(Vec::new()).is_err());
+}
+
+#[test]
+fn set_doc_order_rejects_duplicate_id() {
+    let mut index = build_ids(&[("a", &["x"]), ("b", &["y"])]);
+    assert!(index.set_doc_order(ids(&["a", "a"])).is_err());
+    assert!(index.set_doc_order(ids(&["a", "b", "a"])).is_err());
+}
+
+#[test]
+fn rejected_doc_order_leaves_index_unchanged() {
+    let mut index = build_ids(&[("a", &["x"]), ("b", &["y"])]);
+    let before = index.get_scores(&query(&["x"]), None);
+    assert!(index.set_doc_order(ids(&["b", "b"])).is_err());
+    assert_eq!(index.doc_order(), ids(&["a", "b"]).as_slice());
+    assert_eq!(index.get_scores(&query(&["x"]), None), before);
+    index.set_doc_order(ids(&["b", "a"])).unwrap();
+    assert_eq!(index.get_scores(&query(&["x"]), None), vec![0.0, before[0]]);
 }
 
 #[test]
@@ -234,7 +268,7 @@ fn removed_slot_is_recycled_without_stale_postings() {
     let mut index = build_ids(&[("a", &["alpha"]), ("b", &["beta"])]);
     index.remove_document("a");
     index.add_document("c", &query(&["gamma"])).unwrap();
-    index.set_doc_order(vec!["b".to_string(), "c".to_string()]);
+    index.set_doc_order(ids(&["b", "c"])).unwrap();
     assert_eq!(index.get_scores(&query(&["alpha"]), None), vec![0.0, 0.0]);
     let gamma = index.get_scores(&query(&["gamma"]), None);
     assert_eq!(gamma[0], 0.0);

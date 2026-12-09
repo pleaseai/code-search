@@ -115,6 +115,12 @@ fn user_pointer_targets_follow_upstream_agents() {
         path(Agent::Opencode, dirs(Some("/x"))),
         PathBuf::from("/x/opencode/AGENTS.md")
     );
+    assert_eq!(path(Agent::Grok, dirs(None)), home.join(".grok/AGENTS.md"));
+    assert_eq!(path(Agent::Qwen, dirs(None)), home.join(".qwen/QWEN.md"));
+    assert_eq!(
+        path(Agent::Kilo, dirs(Some("/x"))),
+        PathBuf::from("/x/kilo/AGENTS.md")
+    );
 }
 
 #[test]
