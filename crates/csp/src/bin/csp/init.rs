@@ -187,13 +187,15 @@ mod tests {
         assert!(run_init(Agent::Claude, true, dir.path()).is_ok());
     }
 
-    /// A template's body: everything after its YAML frontmatter.
-    fn body(template: &str) -> &str {
-        let rest = template
+    /// A template's body: everything after its YAML frontmatter, with CRLF
+    /// normalized (a Windows checkout may convert the templates).
+    fn body(template: &str) -> String {
+        let normalized = template.replace("\r\n", "\n");
+        let rest = normalized
             .strip_prefix("---\n")
             .expect("template has frontmatter");
         let end = rest.find("\n---\n").expect("frontmatter is closed");
-        &rest[end + "\n---\n".len()..]
+        rest[end + "\n---\n".len()..].to_string()
     }
 
     // Drift guards (#124). The sub-agent body is shared: every agent template
