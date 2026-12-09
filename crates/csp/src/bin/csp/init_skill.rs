@@ -348,11 +348,16 @@ mod tests {
     }
 
     #[test]
-    fn read_repo_file_skips_only_a_missing_file() {
+    fn read_repo_file_skips_a_missing_file() {
         let dir = tempdir().unwrap();
         assert_eq!(read_repo_file(&dir.path().join("missing.md")), None);
-        let read_a_directory = std::panic::catch_unwind(|| read_repo_file(dir.path()));
-        assert!(read_a_directory.is_err());
+    }
+
+    #[test]
+    #[should_panic(expected = "read ")]
+    fn read_repo_file_fails_on_other_read_errors() {
+        let dir = tempdir().unwrap();
+        read_repo_file(dir.path());
     }
 
     #[test]
