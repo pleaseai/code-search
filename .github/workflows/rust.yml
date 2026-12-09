@@ -64,6 +64,54 @@ jobs:
       - name: Test
         run: mbx test --all-features --locked --workspace
 
+  # Build the napi SDK addon (crates/csp-node) from source and run its Node
+  # tests, so a change that breaks the JS binding, the loader (index.js) or the
+  # committed type surface (index.d.ts) fails here, not at release time (#215).
+  # Host triple, debug build; cross-compiling and publishing stay in
+  # release-sdk.yml. No mbx cache: napi writes index.d.ts from a side effect of
+  # compiling the #[napi] macros, which a cached compile would skip.
+  sdk-node:
+    runs-on: ubuntu-latest
+    env:
+      CARGO_INCREMENTAL: 0
+      # Only node/bun are needed from mise.toml (matches ci.yml).
+      MISE_DISABLE_TOOLS: cargo:hk,mr-boxington
+    defaults:
+      run:
+        working-directory: crates/csp-node
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+
+      - name: Install pinned toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+
+      # Node 24 + bun from mise.toml. The runner's default Node is too old to
+      # expand the glob in `node --test "__test__/*.test.mjs"`.
+      - name: Setup mise (node, bun)
+        uses: jdx/mise-action@e6a8b3978addb5a52f2b4cd9d91eafa7f0ab959d # v4.2.0
+
+      - name: Install SDK build tooling
+        run: bun install
+
+      - name: Build native addon (debug, host triple)
+        run: bunx napi build --platform
+
+      # The build regenerates index.d.ts. The committed copy carries hand-edited
+      # comments, so compare only the exported names, not the whole file.
+      - name: Check index.d.ts exports match the build
+        run: |
+          exports() { sed -nE 's/^export (declare )?(const )?(enum|interface|class|type|function) ([A-Za-z0-9_$]+).*/\4/p' | sort; }
+          if ! diff -u <(git show HEAD:./index.d.ts | exports) <(exports < index.d.ts); then
+            echo "::error file=crates/csp-node/index.d.ts::exports differ from the napi build output (- committed, + generated); regenerate index.d.ts with \`bun run build:debug\`"
+            exit 1
+          fi
+
+      - name: Node tests
+        run: bun run test
+
   ignored-tests:
     # Network-gated: these tests download tree-sitter grammars from GitHub
     # releases (see ADR-0004). Kept off the PR/push gate so it stays offline and
