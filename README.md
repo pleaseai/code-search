@@ -133,7 +133,11 @@ Use `csp find-related` to discover code similar to a known location (pass `file_
 csp find-related src/auth.ts 42 ./my-project
 ```
 
-`path` defaults to the current directory when omitted; git URLs are accepted.
+`path` defaults to the current directory when omitted; git URLs are accepted. Pass several paths or URLs to search related repos together, e.g. when this project calls a service defined in a sibling repo. Result paths are then prefixed with the repo name and the output includes a `repos` map from prefix to location:
+
+```bash
+csp search "invoice endpoint" ./service-a ../service-b
+```
 
 If `csp` is not on `$PATH`, use `bunx @pleaseai/csp` in its place.
 
@@ -143,7 +147,8 @@ If `csp` is not on `$PATH`, use `bunx @pleaseai/csp` in its place.
 2. Use `--content docs` for documentation, `--content config` for config files, or `--content all` for everything.
 3. Navigate directly to the returned `file_path` at `start_line`. `file_path` is relative to the searched path (e.g. `./my-project/<file_path>`); git URL results have no local checkout, so open them in your own clone or on the remote. Do not re-search or grep for the same content.
 4. Optionally use `csp find-related` with a promising result's `file_path` and `start_line` to discover related implementations.
-5. Use grep only when you need every occurrence of a literal string across the whole repo (e.g., all callers of a renamed function).
+5. If the answer may live in a dependent or sibling repo, pass all relevant repo paths to one `csp search` call.
+6. Use grep only when you need every occurrence of a literal string across the whole repo (e.g., all callers of a renamed function).
 ````
 
 </details>
@@ -176,7 +181,7 @@ pnpm update -g @pleaseai/csp         # with pnpm
 - **Token-efficient**: returns only the relevant chunks, using ~98% fewer tokens than grep+read.
 - **Zero setup**: runs on CPU with no API keys, GPU, or external services required.
 - **MCP server**: works with Claude Code, Cursor, Codex, OpenCode, VS Code, and any other MCP-compatible agent.
-- **Local and remote**: pass a local path or a git URL.
+- **Local and remote**: pass a local path or a git URL, or several of them to search related repos together.
 - **Single binary**: a self-contained [Rust](https://www.rust-lang.org/) executable — install via Homebrew with no runtime, or via npm/bun/pnpm (Node 22+ or Bun on `PATH`).
 
 ## MCP Server
@@ -340,8 +345,10 @@ Add to `~/.config/zed/settings.json` (or `.zed/settings.json` in your project):
 
 | Tool | Description |
 |------|-------------|
-| `search` | Search a codebase with a natural-language or code query. Pass `repo` as a local directory path or an https:// git URL. |
+| `search` | Search a codebase with a natural-language or code query. Pass `repo` as a local directory path or an https:// git URL, or a list of them to search several repos together. |
 | `find_related` | Given a file path and line number, return chunks semantically similar to the code at that location. |
+
+With a list as `repo`, the repos are searched as one corpus: each is indexed and cached on its own, and the merged index is reused for the session until one of them changes. Result paths are prefixed with the repo name (`service-b/src/invoices.ts`) and the output includes a `repos` map from prefix to absolute path or URL. Pass the same list and a prefixed path to `find_related`. Duplicate entries are ignored and an empty list is an error. The server's `--ref` applies only when `repo` is omitted, so it never applies to a list entry.
 
 Both tools accept `max_snippet_lines` to cap the code returned per result. It defaults to `10` — a signature-plus-first-lines preview that lets an agent confirm a location cheaply, then navigate to the file for full context. Pass `0` for the location only, or `null` for the full chunk when the preview lacks context.
 
@@ -461,6 +468,9 @@ csp search "authentication flow" --index my-index
 # Search a remote repo (cloned on demand)
 csp search "save model to disk" https://github.com/MinishLab/model2vec
 
+# Search several repos at once (results are prefixed with the repo name)
+csp search "invoice endpoint" ./service-a ./service-b
+
 # Limit results
 csp search "save model to disk" ./my-project --top-k 10
 
@@ -472,6 +482,8 @@ csp find-related src/auth.ts 42 ./my-project
 ```
 
 `--content` accepts `code` (default), `docs`, `config`, or `all`. `path` defaults to the current directory when omitted; git URLs are accepted. If `csp` is not on `$PATH`, use `bunx @pleaseai/csp` in its place.
+
+Passing several paths or URLs searches them as one corpus, so a query from repo A can find an endpoint defined in repo B. Each index is cached per repo and merged at query time; the merged index is never saved. Result paths are prefixed with the repo name (`service-b/src/invoices.ts`; a repeated name becomes `service-b-2`) and the output includes a `repos` map from prefix to absolute path or URL. Pass the prefixed path to `find-related` to search across all repos from a known location. `--index` and `--ref` each name a single source, so combining either with several paths is an error.
 
 When you run `csp search` or `csp find-related` **without** `--index`, `csp` automatically indexes and caches the source in a global cache at `~/.csp/index/`, keyed by the source and content selection. The cache is reused on the next run and invalidated automatically when the source files change (by content hash), so you do not need to reindex manually. A stale cache is rebuilt incrementally: only files whose content changed are re-chunked and re-embedded, and unchanged files keep their existing chunks, vectors, and sparse postings. The cache is also rebuilt in full after an upgrade that changes how files are chunked (the chunker or the tree-sitter grammars), and a file that was split by lines only because its grammar couldn't be loaded (for example, offline before the grammar was downloaded) is re-chunked once that grammar loads. On the static musl binary, only the grammars compiled into it load, so a downloaded grammar doesn't count there. Passing `--index <path>` uses that exact path instead and bypasses the auto-cache. `csp index -o <path>` is for explicit persistence only (`-o` is required) and is independent of the auto-cache. Running it again into the same `<path>` rebuilds incrementally from the index already there, under the same rules as the auto-cache above. If that index was built with another model, retriever, chunker, or `--content` selection, it is rebuilt in full, and a git URL source is always built in full.
 

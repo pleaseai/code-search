@@ -133,7 +133,11 @@ csp search "authentication" ./my-project --max-snippet-lines 10
 csp find-related src/auth.ts 42 ./my-project
 ```
 
-`path`를 생략하면 현재 디렉터리를 사용합니다. git URL도 받습니다.
+`path`를 생략하면 현재 디렉터리를 사용합니다. git URL도 받습니다. 이 프로젝트가 형제 리포지토리에 정의된 서비스를 호출하는 경우처럼 관련 리포지토리를 함께 찾으려면 경로나 URL을 여러 개 넘기세요. 그러면 결과 경로 앞에 리포지토리 이름이 붙고, 출력에는 이름에서 위치로 가는 `repos` 맵이 들어갑니다.
+
+```bash
+csp search "invoice endpoint" ./service-a ../service-b
+```
 
 `csp`가 `$PATH`에 없다면 `bunx @pleaseai/csp`로 대체하세요.
 
@@ -143,7 +147,8 @@ csp find-related src/auth.ts 42 ./my-project
 2. 문서는 `--content docs`, 설정 파일은 `--content config`, 전부는 `--content all`.
 3. 반환된 `file_path`의 `start_line`으로 바로 이동하세요. `file_path`는 검색한 경로 기준의 상대 경로입니다(예: `./my-project/<file_path>`). git URL 결과는 로컬 체크아웃이 남지 않으므로 직접 클론하거나 원격에서 여세요. 같은 내용을 다시 검색하거나 grep 하지 마세요.
 4. 유망한 결과의 `file_path`와 `start_line`으로 `csp find-related`를 사용해 비슷한 구현을 추가 탐색(선택).
-5. 리포지토리 전체에서 리터럴 문자열의 모든 출현 위치가 필요할 때만 grep 사용 (예: 이름이 바뀐 함수의 모든 호출처).
+5. 답이 의존하는 리포지토리나 형제 리포지토리에 있을 수 있다면, 관련 리포지토리 경로를 모두 한 번의 `csp search` 호출에 넘기기.
+6. 리포지토리 전체에서 리터럴 문자열의 모든 출현 위치가 필요할 때만 grep 사용 (예: 이름이 바뀐 함수의 모든 호출처).
 ````
 
 </details>
@@ -176,7 +181,7 @@ pnpm update -g @pleaseai/csp    # pnpm
 - **토큰 효율적**: 관련 청크만 반환하므로 grep+read 대비 약 98% 적은 토큰을 사용합니다.
 - **제로 셋업**: API 키, GPU, 외부 서비스 없이 CPU에서 동작합니다.
 - **MCP 서버**: Claude Code, Cursor, Codex, OpenCode, VS Code 등 MCP 호환 에이전트와 함께 사용 가능합니다.
-- **로컬 / 원격**: 로컬 경로 또는 git URL을 모두 받습니다.
+- **로컬 / 원격**: 로컬 경로 또는 git URL을 모두 받고, 여러 개를 넘겨 관련 리포지토리를 함께 검색할 수도 있습니다.
 - **단일 바이너리**: 자체 완결형 [Rust](https://www.rust-lang.org/) 실행 파일 — Homebrew로는 런타임 없이 설치하거나, npm/bun/pnpm으로 설치(`PATH`에 Node 22+ 또는 Bun 필요).
 
 ## MCP 서버
@@ -340,8 +345,10 @@ args = [
 
 | 도구 | 설명 |
 |------|------|
-| `search` | 자연어 또는 코드 쿼리로 코드베이스를 검색. `repo`는 로컬 디렉터리 경로 또는 https:// git URL. |
+| `search` | 자연어 또는 코드 쿼리로 코드베이스를 검색. `repo`는 로컬 디렉터리 경로 또는 https:// git URL이며, 목록으로 넘기면 여러 리포지토리를 함께 검색. |
 | `find_related` | 파일 경로와 라인 번호를 받아, 해당 위치의 코드와 의미적으로 유사한 청크를 반환. |
+
+`repo`를 목록으로 넘기면 여러 리포지토리를 하나의 코퍼스로 검색합니다. 리포지토리마다 따로 인덱싱·캐시하고, 합친 인덱스는 그중 하나가 바뀔 때까지 세션 안에서 재사용합니다. 결과 경로 앞에는 리포지토리 이름이 붙고(`service-b/src/invoices.ts`), 출력에는 이름에서 절대 경로나 URL로 가는 `repos` 맵이 들어갑니다. `find_related`에는 같은 목록과 이름이 붙은 경로를 넘기세요. 중복 항목은 무시하고, 빈 목록은 오류입니다. 서버의 `--ref`는 `repo`를 생략했을 때만 적용되므로 목록 항목에는 적용되지 않습니다.
 
 두 도구 모두 결과당 반환 코드를 제한하는 `max_snippet_lines`를 받습니다. 기본값은 `10`으로, 시그니처+본문 앞부분 미리보기라 에이전트가 위치를 싸게 확인한 뒤 전체 맥락은 파일로 이동해 봅니다. 위치만 필요하면 `0`, 미리보기로 부족하면 `null`로 전체 청크를 받습니다.
 
@@ -461,6 +468,9 @@ csp search "authentication flow" --index my-index
 # 원격 리포지토리 검색 (필요할 때 클론)
 csp search "save model to disk" https://github.com/MinishLab/model2vec
 
+# 여러 리포지토리를 한 번에 검색 (결과 경로 앞에 리포지토리 이름이 붙음)
+csp search "invoice endpoint" ./service-a ./service-b
+
 # 결과 개수 제한
 csp search "save model to disk" ./my-project --top-k 10
 
@@ -472,6 +482,8 @@ csp find-related src/auth.ts 42 ./my-project
 ```
 
 `--content`는 `code` (기본), `docs`, `config`, `all`을 받습니다. `path`를 생략하면 현재 디렉터리를 사용합니다. git URL도 받습니다. `csp`가 `$PATH`에 없다면 `bunx @pleaseai/csp`로 대체하세요.
+
+경로나 URL을 여러 개 넘기면 하나의 코퍼스로 검색하므로, A 리포지토리에서 던진 쿼리로 B 리포지토리에 정의된 엔드포인트를 찾을 수 있습니다. 인덱스는 리포지토리마다 따로 캐시하고 검색할 때 합치며, 합친 인덱스는 저장하지 않습니다. 결과 경로 앞에는 리포지토리 이름이 붙고(`service-b/src/invoices.ts`, 이름이 겹치면 `service-b-2`), 출력에는 이름에서 절대 경로나 URL로 가는 `repos` 맵이 들어갑니다. 이름이 붙은 경로를 `find-related`에 넘기면 알려진 위치에서 출발해 모든 리포지토리를 검색합니다. `--index`와 `--ref`는 각각 소스 하나만 가리키므로, 경로 여러 개와 함께 쓰면 오류입니다.
 
 `csp search`나 `csp find-related`를 `--index` 없이 실행하면, `csp`는 소스와 콘텐츠 선택을 키로 하여 글로벌 캐시 `~/.csp/index/`에 자동으로 인덱싱·캐시합니다. 다음 실행 때 캐시를 재사용하며, 소스 파일이 바뀌면 콘텐츠 해시로 자동 무효화되므로 수동으로 다시 인덱싱할 필요가 없습니다. 무효화된 캐시는 증분으로 다시 만들어집니다. 내용이 바뀐 파일만 다시 청킹·임베딩하고, 바뀌지 않은 파일은 기존 청크·벡터·희소 포스팅을 그대로 유지합니다. 청킹 방식(청커나 tree-sitter 문법)이 달라지는 업그레이드 뒤에는 캐시 전체를 다시 만들고, 문법을 불러올 수 없어서(예: 문법을 내려받기 전 오프라인 상태) 줄 단위로 나눴던 파일은 그 문법을 불러올 수 있게 되면 다시 청킹합니다. 정적 musl 바이너리에서는 바이너리에 포함된 문법만 불러올 수 있으므로, 내려받은 문법은 여기에 해당하지 않습니다. `--index <경로>`를 지정하면 그 경로를 그대로 사용하고 자동 캐시를 우회합니다. `csp index -o <경로>`는 명시적 영속화 전용(`-o` 필수)이며 자동 캐시와는 독립적입니다. 같은 `<경로>`로 다시 실행하면 그곳에 있는 인덱스를 바탕으로, 위에서 설명한 자동 캐시와 같은 규칙에 따라 증분으로 다시 만듭니다. 그 인덱스를 만들 때와 모델, 검색기, 청커, `--content` 선택 중 하나라도 다르면 전체를 다시 만들고, git URL 소스는 항상 처음부터 만듭니다.
 
