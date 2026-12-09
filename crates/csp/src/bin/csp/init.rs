@@ -77,9 +77,12 @@ impl Agent {
             Agent::Copilot => "copilot",
             Agent::Cursor => "cursor",
             Agent::Gemini => "gemini",
+            Agent::Grok => "grok",
+            Agent::Kilo => "kilo",
             Agent::Kiro => "kiro",
             Agent::Opencode => "opencode",
             Agent::Pi => "pi",
+            Agent::Qwen => "qwen",
             Agent::Reasonix => "reasonix",
         }
     }
@@ -103,9 +106,12 @@ impl Agent {
             Agent::Copilot => include_str!("agents/copilot.md"),
             Agent::Cursor => include_str!("agents/cursor.md"),
             Agent::Gemini => include_str!("agents/gemini.md"),
+            Agent::Grok => include_str!("agents/grok.md"),
+            Agent::Kilo => include_str!("agents/kilo.md"),
             Agent::Kiro => include_str!("agents/kiro.md"),
             Agent::Opencode => include_str!("agents/opencode.md"),
             Agent::Pi => include_str!("agents/pi.md"),
+            Agent::Qwen => include_str!("agents/qwen.md"),
             Agent::Reasonix => include_str!("agents/reasonix.md"),
         }
     }
@@ -137,6 +143,34 @@ mod tests {
     fn agent_path_uses_github_for_copilot() {
         assert_eq!(Agent::Copilot.agent_path(), ".github/agents/csp-search.md");
         assert_eq!(Agent::Claude.agent_path(), ".claude/agents/csp-search.md");
+    }
+
+    #[test]
+    fn init_writes_grok_qwen_and_kilo_agents() {
+        let dir = tempdir().unwrap();
+        for (agent, rel, frontmatter) in [
+            (
+                Agent::Grok,
+                ".grok/agents/csp-search.md",
+                "read_file for any",
+            ),
+            (
+                Agent::Qwen,
+                ".qwen/agents/csp-search.md",
+                "  - run_shell_command\n",
+            ),
+            (
+                Agent::Kilo,
+                ".kilo/agents/csp-search.md",
+                "mode: subagent\n",
+            ),
+        ] {
+            assert_eq!(run_init(agent, false, dir.path()).unwrap(), rel);
+            let written = std::fs::read_to_string(dir.path().join(rel)).unwrap();
+            assert_eq!(written, agent.template());
+            assert!(written.starts_with("---\nname: csp-search\n"), "{rel}");
+            assert!(written.contains(frontmatter), "{rel}");
+        }
     }
 
     #[test]

@@ -67,7 +67,10 @@ fn user_instructions_path(agent: Agent, dirs: &UserDirs) -> Option<PathBuf> {
         Agent::Gemini | Agent::Antigravity => Some(home.join(".gemini/GEMINI.md")),
         Agent::Commandcode => Some(home.join(".commandcode/AGENTS.md")),
         Agent::Kiro => Some(home.join(".kiro/steering/csp.md")),
+        Agent::Grok => Some(home.join(".grok/AGENTS.md")),
+        Agent::Kilo => Some(dirs.xdg_config_dir().join("kilo/AGENTS.md")),
         Agent::Opencode => Some(dirs.xdg_config_dir().join("opencode/AGENTS.md")),
+        Agent::Qwen => Some(home.join(".qwen/QWEN.md")),
         Agent::Reasonix => Some(home.join(".config/reasonix/REASONIX.md")),
         // Cursor's instructions are project-local .mdc rules; Copilot and Pi
         // have no user-level instructions file upstream either.
