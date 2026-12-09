@@ -197,15 +197,12 @@ impl LexicalIndex {
         }
     }
 
-    /// Set the order `get_scores` output is aligned to. Shimmer refuses an
-    /// order that does not list every indexed document exactly once.
+    /// Set the order `get_scores` output is aligned to. Both backends refuse
+    /// an order that does not list every indexed document exactly once.
     pub fn set_doc_order(&mut self, chunk_ids: Vec<String>) -> Result<(), String> {
         match self {
             LexicalIndex::Shimmer(index) => index.set_doc_order(chunk_ids),
-            LexicalIndex::Bm25(index) => {
-                index.set_doc_order(chunk_ids);
-                Ok(())
-            }
+            LexicalIndex::Bm25(index) => index.set_doc_order(chunk_ids),
         }
     }
 
