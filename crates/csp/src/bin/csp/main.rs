@@ -244,7 +244,9 @@ fn dispatch_with_stats(command: Command, stats_file: &Path) -> u8 {
             let built = if is_git_url(&path) {
                 CspIndex::from_git(&path, &options, None)
             } else {
-                CspIndex::from_path(Path::new(&path), &options)
+                // Seed from the index already in `out`, if compatible, so only
+                // changed files are re-chunked and re-embedded.
+                CspIndex::from_path_incremental(Path::new(&path), &options, Path::new(&out))
             };
             match built.and_then(|idx| idx.save(Path::new(&out), None)) {
                 Ok(()) => EXIT_SUCCESS,

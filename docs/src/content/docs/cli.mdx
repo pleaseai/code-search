@@ -35,7 +35,7 @@ csp find-related src/auth.ts 42 ./my-project
 | Command | Purpose |
 |---------|---------|
 | `csp search <query> [path]` | Search a local path or git URL. Flags: `--top-k`, `--content`, `--index`, `--max-snippet-lines`. |
-| `csp index <path> -o <dir>` | Build an index and persist it to an explicit directory. |
+| `csp index <path> -o <dir>` | Build an index and persist it to an explicit directory. Re-running it into the same `<dir>` reuses the unchanged files of the index already there. |
 | `csp find-related <file> <line> [path]` | Return chunks semantically similar to the code at that location. |
 | `csp mcp` | Run the [MCP server](/mcp-server) over stdio, or over streamable HTTP on `127.0.0.1` with `--http [--port 8000]` (bearer token from `CSP_MCP_TOKEN`, or generated and printed to stderr when unset). |
 | `csp init [--agent <name>] [--skill [--global] [--pointer]] [--force]` | Install the [`csp-search` sub-agent](/sub-agent), or with `--skill` the [`csp-search` skill](/sub-agent#skill). `--global` installs the skill under your home directory ([user-level install](/sub-agent#user-level-install)); `--pointer` adds a marked pointer to it in the agent's instructions file ([instructions pointer](/sub-agent#instructions-pointer)). `--force` overwrites existing skill files. |
@@ -49,7 +49,7 @@ When you run `csp search` or `csp find-related` **without** `--index`, `csp` aut
 
 A stale cache is rebuilt incrementally: only files whose content changed are re-chunked and re-embedded, and unchanged files keep their existing chunks, vectors, and sparse postings. The cache is also rebuilt in full after an upgrade that changes how files are chunked (the chunker or the tree-sitter grammars), and a file that was split by lines only because its grammar couldn't be loaded (for example, offline before the grammar was downloaded) is re-chunked once that grammar loads. On the static musl binary, only the grammars compiled into it load, so a downloaded grammar doesn't count there.
 
-Passing `--index <path>` uses that exact path instead and bypasses the auto-cache. `csp index -o <path>` is for explicit persistence only (`-o` is required) and is independent of the auto-cache.
+Passing `--index <path>` uses that exact path instead and bypasses the auto-cache. `csp index -o <path>` is for explicit persistence only (`-o` is required) and is independent of the auto-cache. Running it again into the same `<path>` reuses the index already there the same way: only changed files are re-chunked and re-embedded. If that index was built with another model, retriever, chunker, or `--content` selection, it is rebuilt in full, and a git URL source is always built in full.
 
 ### Large files
 

@@ -29,6 +29,8 @@ for r in &results {
 }
 ```
 
+`CspIndex::from_path_incremental(path, &options, index_dir)` builds the same index but reuses the unchanged files of one saved in `index_dir` with `save`. When `index_dir` holds no index, or one built with other settings, it builds in full.
+
 ## JavaScript / TypeScript
 
 [`@pleaseai/csp-sdk`](https://www.npmjs.com/package/@pleaseai/csp-sdk) is a native (napi-rs) addon that runs the same Rust search engine **in-process**: no subprocess, no JSON round-trip. The build entrypoints are async; the per-query calls are sync.
@@ -46,9 +48,14 @@ const results = index.search('save model to disk', { topK: 3 })
 for (const { chunk, score } of results) {
   console.log(score.toFixed(3), chunk.location) // e.g. 0.871 src/index.ts:42-58
 }
+
+// Save it, and later rebuild reusing the files that haven't changed
+index.save('./.csp-index')
+const updated = await CspIndex.fromPath('./my-project', { content: [ContentType.Code], indexDir: './.csp-index' })
+updated.save('./.csp-index')
 ```
 
-`CspIndex` exposes `fromPath`, `fromGit`, and `loadFromDisk` (async), plus `search`, `findRelated`, `save`, and `stats` (sync). Chunk fields are camel-cased at the JS boundary: `chunk.filePath`, `chunk.startLine`, `chunk.endLine`.
+`CspIndex` exposes `fromPath`, `fromGit`, and `loadFromDisk` (async), plus `search`, `findRelated`, `save`, and `stats` (sync). `fromPath`'s `indexDir` option is only read: an index there that was built with other settings is ignored and the index is built in full, and nothing is written until you call `save`. `fromGit` rejects `indexDir`. Chunk fields are camel-cased at the JS boundary: `chunk.filePath`, `chunk.startLine`, `chunk.endLine`.
 
 <Aside type="note" title="Two npm packages">
   **`@pleaseai/csp`** ships the `csp` **CLI + MCP server** behind a launcher (it does not expose a JS API), while **`@pleaseai/csp-sdk`** is the in-process **library** SDK. Both are built from the one Rust core; the crate is on crates.io as [`code-search-please`](https://crates.io/crates/code-search-please) with library name `csp`.
