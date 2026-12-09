@@ -17,14 +17,16 @@ use crate::indexing::grammars::chunker_fingerprint;
 use crate::indexing::lexical::{load_retriever, retriever_for_manifest, LexicalIndex, Retriever};
 use crate::indexing::types::{validate_layout, FileManifest, PreviousIndex};
 use crate::search::{search as run_search, SearchOptions as RunSearchOptions, SearchResult};
-use crate::types::{chunk_from_dict, chunk_to_dict, Chunk, ChunkDict, ContentType, IndexStats};
+use crate::types::{Chunk, ContentType, IndexStats};
 
 /// On-disk index schema version. Bump when the persisted layout changes so
 /// older caches are rebuilt rather than misread. v2: per-file `files` manifest
 /// and id-keyed `bm25.json` (upstream #225). v3: Shimmer `sparse_index.bin` or
 /// the BM25 fallback, recorded as `retriever` / `sparseModelId` (upstream #341).
-/// v4: `chunkerFingerprint` and per-file `missingGrammar` (#94).
-pub const INDEX_SCHEMA_VERSION: u32 = 4;
+/// v4: `chunkerFingerprint` and per-file `missingGrammar` (#94). v5: a per-file
+/// `slot` on every `chunks.json` entry, so a load detects swapped chunks that
+/// share a `startLine` (#168).
+pub const INDEX_SCHEMA_VERSION: u32 = 5;
 
 /// Default content selection (code-only).
 pub const DEFAULT_CONTENT: &[ContentType] = &[ContentType::Code];
@@ -32,6 +34,7 @@ pub const DEFAULT_CONTENT: &[ContentType] = &[ContentType::Code];
 /// Default result count when `top_k` is omitted.
 const DEFAULT_TOP_K: usize = 5;
 
+mod chunks_file;
 mod manifest;
 mod merge;
 mod model_kind;
@@ -399,8 +402,7 @@ impl CspIndex {
         }
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
 
-        let serialized: Vec<ChunkDict> = self.chunks.iter().map(chunk_to_dict).collect();
-        let chunks_json = serde_json::to_string(&serialized).map_err(|e| e.to_string())?;
+        let chunks_json = chunks_file::to_json(&self.chunks)?;
         std::fs::write(dir.join("chunks.json"), &chunks_json).map_err(|e| e.to_string())?;
 
         self.sparse_index.save(dir).map_err(|e| e.to_string())?;
@@ -484,13 +486,15 @@ impl CspIndex {
         }
 
         let retriever = retriever_for_manifest(kind, manifest.sparse_model_id.as_deref())?;
-        let chunks = read_chunks(dir)?;
+        let (chunks, slots) = chunks_file::read(dir)?;
         let sparse_index = LexicalIndex::load(dir, &retriever).map_err(|e| e.to_string())?;
         let semantic_index = SelectableBasicBackend::load(dir)?;
         if chunks.len() != sparse_index.num_docs() || chunks.len() != semantic_index.vectors.len() {
             return Err("Persisted index components have inconsistent document counts".to_string());
         }
-        validate_layout(&chunks, &manifest.files, sparse_index.doc_order()).map_err(|e| {
+        validate_layout(&chunks, &manifest.files, sparse_index.doc_order())
+            .and_then(|()| chunks_file::validate_slots(&chunks, &slots))
+            .map_err(|e| {
             format!(
                 "Persisted index at {} has an inconsistent layout: {e}. Rebuild it with `csp index`.",
                 dir.display()
@@ -557,15 +561,10 @@ fn compute_file_sizes(root: &Path, chunks: &[Chunk]) -> HashMap<String, u64> {
         .collect()
 }
 
-/// Read and validate `<dir>/chunks.json`.
+/// Read and validate `<dir>/chunks.json`, including each chunk's slot.
 pub(crate) fn read_chunks(dir: &Path) -> Result<Vec<Chunk>, String> {
-    let chunks_raw = std::fs::read_to_string(dir.join("chunks.json")).map_err(|e| e.to_string())?;
-    let chunk_values: Vec<serde_json::Value> =
-        serde_json::from_str(&chunks_raw).map_err(|e| e.to_string())?;
-    let mut chunks = Vec::with_capacity(chunk_values.len());
-    for v in &chunk_values {
-        chunks.push(chunk_from_dict(v).map_err(|e| e.to_string())?);
-    }
+    let (chunks, slots) = chunks_file::read(dir)?;
+    chunks_file::validate_slots(&chunks, &slots)?;
     Ok(chunks)
 }
 

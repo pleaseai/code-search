@@ -262,8 +262,11 @@ The public façade (parallels `SembleIndex`):
   on the seed, same-language, excludes seed), `save` / `load_from_disk` (persists chunks +
   `sparse_index.bin` or `bm25.json` + semantic + `manifest.json` incl. the per-file `files`
   manifest and `retriever` / `sparseModelId`, plus csp-only `chunkerFingerprint` and per-file
-  `missingGrammar` (#94, ADR-0005 amendment); `INDEX_SCHEMA_VERSION = 4`; load rejects other
-  versions and chunk/vector/sparse-order count mismatches, and loads the model the manifest
+  `missingGrammar` (#94, ADR-0005 amendment), and a csp-only per-file `slot` on every
+  `chunks.json` entry (#168: orders chunks the chunker split from one long line, which share
+  `startLine`); `INDEX_SCHEMA_VERSION = 5`; load rejects other versions, chunk/vector/sparse-order
+  count mismatches, and a chunk whose `slot` is not its position among its file's chunks, and
+  loads the model the manifest
   names, failing when its kind differs from the manifest's `modelKind` — csp-only, #166). `from_path_with_retriever` is the seam tests use to pin a retriever.
 - `merge(Vec<(source, CspIndex)>)` (`index/merge.rs`, upstream #263) — one in-memory index over
   several repos: sources normalized (git URL or any `scheme://` as-is, local path `~`-expanded and

@@ -98,3 +98,26 @@ fn load_rejects_non_contiguous_chunks_without_a_manifest() {
     let err = CspIndex::load_from_disk(dir.path()).unwrap_err();
     assert!(err.contains("a.ts are not contiguous"), "{err}");
 }
+
+/// #168: the chunker splits one long line (minified JS) into several chunks
+/// that share `startLine` and `endLine`, so line order can't tell them apart.
+/// The persisted per-file slot can.
+#[test]
+fn load_rejects_swapped_chunks_that_share_a_start_line() {
+    let line: String = (0..60)
+        .map(|i| format!("function handler{i}(a){{return a*{i}+{i}}};"))
+        .collect();
+    let (_src, dir) = saved_index(&[("a.js", &format!("{line}\n"))]);
+    let chunks = read_chunk_list(dir.path());
+    assert!(chunks.len() >= 2, "fixture must chunk into several pieces");
+    assert_eq!(chunks[0]["startLine"], chunks[1]["startLine"]);
+    assert_eq!(chunks[0]["slot"], 0);
+    assert_eq!(chunks[1]["slot"], 1);
+    // The unmodified index loads: equal start lines are a valid layout.
+    CspIndex::load_from_disk(dir.path()).unwrap();
+
+    swap_chunks(dir.path(), 0, 1);
+    let err = CspIndex::load_from_disk(dir.path()).unwrap_err();
+    assert!(err.contains("inconsistent layout"), "{err}");
+    assert!(err.contains("a.js are out of order"), "{err}");
+}
