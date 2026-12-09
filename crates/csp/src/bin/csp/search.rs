@@ -297,7 +297,7 @@ mod tests {
     fn search_output_records_savings_when_stats_file_given() {
         let dir = build_index_dir();
         let idx = CspIndex::from_path(dir.path(), &LoadOptions::default()).unwrap();
-        // The source tree is still on disk, so sizes are read lazily per result.
+        // Sizes are recorded at build time, in the per-file manifest.
         // Look the size up under the path the chunks actually carry — that is
         // the key `save_search_stats` will use.
         let indexed_path = idx.chunks[0].file_path.clone();
@@ -312,7 +312,7 @@ mod tests {
         assert_eq!(lines.len(), 1);
         let record: serde_json::Value = serde_json::from_str(lines[0]).unwrap();
         assert_eq!(record["call"], "search");
-        // A nonzero value, not just the key: a lazy lookup that resolved nothing
+        // A nonzero value, not just the key: a size lookup that resolved nothing
         // would still serialize `"file_chars":0`.
         assert!(record["file_chars"].as_u64().unwrap() > 0);
         assert!(record["snippet_chars"].as_u64().unwrap() > 0);

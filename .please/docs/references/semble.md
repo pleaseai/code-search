@@ -246,7 +246,7 @@ in which case the file is re-chunked like a changed one; otherwise the file is d
 its old sparse postings removed and new ones added (`reindex_file`), and its chunks embedded. Paths in
 the previous manifest that the walk no longer yields have their postings removed. Finally
 `set_doc_order(chunk_ids)` and the rows are wrapped via `SelectableBasicBackend::from_normalized`.
-Returns chunks + sparse index + dense + a `files: FileManifest` (`{hash, start, count, missingGrammar?}`
+Returns chunks + sparse index + dense + a `files: FileManifest` (`{hash, start, count, missingGrammar?, chars?}`
 per file; a valid file that yields no chunks gets `count = 0`). A `previous` whose manifest has another
 `chunkerFingerprint` never gets here: `load_previous_for_incremental` rejects it, so the build is full. Empty → error. Divergence from upstream: the reuse
 key is the content hash, not `mtime_ns` (ADR-0005); the "same vector layout → mutate in place"
@@ -276,7 +276,7 @@ The public façade (parallels `SembleIndex`):
   label → source (a resolved path, or a URL as the caller wrote it; empty on an unmerged index). Rejects no parts, a different dense model (csp also
   compares model kind and dimension, not just the id) or sparse retriever/model, and the same repo
   twice. csp-only: the `files` manifest (incl. `missingGrammar`) is re-keyed and re-offset, and
-  `file_sizes` delegate per label so lazy local reads stay lazy; `save` refuses a merged index
+  `file_sizes` delegate per label (`"{label}/{path}"`); `save` refuses a merged index
   (upstream never persists one).
 - `load_or_build_index` (`LoadOrBuildOptions`) — the cache-aware entry the CLI/MCP use: load from
   `~/.csp/index/<hash>` on a validated hit; on a miss for a local path, seed the rebuild with
@@ -421,14 +421,16 @@ Ported faithfully (`LazyLock<Regex>` for the static patterns, `RefCell<HashMap>`
   (Total saved, efficiency bar, By Period; By Call Type gated behind `--verbose`). `clear_savings`.
 - **Divergence**: fixed `~/.csp/savings.jsonl` (not the OS cache dir); no `flock` (sub-4KB
   appends are atomic on POSIX); header is "Csp".
-- **Divergence** (issue #90): `file_chars` sizes come from `indexing::file_sizes::FileSizes` —
-  a local source root is read lazily per returned result with a memo (misses memoized too), where
-  upstream `_compute_file_sizes` runs eagerly over every indexed file in `SembleIndex.__init__`.
-  Git sources still capture eagerly at clone time (the temp checkout is gone by search time).
-  Because the read now happens inside a live search, it is bounded by `get_max_file_bytes()` (the
-  same ceiling the indexer applies) — upstream, running at construction time, has no such bound.
-  Decoding matches upstream `read_file_text` (`errors="replace"`) and the csp indexer
-  (`String::from_utf8_lossy`), so a non-UTF-8 file that got indexed still gets sized.
+- **Divergence** (#90, #93): `file_chars` sizes come from `indexing::file_sizes::FileSizes`,
+  built from the per-file manifest: the indexer records each file's UTF-16 length
+  (`FileManifestEntry::chars`, persisted as `files.<path>.chars` in `manifest.json`) while it reads
+  the file to hash it, for reused files too, so a partial reindex refreshes every entry and drops
+  removed files. Upstream `_compute_file_sizes` re-reads every indexed file eagerly in
+  `SembleIndex.__init__`, so its sizes describe the tree as it is now. csp's describe the indexed
+  content, need no search-time I/O, and also work for a git index reloaded from cache and for a
+  moved local source. Decoding matches upstream `read_file_text` (`errors="replace"`) and the csp
+  indexer (`String::from_utf8_lossy`). An index written before `chars` existed (a schema-5 dev
+  build) loads with no sizes, so its `file_chars` is 0 until it is rebuilt.
 
 ### 4.16 MCP — `csp/src/mcp.rs` (core) + `csp/src/bin/csp/mcp_server.rs` (rmcp transport)
 

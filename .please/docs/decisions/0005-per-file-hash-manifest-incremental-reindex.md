@@ -117,3 +117,25 @@ without the bump it would reuse a new cache and, on its next incremental rebuild
 manifest back without `chunkerFingerprint` or `missingGrammar`. The bump makes it reject the
 cache instead. Old caches are rebuilt in place under the same cache key, so no orphan entry is
 left behind.
+
+## Amendment — persisted per-file sizes (2026-12-09, [#93](https://github.com/pleaseai/code-search/issues/93))
+
+Token-savings telemetry needs each returned file's UTF-16 length (`file_chars`). It used to be
+read lazily from the source at search time (#92), which drifted from the indexed content once the
+source changed and was unavailable for a git index reloaded from cache or a moved source.
+
+- **`files.<path>.chars`** (`FileManifestEntry.chars`, omitted when unset): the UTF-16 length of
+  the file's lossily decoded text, computed while the indexer reads the file to hash it. It is
+  recorded for every file, reused ones included, so an incremental rebuild refreshes all entries,
+  updates changed files and drops removed ones with the rest of the manifest.
+- **Why the manifest:** the size is per-file metadata keyed exactly like the hash it describes,
+  and `manifest.json` is written last by `save`, after the chunks, sparse index and vectors. A
+  separate file could be left out of step with them by an interrupted write; a field in
+  `chunks.json` would repeat the size on every chunk.
+- **No schema bump.** Schema 5 (#168) is unreleased, so it is extended in place. A schema-5
+  manifest without `chars` (a dev build between #208 and #93) still loads; its files have no size
+  and report `file_chars` 0 until the index is rebuilt. Such a build ignores the new key, so on
+  its own incremental rebuild it writes the manifest back without sizes; the same entries are
+  sized again by the next rebuild from a current build.
+- `FileSizes` is now the captured map plus a merged index's parts; the lazy read, its path guards
+  and its `Mutex` memo are gone.
