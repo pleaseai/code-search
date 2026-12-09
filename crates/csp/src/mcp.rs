@@ -315,10 +315,21 @@ impl<S: LoadOrBuild> IndexCache<S> {
             .map(|(source, index)| (source, CspIndex::clone(&index)))
             .collect();
         let index = Arc::new(CspIndex::merge(owned)?);
-        self.merged = Some(MergedEntry {
-            parts: indexes,
-            index: index.clone(),
+        // A list longer than the cache evicts its own first parts while the
+        // later ones load. Memoizing then would pin those evicted indexes and
+        // could never hit (they reload as new `Arc`s), so only a merge whose
+        // parts are all still cached is kept.
+        let all_cached = indexes.iter().all(|part| {
+            self.tasks
+                .values()
+                .any(|entry| Arc::ptr_eq(&entry.index, part))
         });
+        if all_cached {
+            self.merged = Some(MergedEntry {
+                parts: indexes,
+                index: index.clone(),
+            });
+        }
         Ok(index)
     }
 
@@ -485,6 +496,9 @@ pub fn get_repo_index<S: LoadOrBuild>(
         }
         Some(RepoSelection::Many(list)) => list,
     };
+    // Each repo loads under the first spelling the caller gave, so the cache
+    // keys match what a single-repo call with that spelling uses.
+    let mut keys: Vec<String> = Vec::with_capacity(list.len());
     let mut repos: Vec<&str> = Vec::with_capacity(list.len());
     for repo in list {
         if repo.is_empty() {
@@ -492,7 +506,9 @@ pub fn get_repo_index<S: LoadOrBuild>(
                 "`repo` list entries must be non-empty local paths or git URLs.".to_string(),
             );
         }
-        if !repos.contains(&repo.as_str()) {
+        let key = dedup_key(repo);
+        if !keys.contains(&key) {
+            keys.push(key);
             repos.push(repo);
         }
     }
@@ -508,6 +524,15 @@ pub fn get_repo_index<S: LoadOrBuild>(
         return Ok(parts.remove(0).1);
     }
     cache.get_merged(parts)
+}
+
+/// The spelling a `repo` list is de-duplicated on: the source `merge`
+/// resolves it to (symlinks resolved, no trailing separator), so `./r`, `r`,
+/// and `r/` collapse to one entry instead of failing `merge` as the same repo
+/// twice. Only compared, never loaded: each repo loads under the caller's
+/// spelling.
+fn dedup_key(repo: &str) -> String {
+    crate::indexing::index::resolve_source(repo)
 }
 
 /// `search` tool handler. Returns a JSON string (results or `{error}`), or an

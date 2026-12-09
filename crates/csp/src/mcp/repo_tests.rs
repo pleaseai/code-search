@@ -125,6 +125,60 @@ fn repo_list_duplicates_collapse_in_order() {
 }
 
 #[test]
+fn repo_list_collapses_spellings_of_one_repo() {
+    let mut cache = IndexCache::with_seam(PerRepo::default());
+    let trailing = format!("{API}/");
+    let dotted = "/tmp/csp-repo-tests/./web/../api";
+    let out = search(&mut cache, &many(&[&trailing, API, dotted, WEB]));
+    assert_eq!(out["repos"], json!({ "api": API, "web": WEB }), "{out}");
+    // Loaded once, under the first spelling the caller gave.
+    assert_eq!(cache.seam.builds(&trailing), 1);
+    assert_eq!(cache.seam.builds(API), 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn repo_list_keeps_two_repos_a_symlinked_parent_tells_apart() {
+    // `ws/link/../api` is `ext/api`, not `ws/api`: lexical folding would drop
+    // one of these two repos from the list.
+    let tmp = tempfile::tempdir().unwrap();
+    for dir in ["ws/api", "ext/proj", "ext/api"] {
+        std::fs::create_dir_all(tmp.path().join(dir)).unwrap();
+    }
+    std::os::unix::fs::symlink(tmp.path().join("ext/proj"), tmp.path().join("ws/link")).unwrap();
+    let local = tmp.path().join("ws/api").to_string_lossy().into_owned();
+    let through_link = tmp
+        .path()
+        .join("ws/link/../api")
+        .to_string_lossy()
+        .into_owned();
+    let mut cache = IndexCache::with_seam(PerRepo::default());
+    let merged = get_repo_index(
+        Some(&many(&[&local, &through_link])),
+        None,
+        None,
+        CODE,
+        &mut cache,
+    )
+    .unwrap();
+    assert_eq!(merged.sources.len(), 2);
+}
+
+#[test]
+fn a_list_longer_than_the_cache_is_not_memoized() {
+    let mut cache = IndexCache::with_seam(PerRepo::default());
+    let sources: Vec<String> = (0..=CACHE_MAX_SIZE)
+        .map(|i| format!("/tmp/csp-repo-tests/r{i}"))
+        .collect();
+    let repos = RepoSelection::Many(sources.clone());
+    let merged = get_repo_index(Some(&repos), None, None, CODE, &mut cache).unwrap();
+    // Every repo is searched, but the first part was evicted while the last
+    // loaded, so the merge is not kept (it would pin that evicted index).
+    assert_eq!(merged.sources.len(), sources.len());
+    assert!(cache.merged.is_none());
+}
+
+#[test]
 fn empty_repo_list_and_empty_entry_are_errors() {
     let mut cache = IndexCache::with_seam(PerRepo::default());
     let out = search(&mut cache, &many(&[]));

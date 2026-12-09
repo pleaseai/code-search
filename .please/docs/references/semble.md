@@ -411,12 +411,16 @@ Clean two-layer split:
   is also checked against the live model kinds (`ModelSignature`, csp-only, #166), so an index
   built with the stub / BM25 fallback is rebuilt once the models recover.
 - **Multi-repo `repo`** (upstream #263): `RepoSelection` is `string | string[]` (serde untagged).
-  `get_repo_index` (upstream `_get_index`) de-duplicates a list in order, rejects an empty list,
+  `get_repo_index` (upstream `_get_index`) de-duplicates a list in order (csp-only: on the source `merge`
+  resolves it to, so `./r`, `r`, and `r/` are one entry, loaded under the first spelling given;
+  upstream compares the raw strings and lets `merge` reject the spellings as duplicates), rejects an empty list,
   fetches each entry like a single explicit `repo`, and merges two or more through
   `IndexCache::get_merged` (upstream `get_merged`), which reuses the last merge while its parts
   are the same `Arc`s in the same order. The memo is dropped whenever one of its parts leaves the
   cache (stale rebuild, LRU, `evict`); upstream clears it only on idle eviction, since a rebuilt
-  part already misses its identity check. The memo lives in the one `IndexCache`, so stdio and
+  part already misses its identity check. A merge is memoized only while every part is still
+  cached: a list longer than `CACHE_MAX_SIZE` evicts its own first parts, and memoizing it would
+  pin them without ever hitting. The memo lives in the one `IndexCache`, so stdio and
   the shared HTTP server behave the same.
 - **Per-call `content`** (upstream #247): both tools take `content: Option<ContentSelection>`
   (`code | docs | config | all`); `resolve_content_selection` maps `None` → the server's

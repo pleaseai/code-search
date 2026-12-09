@@ -31,7 +31,7 @@ csp find-related src/auth.ts 42 ./my-project
 
 `--content` accepts `code` (default), `docs`, `config`, or `all`. `path` defaults to the current directory when omitted; git URLs are accepted.
 
-Passing several paths or URLs searches them as one corpus, so a query from repo A can find an endpoint defined in repo B. Each index is cached per repo and merged at query time; the merged index is never saved. Result paths are prefixed with the repo name (`service-b/src/invoices.ts`; a repeated name becomes `service-b-2`) and the output includes a `repos` map from prefix to absolute path or URL. Pass the prefixed path to `find-related` to search across all repos from a known location. `--index` and `--ref` each name a single source, so combining either with several paths is an error.
+Passing several paths or URLs searches them as one corpus, so a query from repo A can find an endpoint defined in repo B. Each index is cached per repo and merged at query time; the merged index is never saved. Result paths are prefixed with the repo name (`service-b/src/invoices.ts`; a repeated name becomes `service-b-2`) and the output includes a `repos` map from prefix to absolute path or URL. To search across all repos from a known location, pass the prefixed path to `find-related` along with the same paths (`csp find-related service-b/src/invoices.ts 12 ./service-a ./service-b`). `--index` and `--ref` each name a single source, so combining either with several paths is an error.
 
 <Render file="not-on-path" />
 
@@ -39,7 +39,7 @@ Passing several paths or URLs searches them as one corpus, so a query from repo 
 
 | Command | Purpose |
 |---------|---------|
-| `csp search <query> [path...]` | Search a local path or git URL, or several together. Flags: `--top-k`, `--content`, `--index`, `--max-snippet-lines`. |
+| `csp search <query> [path...]` | Search a local path or git URL, or several together. Flags: `--top-k`, `--content`, `--index`, `--ref`, `--max-snippet-lines`. |
 | `csp index <path> -o <dir>` | Build an index and persist it to an explicit directory. Re-running it into the same `<dir>` reuses the unchanged files of the index already there. |
 | `csp find-related <file> <line> [path...]` | Return chunks semantically similar to the code at that location. |
 | `csp mcp` | Run the [MCP server](/mcp-server) over stdio, or over streamable HTTP on `127.0.0.1` with `--http [--port 8000]` (bearer token from `CSP_MCP_TOKEN`, or generated and printed to stderr when unset). |
