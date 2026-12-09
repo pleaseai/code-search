@@ -101,18 +101,19 @@ fn load_rejects_non_contiguous_chunks_without_a_manifest() {
 
 /// #168: the chunker splits one long line (minified JS) into several chunks
 /// that share `startLine` and `endLine`, so line order can't tell them apart.
-/// The persisted per-file slot can.
+/// The persisted per-file slot can. Built by hand so the test needs no grammar.
 #[test]
 fn load_rejects_swapped_chunks_that_share_a_start_line() {
-    let line: String = (0..60)
-        .map(|i| format!("function handler{i}(a){{return a*{i}+{i}}};"))
-        .collect();
-    let (_src, dir) = saved_index(&[("a.js", &format!("{line}\n"))]);
+    let idx = build_index(vec![
+        make_chunk("a.js", 1, 1, Some("javascript"), "function a(){return 1};"),
+        make_chunk("a.js", 1, 1, Some("javascript"), "function b(){return 2};"),
+        make_chunk("b.js", 1, 3, Some("javascript"), "function c(){}"),
+    ]);
+    let dir = tempdir().unwrap();
+    idx.save(dir.path(), None).unwrap();
     let chunks = read_chunk_list(dir.path());
-    assert!(chunks.len() >= 2, "fixture must chunk into several pieces");
-    assert_eq!(chunks[0]["startLine"], chunks[1]["startLine"]);
-    assert_eq!(chunks[0]["slot"], 0);
-    assert_eq!(chunks[1]["slot"], 1);
+    let slots: Vec<_> = chunks.iter().map(|c| c["slot"].as_u64().unwrap()).collect();
+    assert_eq!(slots, [0, 1, 0]);
     // The unmodified index loads: equal start lines are a valid layout.
     CspIndex::load_from_disk(dir.path()).unwrap();
 
