@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.15](https://github.com/pleaseai/code-search/compare/v0.1.14...v0.1.15) (2026-12-09)
+
+
+### Bug Fixes
+
+* **index:** rebuild cached chunks when the chunker or grammar availability changes ([#188](https://github.com/pleaseai/code-search/issues/188)) ([2fe9c19](https://github.com/pleaseai/code-search/commit/2fe9c1937857d602fbc10fb63de5dd04429f8307))
+
 ## [0.1.14](https://github.com/pleaseai/code-search/compare/v0.1.13...v0.1.14) (2026-12-08)
 
 
