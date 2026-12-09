@@ -9,7 +9,11 @@
 //! `127.0.0.1`, `::1`) also rejects DNS-rebinding requests. Loopback does not
 //! identify the caller, though: on a shared machine any local account can
 //! connect. So every request must carry `Authorization: Bearer <token>`, with
-//! the token from [`TOKEN_ENV`] or generated at startup.
+//! the token from [`TOKEN_ENV`], from the file named by [`TOKEN_FILE_ENV`]
+//! (re-read when it changes, so the token rotates without a restart), or
+//! generated at startup.
+
+mod token;
 
 use std::convert::Infallible;
 use std::future::Future;
@@ -33,13 +37,11 @@ use tower_service::Service;
 
 use crate::mcp_server::{block_then_abandon, CspMcpServer};
 use csp::types::ContentType;
+use token::{resolve_token, TokenOrigin, TokenSource};
+pub use token::{TOKEN_ENV, TOKEN_FILE_ENV};
 
 /// Default `--port`, matching upstream semble.
 pub const DEFAULT_PORT: u16 = 8000;
-
-/// Environment variable holding the bearer token clients must send. An env var
-/// rather than a flag, so the token never shows up in another user's `ps`.
-pub const TOKEN_ENV: &str = "CSP_MCP_TOKEN";
 
 /// URL path the MCP endpoint is served at (upstream's default).
 const MCP_PATH: &str = "/mcp";
@@ -52,7 +54,10 @@ pub fn run_mcp_http(
     content: Vec<ContentType>,
     port: u16,
 ) -> Result<()> {
-    let (token, generated) = resolve_token(std::env::var(TOKEN_ENV).ok())?;
+    let (token, origin) = resolve_token(
+        std::env::var(TOKEN_ENV).ok(),
+        std::env::var(TOKEN_FILE_ENV).ok(),
+    )?;
     let rt = tokio::runtime::Runtime::new()?;
     // Abandon (not join) the runtime on exit, like stdio: a handler may be
     // mid index build on a worker, and shutdown must not wait for it.
@@ -62,14 +67,20 @@ pub fn run_mcp_http(
             "csp mcp: streamable HTTP on http://{}{MCP_PATH}",
             listener.local_addr()?
         );
-        if generated {
-            eprintln!(
-                "csp mcp: {TOKEN_ENV} is not set; send `Authorization: Bearer <token>` with this generated token:\n{token}"
-            );
+        match &origin {
+            TokenOrigin::Generated => eprintln!(
+                "csp mcp: neither {TOKEN_ENV} nor {TOKEN_FILE_ENV} is set; send `Authorization: Bearer <token>` with this generated token:\n{}",
+                token.current()
+            ),
+            TokenOrigin::File(path) => eprintln!(
+                "csp mcp: bearer token from {}; rewrite the file to rotate it",
+                path.display()
+            ),
+            TokenOrigin::Env => {}
         }
         let ct = CancellationToken::new();
         let server = CspMcpServer::new(default_source, default_ref, content);
-        let serving = tokio::spawn(serve(server, listener, ct.clone(), token.into()));
+        let serving = tokio::spawn(serve(server, listener, ct.clone(), token));
         supervise(serving, shutdown_signal(), ct).await
     })
 }
@@ -95,29 +106,15 @@ async fn supervise(
     }
 }
 
-/// The bearer token from `env_value` (trimmed), or a fresh random one. The
-/// flag is `true` when the token was generated.
-fn resolve_token(env_value: Option<String>) -> Result<(String, bool)> {
-    if let Some(token) = env_value.map(|t| t.trim().to_string()) {
-        if !token.is_empty() {
-            return Ok((token, false));
-        }
-    }
-    let mut bytes = [0u8; 32];
-    getrandom::fill(&mut bytes)
-        .map_err(|e| anyhow::anyhow!("csp mcp: cannot generate an auth token: {e}"))?;
-    let token = bytes.iter().map(|b| format!("{b:02x}")).collect();
-    Ok((token, true))
-}
-
 /// Accept connections on `listener` until `ct` is cancelled, serving every MCP
 /// session from clones of `server` (so all sessions share its index cache).
-/// Requests without `Authorization: Bearer <token>` are rejected.
+/// Requests without `Authorization: Bearer <token>` are rejected, checked
+/// against the token `token` holds when each request arrives.
 pub(crate) async fn serve(
     server: CspMcpServer,
     listener: TcpListener,
     ct: CancellationToken,
-    token: Arc<str>,
+    token: TokenSource,
 ) {
     let config = StreamableHttpServerConfig::default().with_cancellation_token(ct.child_token());
     let service = StreamableHttpService::new(
@@ -160,10 +157,10 @@ type McpService = StreamableHttpService<CspMcpServer, LocalSessionManager>;
 /// 404 everything else.
 async fn route(
     mut service: McpService,
-    token: Arc<str>,
+    token: TokenSource,
     req: Request<Incoming>,
 ) -> Result<Response<BoxBody<Bytes, Infallible>>, Infallible> {
-    if !authorized(&req, &token) {
+    if !authorized(&req, &token.current()) {
         let mut unauthorized = empty(StatusCode::UNAUTHORIZED);
         unauthorized
             .headers_mut()
@@ -276,10 +273,18 @@ mod tests {
 
     /// Start `serve` on an ephemeral loopback port with [`TOKEN`].
     async fn start(server: CspMcpServer) -> (SocketAddr, CancellationToken, JoinHandle<()>) {
+        start_with(server, TOKEN.into()).await
+    }
+
+    /// Start `serve` on an ephemeral loopback port checking `token`.
+    async fn start_with(
+        server: CspMcpServer,
+        token: TokenSource,
+    ) -> (SocketAddr, CancellationToken, JoinHandle<()>) {
         let listener = TcpListener::bind(bind_addr(0)).await.unwrap();
         let addr = listener.local_addr().unwrap();
         let ct = CancellationToken::new();
-        let serving = tokio::spawn(serve(server, listener, ct.clone(), TOKEN.into()));
+        let serving = tokio::spawn(serve(server, listener, ct.clone(), token));
         (addr, ct, serving)
     }
 
@@ -418,6 +423,41 @@ mod tests {
         serving.await.unwrap();
     }
 
+    /// #154: rewriting the token file rotates the token in the running server.
+    #[tokio::test]
+    async fn a_rotated_token_file_takes_effect_without_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("token");
+        let rotate = |contents: &str| {
+            let tmp = dir.path().join("token.tmp");
+            std::fs::write(&tmp, contents).unwrap();
+            std::fs::rename(&tmp, &path).unwrap();
+        };
+        std::fs::write(&path, "old-token\n").unwrap();
+        let (token, _) = resolve_token(None, Some(path.to_string_lossy().into_owned())).unwrap();
+        let server = CspMcpServer::for_test(None, Box::new(DiskLoadOrBuild::default()));
+        let (addr, ct, serving) = start_with(server, token).await;
+        let status = |auth: &'static str| async move {
+            let response = raw_request(addr, MCP_PATH, Some(auth)).await;
+            response.lines().next().unwrap_or_default().to_string()
+        };
+        let unauthorized = "HTTP/1.1 401 Unauthorized";
+
+        assert_ne!(status("Bearer old-token").await, unauthorized);
+        assert_eq!(status("Bearer new-token").await, unauthorized);
+
+        rotate("new-token\n");
+        assert_eq!(status("Bearer old-token").await, unauthorized);
+        assert_ne!(status("Bearer new-token").await, unauthorized);
+
+        // A broken rewrite keeps the last good token.
+        rotate("");
+        assert_ne!(status("Bearer new-token").await, unauthorized);
+
+        ct.cancel();
+        serving.await.unwrap();
+    }
+
     #[tokio::test]
     async fn non_mcp_paths_are_not_found() {
         let server = CspMcpServer::for_test(None, Box::new(DiskLoadOrBuild::default()));
@@ -428,19 +468,6 @@ mod tests {
 
         ct.cancel();
         serving.await.unwrap();
-    }
-
-    #[test]
-    fn token_comes_from_env_or_is_generated() {
-        assert_eq!(
-            resolve_token(Some("  secret \n".into())).unwrap(),
-            ("secret".to_string(), false)
-        );
-        let (generated, was_generated) = resolve_token(Some("   ".into())).unwrap();
-        assert!(was_generated);
-        assert_eq!(generated.len(), 64);
-        assert!(generated.chars().all(|c| c.is_ascii_hexdigit()));
-        assert_ne!(resolve_token(None).unwrap().0, generated);
     }
 
     #[test]

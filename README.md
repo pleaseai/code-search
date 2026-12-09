@@ -375,7 +375,20 @@ claude mcp add --transport http csp http://127.0.0.1:8000/mcp \
   --header "Authorization: Bearer $CSP_MCP_TOKEN"
 ```
 
-Every request must carry `Authorization: Bearer <token>`; anything else gets `401`. Set the token in the `CSP_MCP_TOKEN` environment variable before starting the server (for example `export CSP_MCP_TOKEN=$(openssl rand -hex 32)`). If it is unset, the server generates a random token on each start and prints it to stderr, so clients have to be updated after every restart. The token is read from the environment, not a flag, so it doesn't show up in other users' process lists.
+Every request must carry `Authorization: Bearer <token>`; anything else gets `401`. Set the token in the `CSP_MCP_TOKEN` environment variable before starting the server (for example `export CSP_MCP_TOKEN=$(openssl rand -hex 32)`). If neither it nor `CSP_MCP_TOKEN_FILE` (below) is set, the server generates a random token on each start and prints it to stderr, so clients have to be updated after every restart. The token is read from the environment, not a flag, so it doesn't show up in other users' process lists.
+
+To rotate the token without restarting the server (which would drop the warm model and index cache), keep the token in a file and point `CSP_MCP_TOKEN_FILE` at it instead of setting `CSP_MCP_TOKEN`. Setting both is an error. The server reads the file at startup, where a missing or empty file is an error, and re-reads it whenever the file changes (it checks on each request, so no signal or restart is needed). Write the new token to a temporary file next to the old one and rename it into place, so the server never reads a half-written file:
+
+```bash
+umask 077 && mkdir -p ~/.csp
+openssl rand -hex 32 > ~/.csp/mcp-token
+CSP_MCP_TOKEN_FILE=~/.csp/mcp-token csp mcp --http
+
+# Rotate: write a new file, then rename it over the old one.
+openssl rand -hex 32 > ~/.csp/mcp-token.new && mv ~/.csp/mcp-token.new ~/.csp/mcp-token
+```
+
+There is no overlap window: from the next request on, the old token gets `401`, so update the clients' `Authorization` header right after rotating. If a re-read fails or finds the file empty, the server logs a warning and keeps the last good token.
 
 The server binds to `127.0.0.1` only and rejects requests whose `Host` header is not a loopback name, so other machines can't reach it. The token keeps out other accounts on the same machine, which can reach loopback too. `--port` (default `8000`) is valid only with `--http`. `--content`, `--ref`, and the default `path` work as they do over stdio. Stop the server with Ctrl-C or SIGTERM.
 
