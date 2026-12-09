@@ -143,7 +143,7 @@ without detection. Neither case comes from a normal build.
 
 ## Amendment (2026-12-09): stale-key sweep and the recorded cache-key ref (#209)
 
-#207 changed how some sources are keyed (symlinked paths, macOS `/tmp` and `/var`, every
+[#207](https://github.com/pleaseai/code-search/pull/207) changed how some sources are keyed (symlinked paths, macOS `/tmp` and `/var`, every
 Windows path, git URL spellings). Each such source is rebuilt under its new key and the old leaf
 is never read again, but `csp clear orphans` only removed leaves whose source was gone.
 
