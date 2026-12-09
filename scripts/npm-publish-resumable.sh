@@ -4,7 +4,8 @@
 # For each package directory given, in order:
 #   1. read `name` and `version` from its package.json;
 #   2. skip it if that exact version is already on the registry;
-#   3. otherwise `npm publish <dir> --access public`, up to NPM_PUBLISH_ATTEMPTS
+#   3. otherwise `npm publish ./<dir> --access public` (a relative dir always
+#      gets a `./` prefix, see local_path), up to NPM_PUBLISH_ATTEMPTS
 #      times. Before each retry it waits and checks the registry again, because
 #      a failed attempt may still have published (e.g. a Sigstore tlog 409 after
 #      the upload went through). After the last failed attempt it waits
@@ -105,9 +106,21 @@ publish_one() {
   return 1
 }
 
+# Prints <dir> as a path npm can only read as a local folder (issue #192).
+# npm reads a bare `owner/repo` as a GitHub shorthand (EALLOWGIT) and a bare
+# `name` as a registry package; a trailing slash happened to avoid the first,
+# but stripping it for display must not hand npm `npm/darwin-arm64`.
+local_path() {
+  local dir="${1%/}"
+  case "$dir" in
+    /* | . | .. | ./* | ../*) echo "$dir" ;;
+    *) echo "./$dir" ;;
+  esac
+}
+
 failed=()
 for dir in "$@"; do
-  if ! publish_one "${dir%/}"; then
+  if ! publish_one "$(local_path "$dir")"; then
     failed+=("$dir")
   fi
 done

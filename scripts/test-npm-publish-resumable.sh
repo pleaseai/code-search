@@ -9,6 +9,9 @@
 #   fail-pub  publish fails, but the version is on the registry afterwards
 #   fail-lag  like fail-pub, but the next `npm view` doesn't see it yet
 # Publishing a version that is already on the registry fails (E403), as on npm.
+# Like npm-package-arg, the fake reads a publish spec as a local folder only if
+# it starts with `.`, `/` or `~/` or has more than one slash: a bare
+# `owner/repo` fails with EALLOWGIT and a bare `name` as a registry spec.
 #
 # Usage: scripts/test-npm-publish-resumable.sh   (needs node)
 set -euo pipefail
@@ -37,7 +40,25 @@ case "$1" in
     fi
     ;;
   publish)
-    read -r name version <<< "$(node -p 'const p = require(require("path").resolve(process.argv[1], "package.json")); p.name + " " + p.version' "$2")"
+    spec="$2"
+    echo "publish-spec $spec" >> "$FAKE_NPM_STATE/calls"
+    # Classify the spec like npm-package-arg: only a leading `.`, `/` or `~/`
+    # (or a slash outside the `owner/repo` shape) makes it a local folder.
+    case "$spec" in
+      .* | /* | '~/'*) ;;
+      */*)
+        if [[ "$spec" =~ ^[^/]+/[^/]+$ ]]; then
+          echo "npm error code EALLOWGIT" >&2
+          echo "npm error Refusing to fetch \"github:$spec\"" >&2
+          exit 1
+        fi
+        ;;
+      *)
+        echo "npm error code E404 (\"$spec\" is a registry spec, not a folder)" >&2
+        exit 1
+        ;;
+    esac
+    read -r name version <<< "$(node -p 'const p = require(require("path").resolve(process.argv[1], "package.json")); p.name + " " + p.version' "$spec")"
     key="${name//\//__}@$version"
     echo "publish $name@$version" >> "$FAKE_NPM_STATE/calls"
     if [ -f "$reg/$key" ]; then
@@ -96,15 +117,26 @@ plan() {
   printf '%s\n' "$@" > "$case_dir/state/plan/${name//\//__}"
 }
 
-# run <expected-exit> <dir-name>...: runs the script on the named dirs.
+# run <expected-exit> <dir-name>...: runs the script on the named dirs, by
+# absolute path.
 run() {
-  local expected="$1" status=0 dir
+  local expected="$1" dir
   shift
   local dirs=()
   for dir in "$@"; do dirs+=("$case_dir/pkgs/$dir"); done
-  PATH="$work/bin:$PATH" FAKE_NPM_STATE="$case_dir/state" \
-    NPM_PUBLISH_RETRY_DELAYS="0 0" NPM_PUBLISH_SETTLE_DELAY=0 \
-    "$script" "${dirs[@]}" > "$case_dir/out" 2>&1 || status=$?
+  run_rel "$expected" "${dirs[@]}"
+}
+
+# run_rel <expected-exit> <dir>...: runs the script from inside the case's
+# pkgs dir with the dirs passed verbatim, as the release workflows do
+# (e.g. `npm/darwin-arm64/`).
+run_rel() {
+  local expected="$1" status=0
+  shift
+  (cd "$case_dir/pkgs" &&
+    PATH="$work/bin:$PATH" FAKE_NPM_STATE="$case_dir/state" \
+      NPM_PUBLISH_RETRY_DELAYS="0 0" NPM_PUBLISH_SETTLE_DELAY=0 \
+      "$script" "$@") > "$case_dir/out" 2>&1 || status=$?
   sed 's/^/   | /' "$case_dir/out"
   if [ "$status" -ne "$expected" ]; then
     echo "   FAIL: exit $status, expected $expected"
@@ -120,6 +152,18 @@ expect_publishes() {
   [ -n "$want" ] && want="$want "
   if [ "$got" != "$want" ]; then
     echo "   FAIL: publish calls were [${got% }], expected [${want% }]"
+    failures=$((failures + 1))
+  fi
+}
+
+# expect_publish_specs <spec>...: the arguments the publish calls got, in order.
+expect_publish_specs() {
+  local got want
+  got="$(sed -n 's/^publish-spec //p' "$case_dir/state/calls" | tr '\n' ' ')"
+  want="$*"
+  [ -n "$want" ] && want="$want "
+  if [ "$got" != "$want" ]; then
+    echo "   FAIL: publish specs were [${got% }], expected [${want% }]"
     failures=$((failures + 1))
   fi
 }
@@ -178,6 +222,22 @@ plan @x/a fail fail fail
 run 1 a b
 expect_publishes @x/a@1.0.0 @x/a@1.0.0 @x/a@1.0.0 @x/b@1.0.0
 expect_on_registry @x/b@1.0.0
+
+new_case "relative dirs as release-sdk.yml passes them: npm gets ./ paths, never owner/repo"
+pkg npm/darwin-arm64 @x/sdk-darwin-arm64 1.0.0
+pkg npm/linux-x64-gnu @x/sdk-linux-x64-gnu 1.0.0
+run_rel 0 npm/darwin-arm64/ npm/linux-x64-gnu/
+expect_publish_specs ./npm/darwin-arm64 ./npm/linux-x64-gnu
+expect_publishes @x/sdk-darwin-arm64@1.0.0 @x/sdk-linux-x64-gnu@1.0.0
+expect_on_registry @x/sdk-darwin-arm64@1.0.0 @x/sdk-linux-x64-gnu@1.0.0
+
+new_case "relative dirs as release-please.yml passes them, plus . and a one-segment dir"
+pkg npm/dist/@x__cli-darwin-arm64 @x/cli-darwin-arm64 1.0.0
+pkg csp @x/cli 1.0.0
+printf '{"name":"%s","version":"%s"}\n' @x/root 1.0.0 > "$case_dir/pkgs/package.json"
+run_rel 0 npm/dist/@x__cli-darwin-arm64 csp .
+expect_publish_specs ./npm/dist/@x__cli-darwin-arm64 ./csp .
+expect_on_registry @x/cli-darwin-arm64@1.0.0 @x/cli@1.0.0 @x/root@1.0.0
 
 new_case "unreadable package.json fails instead of being skipped"
 mkdir -p "$case_dir/pkgs/broken"
