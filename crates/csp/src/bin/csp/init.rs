@@ -168,6 +168,7 @@ mod tests {
             assert_eq!(run_init(agent, false, dir.path()).unwrap(), rel);
             let written = std::fs::read_to_string(dir.path().join(rel)).unwrap();
             assert_eq!(written, agent.template());
+            let written = written.replace("\r\n", "\n");
             assert!(written.starts_with("---\nname: csp-search\n"), "{rel}");
             assert!(written.contains(frontmatter), "{rel}");
         }
