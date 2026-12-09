@@ -467,7 +467,7 @@ csp find-related src/auth.ts 42 ./my-project
 
 `--content`는 `code` (기본), `docs`, `config`, `all`을 받습니다. `path`를 생략하면 현재 디렉터리를 사용합니다. git URL도 받습니다. `csp`가 `$PATH`에 없다면 `bunx @pleaseai/csp`로 대체하세요.
 
-`csp search`나 `csp find-related`를 `--index` 없이 실행하면, `csp`는 소스와 콘텐츠 선택을 키로 하여 글로벌 캐시 `~/.csp/index/`에 자동으로 인덱싱·캐시합니다. 다음 실행 때 캐시를 재사용하며, 소스 파일이 바뀌면 콘텐츠 해시로 자동 무효화되므로 수동으로 다시 인덱싱할 필요가 없습니다. 무효화된 캐시는 증분으로 다시 만들어집니다. 내용이 바뀐 파일만 다시 청킹·임베딩하고, 바뀌지 않은 파일은 기존 청크·벡터·희소 포스팅을 그대로 유지합니다. 청킹 방식(청커나 tree-sitter 문법)이 달라지는 업그레이드 뒤에는 캐시 전체를 다시 만들고, 문법을 불러올 수 없어서(예: 문법을 내려받기 전 오프라인 상태) 줄 단위로 나눴던 파일은 그 문법을 불러올 수 있게 되면 다시 청킹합니다. 정적 musl 바이너리에서는 바이너리에 포함된 문법만 불러올 수 있으므로, 내려받은 문법은 여기에 해당하지 않습니다. `--index <경로>`를 지정하면 그 경로를 그대로 사용하고 자동 캐시를 우회합니다. `csp index -o <경로>`는 명시적 영속화 전용(`-o` 필수)이며 자동 캐시와는 독립적입니다.
+`csp search`나 `csp find-related`를 `--index` 없이 실행하면, `csp`는 소스와 콘텐츠 선택을 키로 하여 글로벌 캐시 `~/.csp/index/`에 자동으로 인덱싱·캐시합니다. 다음 실행 때 캐시를 재사용하며, 소스 파일이 바뀌면 콘텐츠 해시로 자동 무효화되므로 수동으로 다시 인덱싱할 필요가 없습니다. 무효화된 캐시는 증분으로 다시 만들어집니다. 내용이 바뀐 파일만 다시 청킹·임베딩하고, 바뀌지 않은 파일은 기존 청크·벡터·희소 포스팅을 그대로 유지합니다. 청킹 방식(청커나 tree-sitter 문법)이 달라지는 업그레이드 뒤에는 캐시 전체를 다시 만들고, 문법을 불러올 수 없어서(예: 문법을 내려받기 전 오프라인 상태) 줄 단위로 나눴던 파일은 그 문법을 불러올 수 있게 되면 다시 청킹합니다. 정적 musl 바이너리에서는 바이너리에 포함된 문법만 불러올 수 있으므로, 내려받은 문법은 여기에 해당하지 않습니다. `--index <경로>`를 지정하면 그 경로를 그대로 사용하고 자동 캐시를 우회합니다. `csp index -o <경로>`는 명시적 영속화 전용(`-o` 필수)이며 자동 캐시와는 독립적입니다. 같은 `<경로>`로 다시 실행하면 그곳에 있는 인덱스를 바탕으로, 위에서 설명한 자동 캐시와 같은 규칙에 따라 증분으로 다시 만듭니다. 그 인덱스를 만들 때와 모델, 검색기, 청커, `--content` 선택 중 하나라도 다르면 전체를 다시 만들고, git URL 소스는 항상 처음부터 만듭니다.
 
 인덱스를 가볍게 유지하기 위해 1 MB보다 큰 파일은 인덱싱에서 제외됩니다. 제외된 파일은 인덱싱 시점에 stderr 경고로 앞쪽 몇 개의 경로와 함께 보고됩니다. 생성된 대용량 문서나 수집 문서를 다뤄야 한다면 `CSP_MAX_FILE_BYTES` 환경 변수(바이트 단위)로 이 한도를 올리거나 내릴 수 있습니다. 값이 잘못됐거나 0 이하이면 경고 후 기본값 1 MB로 돌아갑니다.
 
@@ -574,6 +574,8 @@ for r in &results {
 }
 ```
 
+`CspIndex::from_path_incremental(path, &options, index_dir)`는 같은 인덱스를 만들되, `save`로 `index_dir`에 저장해 둔 인덱스에서 바뀌지 않은 파일을 재사용합니다. 문법을 불러올 수 없어 줄 단위로만 나눴던 파일은 그 문법을 불러올 수 있게 되면 다시 청킹합니다. `index_dir`에 인덱스가 없거나 다른 설정으로 만든 인덱스가 있으면 전체를 새로 만듭니다.
+
 **JavaScript / TypeScript** — [`@pleaseai/csp-sdk`](https://www.npmjs.com/package/@pleaseai/csp-sdk)는 동일한 Rust 검색 엔진을 **인프로세스**로 실행하는 네이티브(napi-rs) 애드온입니다. 서브프로세스도, JSON 왕복도 없습니다. 빌드 진입점은 비동기, 쿼리 호출은 동기입니다.
 
 ```ts
@@ -585,7 +587,14 @@ const results = index.search('save model to disk', { topK: 3 })
 for (const { chunk, score } of results) {
   console.log(score.toFixed(3), chunk.location) // 예: 0.871 src/index.ts:42-58
 }
+
+// 저장해 두었다가, 나중에 바뀌지 않은 파일은 재사용해 다시 빌드
+index.save('./.csp-index')
+const updated = await CspIndex.fromPath('./my-project', { content: [ContentType.Code], indexDir: './.csp-index' })
+updated.save('./.csp-index')
 ```
+
+`indexDir`는 읽기만 합니다. 거기 있는 인덱스가 다른 설정으로 만들어졌다면 무시하고 전체를 새로 만들며, `save`를 호출하기 전까지는 아무것도 쓰지 않습니다. `fromGit`에 `indexDir`를 넘기면 거부됩니다.
 
 > 두 npm 패키지는 별개입니다. **`@pleaseai/csp`**는 `csp` **CLI + MCP 서버**를 런처 뒤에 담아 배포하며(JS API는 노출하지 않음), **`@pleaseai/csp-sdk`**는 인프로세스 **라이브러리** SDK입니다. 둘 다 하나의 Rust 코어에서 빌드됩니다. 크레이트는 crates.io에 [`code-search-please`](https://crates.io/crates/code-search-please)로 배포되며 라이브러리 이름은 `csp`입니다.
 

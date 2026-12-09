@@ -521,6 +521,23 @@ fn load_from_disk_has_no_file_sizes_when_source_is_gone() {
     assert_eq!(loaded.file_sizes.get("sample.ts"), None);
 }
 
+#[test]
+fn from_path_incremental_builds_fully_without_a_seed() {
+    let source = tempdir().unwrap();
+    std::fs::write(source.path().join("sample.ts"), "export const x = 1\n").unwrap();
+    let empty = tempdir().unwrap();
+
+    let idx = CspIndex::from_path_incremental(
+        source.path(),
+        &LoadOptions::default(),
+        &empty.path().join("missing"),
+    )
+    .unwrap();
+
+    assert_eq!(idx.stats().indexed_files, 1);
+    assert!(idx.files.contains_key("sample.ts"));
+}
+
 mod layout;
 mod model_kind;
 mod retriever;

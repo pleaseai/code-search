@@ -22,12 +22,18 @@ for (const { chunk, score } of index.search('parse config file', { topK: 5 })) {
 index.save('./.csp-index')
 const reloaded = await CspIndex.loadFromDisk('./.csp-index')
 
+// Rebuild after edits, reusing the unchanged files of the saved index
+const updated = await CspIndex.fromPath('./my-project', { content: [ContentType.Code], indexDir: './.csp-index' })
+updated.save('./.csp-index')
+
 // Related chunks (sync, per-query)
 const [top] = reloaded.search('auth middleware')
 reloaded.findRelated(top.chunk, { topK: 10 })
 ```
 
 `fromPath` / `fromGit` / `loadFromDisk` are async (`Promise<CspIndex>`) — the heavy indexing / clone / disk read runs off the Node event loop. `search` / `findRelated` / `save` / `stats` are synchronous.
+
+`indexDir` is only read: when the index there was built with other settings (model, retriever, chunker, or `content`), `fromPath` ignores it and builds in full, and nothing is written until you call `save`. `fromGit` rejects `indexDir`.
 
 The full type surface is in [`index.d.ts`](./index.d.ts).
 

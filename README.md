@@ -467,7 +467,7 @@ csp find-related src/auth.ts 42 ./my-project
 
 `--content` accepts `code` (default), `docs`, `config`, or `all`. `path` defaults to the current directory when omitted; git URLs are accepted. If `csp` is not on `$PATH`, use `bunx @pleaseai/csp` in its place.
 
-When you run `csp search` or `csp find-related` **without** `--index`, `csp` automatically indexes and caches the source in a global cache at `~/.csp/index/`, keyed by the source and content selection. The cache is reused on the next run and invalidated automatically when the source files change (by content hash), so you do not need to reindex manually. A stale cache is rebuilt incrementally: only files whose content changed are re-chunked and re-embedded, and unchanged files keep their existing chunks, vectors, and sparse postings. The cache is also rebuilt in full after an upgrade that changes how files are chunked (the chunker or the tree-sitter grammars), and a file that was split by lines only because its grammar couldn't be loaded (for example, offline before the grammar was downloaded) is re-chunked once that grammar loads. On the static musl binary, only the grammars compiled into it load, so a downloaded grammar doesn't count there. Passing `--index <path>` uses that exact path instead and bypasses the auto-cache. `csp index -o <path>` is for explicit persistence only (`-o` is required) and is independent of the auto-cache.
+When you run `csp search` or `csp find-related` **without** `--index`, `csp` automatically indexes and caches the source in a global cache at `~/.csp/index/`, keyed by the source and content selection. The cache is reused on the next run and invalidated automatically when the source files change (by content hash), so you do not need to reindex manually. A stale cache is rebuilt incrementally: only files whose content changed are re-chunked and re-embedded, and unchanged files keep their existing chunks, vectors, and sparse postings. The cache is also rebuilt in full after an upgrade that changes how files are chunked (the chunker or the tree-sitter grammars), and a file that was split by lines only because its grammar couldn't be loaded (for example, offline before the grammar was downloaded) is re-chunked once that grammar loads. On the static musl binary, only the grammars compiled into it load, so a downloaded grammar doesn't count there. Passing `--index <path>` uses that exact path instead and bypasses the auto-cache. `csp index -o <path>` is for explicit persistence only (`-o` is required) and is independent of the auto-cache. Running it again into the same `<path>` rebuilds incrementally from the index already there, under the same rules as the auto-cache above. If that index was built with another model, retriever, chunker, or `--content` selection, it is rebuilt in full, and a git URL source is always built in full.
 
 Files larger than 1 MB are skipped during indexing to keep index builds lean. Skipped files are reported as a warning on stderr at index time, naming the first few paths. If you work with large generated or ingested documents, you can raise (or lower) this limit with the `CSP_MAX_FILE_BYTES` environment variable (in bytes); a malformed or non-positive value warns and falls back to the 1 MB default.
 
@@ -574,6 +574,8 @@ for r in &results {
 }
 ```
 
+`CspIndex::from_path_incremental(path, &options, index_dir)` builds the same index but reuses the unchanged files of one saved in `index_dir` with `save`. A file that was split by lines only because its grammar couldn't be loaded is re-chunked once that grammar loads. When `index_dir` holds no index, or one built with other settings, it builds in full.
+
 **JavaScript / TypeScript** — [`@pleaseai/csp-sdk`](https://www.npmjs.com/package/@pleaseai/csp-sdk) is a native (napi-rs) addon that runs the same Rust search engine **in-process** — no subprocess, no JSON round-trip. The build entrypoints are async; the per-query calls are sync.
 
 ```ts
@@ -585,7 +587,14 @@ const results = index.search('save model to disk', { topK: 3 })
 for (const { chunk, score } of results) {
   console.log(score.toFixed(3), chunk.location) // e.g. 0.871 src/index.ts:42-58
 }
+
+// Save it, and later rebuild reusing the files that haven't changed
+index.save('./.csp-index')
+const updated = await CspIndex.fromPath('./my-project', { content: [ContentType.Code], indexDir: './.csp-index' })
+updated.save('./.csp-index')
 ```
+
+`indexDir` is only read: an index there that was built with other settings is ignored and the index is built in full, and nothing is written until you call `save`. `fromGit` rejects `indexDir`.
 
 > The two npm packages are distinct: **`@pleaseai/csp`** ships the `csp` **CLI + MCP server** behind a launcher (it does not expose a JS API), while **`@pleaseai/csp-sdk`** is the in-process **library** SDK. Both are built from the one Rust core; the crate is on crates.io as [`code-search-please`](https://crates.io/crates/code-search-please) with library name `csp`.
 

@@ -123,6 +123,77 @@ fn dispatch_index_then_search_and_find_related() {
     assert_eq!(recorded.lines().filter(|l| !l.is_empty()).count(), 2);
 }
 
+/// Source tree with two files, `a.ts` (left unchanged) and `b.ts` (edited).
+fn two_file_src() -> tempfile::TempDir {
+    let src = tempdir().unwrap();
+    std::fs::write(src.path().join("a.ts"), "function alpha() { return 1 }\n").unwrap();
+    std::fs::write(src.path().join("b.ts"), "function beta() { return 2 }\n").unwrap();
+    src
+}
+
+/// Append a sentinel to `a.ts`'s persisted chunk: it can only reach a rebuilt
+/// index by being reused from the seed.
+fn plant_sentinel(out_dir: &Path) {
+    let path = out_dir.join("chunks.json");
+    let mut chunks: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let a = chunks
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|c| c["filePath"] == "a.ts")
+        .unwrap();
+    a["content"] = serde_json::json!(format!("{}/*reused*/", a["content"].as_str().unwrap()));
+    std::fs::write(&path, chunks.to_string()).unwrap();
+}
+
+/// The persisted content of `file`'s chunk in `out_dir`.
+fn chunk_content(out_dir: &Path, file: &str) -> String {
+    let raw = std::fs::read_to_string(out_dir.join("chunks.json")).unwrap();
+    let chunks: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    chunks
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["filePath"] == file)
+        .unwrap()["content"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+#[test]
+fn dispatch_index_reuses_unchanged_files_from_out() {
+    let src = two_file_src();
+    let out = tempdir().unwrap();
+    assert_eq!(index_to(out.path(), src.path()), EXIT_SUCCESS);
+    plant_sentinel(out.path());
+
+    std::fs::write(src.path().join("b.ts"), "function beta() { return 22 }\n").unwrap();
+    assert_eq!(index_to(out.path(), src.path()), EXIT_SUCCESS);
+
+    assert!(chunk_content(out.path(), "a.ts").ends_with("/*reused*/"));
+    assert!(chunk_content(out.path(), "b.ts").contains("22"));
+}
+
+#[test]
+fn dispatch_index_fully_rebuilds_from_an_incompatible_out() {
+    let src = two_file_src();
+    let out = tempdir().unwrap();
+    assert_eq!(index_to(out.path(), src.path()), EXIT_SUCCESS);
+    plant_sentinel(out.path());
+
+    // Another `content` set makes the persisted index an incompatible seed.
+    let code = dispatch(Command::Index {
+        path: Some(src.path().to_string_lossy().into_owned()),
+        out: Some(out.path().to_string_lossy().into_owned()),
+        content: vec![ContentFilter::All],
+    });
+    assert_eq!(code, EXIT_SUCCESS);
+
+    assert!(!chunk_content(out.path(), "a.ts").contains("/*reused*/"));
+}
+
 #[test]
 fn dispatch_search_reports_missing_index() {
     // A nonexistent explicit --index path surfaces a load error → failure.

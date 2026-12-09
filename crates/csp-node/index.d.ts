@@ -18,6 +18,14 @@ export interface LoadOptions {
   modelPath?: string
   /** Content types to index; omit for the default set. */
   content?: Array<ContentType>
+  /**
+   * `fromPath` only: a directory holding an index persisted with `save`. When
+   * it is compatible, unchanged files are reused from it and only changed
+   * files are re-chunked and re-embedded; otherwise the index is fully
+   * rebuilt. It is only read; persist the result with `save(dir)`.
+   * `fromGit` rejects it.
+   */
+  indexDir?: string
 }
 export interface QueryOptions {
   /** Maximum number of results to return. */

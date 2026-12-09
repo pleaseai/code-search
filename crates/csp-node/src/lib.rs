@@ -49,6 +49,12 @@ pub struct LoadOptions {
     pub model_path: Option<String>,
     /// Content types to index; omit for the default set.
     pub content: Option<Vec<ContentType>>,
+    /// `fromPath` only: a directory holding an index persisted with `save`. When
+    /// it is compatible, unchanged files are reused from it and only changed
+    /// files are re-chunked and re-embedded; otherwise the index is fully
+    /// rebuilt. It is only read; persist the result with `save(dir)`.
+    /// `fromGit` rejects it.
+    pub index_dir: Option<String>,
 }
 
 /// Query options for `search` / `findRelated`.
@@ -190,11 +196,7 @@ impl Task for BuildFromPath {
     type JsValue = CspIndex;
 
     fn compute(&mut self) -> Result<Self::Output> {
-        CoreIndex::from_path(
-            Path::new(&self.path),
-            &to_core_load_options(self.options.take()),
-        )
-        .map_err(to_napi_err)
+        build_from_path(&self.path, self.options.take()).map_err(to_napi_err)
     }
 
     fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
@@ -216,12 +218,7 @@ impl Task for BuildFromGit {
     type JsValue = CspIndex;
 
     fn compute(&mut self) -> Result<Self::Output> {
-        CoreIndex::from_git(
-            &self.url,
-            &to_core_load_options(self.options.take()),
-            self.git_ref.as_deref(),
-        )
-        .map_err(to_napi_err)
+        build_from_git(&self.url, self.options.take(), self.git_ref.as_deref()).map_err(to_napi_err)
     }
 
     fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
@@ -249,6 +246,37 @@ impl Task for LoadFromDisk {
             inner: Arc::new(output),
         })
     }
+}
+
+// --- build dispatch (plain Rust, so it is unit-testable without a JS runtime) ---
+
+/// `fromPath`: seed from `indexDir` when it is set, else a plain build.
+fn build_from_path(
+    path: &str,
+    mut options: Option<LoadOptions>,
+) -> std::result::Result<CoreIndex, String> {
+    let index_dir = options.as_mut().and_then(|o| o.index_dir.take());
+    let path = Path::new(path);
+    let core_options = to_core_load_options(options);
+    match index_dir {
+        Some(dir) => CoreIndex::from_path_incremental(path, &core_options, Path::new(&dir)),
+        None => CoreIndex::from_path(path, &core_options),
+    }
+}
+
+/// `fromGit`: rejects `indexDir` (before cloning) rather than ignoring it.
+fn build_from_git(
+    url: &str,
+    options: Option<LoadOptions>,
+    git_ref: Option<&str>,
+) -> std::result::Result<CoreIndex, String> {
+    if options.as_ref().is_some_and(|o| o.index_dir.is_some()) {
+        return Err(
+            "fromGit does not support `indexDir`; it always builds the clone from scratch"
+                .to_string(),
+        );
+    }
+    CoreIndex::from_git(url, &to_core_load_options(options), git_ref)
 }
 
 // --- conversions between the JS-facing and core types ---
@@ -316,3 +344,6 @@ fn to_js_result(result: &CoreSearchResult) -> SearchResult {
         score: result.score,
     }
 }
+
+#[cfg(test)]
+mod tests;

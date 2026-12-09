@@ -7,6 +7,7 @@ use std::process::Command;
 
 use crate::chunking::source::DESIRED_CHUNK_LENGTH_CHARS;
 use crate::indexing::cache::sha256_hex;
+use crate::indexing::cache_orchestrator::load_previous_for_incremental;
 use crate::indexing::create::{create_index_from_path, CreateIndexOptions};
 use crate::indexing::dense::{load_model, make_stub_model, Model, SelectableBasicBackend};
 use crate::indexing::file_sizes::{read_file_chars, FileSizes};
@@ -121,6 +122,29 @@ impl CspIndex {
         previous: Option<PreviousIndex>,
     ) -> Result<Self, String> {
         Self::from_path_with_retriever(path, options, previous, load_retriever())
+    }
+
+    /// Build an index from a local directory, seeded from the index persisted in
+    /// `index_dir` (by [`save`](Self::save)) when it is compatible: unchanged
+    /// files keep their chunks, vectors, and sparse postings, and only changed
+    /// files are re-chunked and re-embedded. An absent or incompatible seed (other
+    /// schema, chunker, model, retriever, or `content` set) is ignored and the
+    /// index is fully rebuilt. `index_dir` is only read, and fully, before the
+    /// build, so the result can be saved back into it.
+    pub fn from_path_incremental(
+        path: &Path,
+        options: &LoadOptions,
+        index_dir: &Path,
+    ) -> Result<Self, String> {
+        ensure_dir(path)?;
+        // Resolve the build inputs once, so the seed is checked against exactly
+        // the model and retriever the rebuild then uses.
+        let retriever = load_retriever();
+        let (model, model_path) = load_model(options.model_path.as_deref());
+        let content = normalize_content(options.content.clone());
+        let previous =
+            load_previous_for_incremental(index_dir, &model_path, &retriever, &model, &content);
+        Self::from_path_with_models(path, options, previous, retriever, model, model_path)
     }
 
     /// [`from_path_with_previous`](Self::from_path_with_previous) with an
