@@ -1,7 +1,7 @@
 //! `CspIndex::merge` — multi-repo search (upstream #263, `tests/index/test_index.py`).
 
 use super::*;
-use crate::indexing::index::merge::normalize_source;
+use crate::indexing::source::source_key;
 use crate::indexing::sparse_index::tests::identity_model;
 use crate::utils::resolve_chunk;
 
@@ -14,7 +14,7 @@ fn repo(files: &[(&str, &str)]) -> tempfile::TempDir {
 }
 
 fn source(dir: &tempfile::TempDir) -> String {
-    normalize_source(&dir.path().to_string_lossy())
+    source_key(&dir.path().to_string_lossy())
 }
 
 fn label(dir: &tempfile::TempDir) -> String {
@@ -246,21 +246,31 @@ fn merge_rejects_invalid_parts() {
     assert!(err(vec![("/x/a", fixture()), ("/x/a/../a", fixture())]).contains("more than once"));
 }
 
+/// #205: spellings of one git URL are one repo; a path differing in case is
+/// another, listed under the URL as the caller wrote it.
 #[test]
-fn normalize_source_keeps_urls_and_resolves_local_paths() {
-    for url in [
-        "https://github.com/org/repo",
-        "s3://bucket/repo",
-        "git@host:org/repo.git",
+fn merge_keys_git_urls_by_their_canonical_form() {
+    let parts = |urls: [&str; 2]| -> Vec<(String, CspIndex)> {
+        urls.iter().map(|u| (u.to_string(), fixture())).collect()
+    };
+    for twin in [
+        "https://host/o/r/",
+        "https://host/o/r.git",
+        "https://HOST/o/r",
     ] {
-        assert_eq!(normalize_source(url), url);
+        let err = CspIndex::merge(parts(["https://host/o/r", twin])).unwrap_err();
+        assert!(err.contains("more than once"), "{twin}: {err}");
     }
-    let dir = tempdir().unwrap();
-    std::fs::create_dir(dir.path().join("sub")).unwrap();
-    let dotted = dir.path().join("sub").join("..");
-    let resolved = normalize_source(&dotted.to_string_lossy());
-    assert_eq!(resolved, normalize_source(&dir.path().to_string_lossy()));
-    assert!(!resolved.starts_with(r"\\?\"), "{resolved}");
+    let merged = CspIndex::merge(parts(["https://host/o/r.git", "https://host/o/R"])).unwrap();
+    let sources: Vec<(&str, &str)> = merged
+        .sources
+        .iter()
+        .map(|(label, source)| (label.as_str(), source.as_str()))
+        .collect();
+    assert_eq!(
+        sources,
+        [("R", "https://host/o/R"), ("r", "https://host/o/r.git")]
+    );
 }
 
 #[test]
