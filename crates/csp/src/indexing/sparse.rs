@@ -233,7 +233,10 @@ impl Bm25Index {
     /// length behind IDF span every part: the merged index scores exactly like
     /// one built over all documents. Like upstream, every indexed document is
     /// carried (in chunk-id order, for deterministic slots) and the document
-    /// order is the parts' orders, concatenated.
+    /// order is the parts' orders, concatenated. Since `set_doc_order` is strict
+    /// (#284), that order must list exactly the carried documents: a part with
+    /// an added document it has not ordered yet is an error, like Shimmer's
+    /// unapplied changes.
     pub fn merge(parts: &[(&str, &Bm25Index)]) -> Result<Self, String> {
         let mut index = Self::new();
         let mut order = Vec::with_capacity(parts.iter().map(|(_, p)| p.num_docs()).sum());
@@ -251,7 +254,7 @@ impl Bm25Index {
             }
             order.extend(part.doc_order().iter().map(|id| format!("{label}/{id}")));
         }
-        index.set_doc_order(order);
+        index.set_doc_order(order)?;
         Ok(index)
     }
 

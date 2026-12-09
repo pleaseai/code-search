@@ -352,12 +352,17 @@ fn merge_matches_single_corpus() {
 }
 
 #[test]
-fn merge_carries_documents_outside_the_order() {
-    // Upstream adds every indexed document, ordered or not, so corpus
-    // statistics match the parts'.
-    let mut left = build_ids(&[("a", &["x"]), ("b", &["y"])]);
-    left.set_doc_order(vec!["a".to_string()]);
-    let merged = Bm25Index::merge(&[("l", &left)]).unwrap();
-    assert_eq!(merged.corpus_size(), 2);
-    assert_eq!(merged.doc_order(), ["l/a"]);
+fn merge_orders_exactly_the_merged_documents() {
+    // The merged order lists every carried document once, so the strict
+    // `set_doc_order` accepts it and the corpus is the parts' union.
+    let left = build_ids(&[("a", &["x"]), ("b", &["y"])]);
+    let right = build_ids(&[("a", &["z"])]);
+    let merged = Bm25Index::merge(&[("l", &left), ("r", &right)]).unwrap();
+    assert_eq!(merged.corpus_size(), 3);
+    assert_eq!(merged.doc_order(), ["l/a", "l/b", "r/a"]);
+
+    // A document added but not yet ordered can't be placed: refused.
+    let mut pending = build_ids(&[("a", &["x"])]);
+    pending.add_document("b", &query(&["y"])).unwrap();
+    assert!(Bm25Index::merge(&[("p", &pending)]).is_err());
 }
