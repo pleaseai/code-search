@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use csp::indexing::cache::{clear_index_cache, clear_orphan_indexes, CacheLocation};
+use csp::indexing::cache::{clear_index_cache, clear_orphan_indexes, CacheLocation, OrphanKind};
 use csp::stats::{clear_savings, default_stats_file};
 
 use crate::{EXIT_FAILURE, EXIT_SUCCESS};
@@ -73,8 +73,8 @@ fn clear_savings_telemetry(stats_file: &Path) {
     }
 }
 
-/// Removes cached indexes whose source no longer exists. Returns `false` when
-/// the sweep failed.
+/// Removes cached indexes whose source no longer exists or that sit under a
+/// stale cache key. Returns `false` when the sweep failed.
 fn clear_orphans(cache_loc: &CacheLocation) -> bool {
     match clear_orphan_indexes(cache_loc) {
         Ok(removed) => {
@@ -82,7 +82,20 @@ fn clear_orphans(cache_loc: &CacheLocation) -> bool {
                 println!("No orphaned indexes found");
             }
             for orphan in removed {
-                println!("Cleared orphaned index for `{}`", orphan.source_id);
+                match orphan.kind {
+                    OrphanKind::SourceGone => {
+                        println!("Cleared orphaned index for `{}`", orphan.source_id);
+                    }
+                    OrphanKind::StaleKey => println!(
+                        "Cleared stale-key index `{}` for `{}`",
+                        orphan
+                            .path
+                            .file_name()
+                            .unwrap_or_default()
+                            .to_string_lossy(),
+                        orphan.source_id
+                    ),
+                }
             }
             true
         }
@@ -150,6 +163,7 @@ mod tests {
                 sparse_model_id: None,
                 chunker_fingerprint: None,
                 files: Default::default(),
+                cache_key: None,
             };
             std::fs::write(
                 dir.join("manifest.json"),

@@ -37,6 +37,21 @@ pub struct IndexManifest {
     /// (mirrors upstream metadata `files`; hash-keyed instead of `mtime_ns`).
     #[serde(default)]
     pub files: FileManifest,
+    /// The cache-key inputs beyond `sourceId` and `content`, recorded only when
+    /// the index is saved as a global-cache entry (`load_or_build_index`). Lets
+    /// `clear_orphan_indexes` recompute the entry's current key (#209). `None`
+    /// for an explicit `save` and for entries written before the field existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_key: Option<CacheKeyInputs>,
+}
+
+/// The cache-key inputs [`IndexManifest::cache_key`] records: the `--ref` the
+/// entry was keyed with (`null` when none), even for a local source, whose
+/// build ignores it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CacheKeyInputs {
+    #[serde(rename = "ref")]
+    pub git_ref: Option<String>,
 }
 
 /// Parse and validate a persisted manifest (an on-disk trust boundary).
@@ -108,6 +123,13 @@ pub fn parse_manifest(raw: &serde_json::Value) -> Result<IndexManifest, String> 
     }
 
     let files = parse_file_manifest(obj.get("files"))?;
+    let cache_key = match obj.get("cacheKey") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(raw) => Some(
+            serde_json::from_value(raw.clone())
+                .map_err(|e| format!("Invalid manifest: cacheKey: {e}"))?,
+        ),
+    };
 
     Ok(IndexManifest {
         schema_version: u32::try_from(schema_version)
@@ -122,6 +144,7 @@ pub fn parse_manifest(raw: &serde_json::Value) -> Result<IndexManifest, String> 
         sparse_model_id,
         chunker_fingerprint,
         files,
+        cache_key,
     })
 }
 

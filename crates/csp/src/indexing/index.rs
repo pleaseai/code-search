@@ -38,7 +38,7 @@ mod chunks_file;
 mod manifest;
 mod merge;
 mod model_kind;
-pub use manifest::{parse_manifest, IndexManifest};
+pub use manifest::{parse_manifest, CacheKeyInputs, IndexManifest};
 
 /// Query options for [`CspIndex::search`] / [`CspIndex::find_related`].
 #[derive(Debug, Clone, Default)]
@@ -394,6 +394,17 @@ impl CspIndex {
     /// no single source to record or rebuild from, so — as upstream never
     /// persists one — save each part instead.
     pub fn save(&self, dir: &Path, content_hash: Option<&str>) -> Result<(), String> {
+        self.save_with_cache_key(dir, content_hash, None)
+    }
+
+    /// [`save`](Self::save), recording `cache_key` in the manifest. Only the
+    /// global-cache write (`load_or_build_index`) passes one.
+    pub(crate) fn save_with_cache_key(
+        &self,
+        dir: &Path,
+        content_hash: Option<&str>,
+        cache_key: Option<CacheKeyInputs>,
+    ) -> Result<(), String> {
         if !self.sources.is_empty() {
             return Err(
                 "A merged index cannot be saved; save each of its parts instead".to_string(),
@@ -421,6 +432,7 @@ impl CspIndex {
             sparse_model_id: self.sparse_model_id.clone(),
             chunker_fingerprint: Some(chunker_fingerprint().to_string()),
             files: self.files.clone(),
+            cache_key,
         };
         let manifest_json = serde_json::to_string(&manifest).map_err(|e| e.to_string())?;
         std::fs::write(dir.join("manifest.json"), manifest_json).map_err(|e| e.to_string())

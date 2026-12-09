@@ -140,3 +140,21 @@ incremental seed) uses the same helper.
 **Known weakness:** deleting `files` from `manifest.json` downgrades an index to the weaker
 manifest-less checks. Two chunks of one file that share a `start_line` can also be swapped
 without detection. Neither case comes from a normal build.
+
+## Amendment (2026-12-09): stale-key sweep and the recorded cache-key ref (#209)
+
+#207 changed how some sources are keyed (symlinked paths, macOS `/tmp` and `/var`, every
+Windows path, git URL spellings). Each such source is rebuilt under its new key and the old leaf
+is never read again, but `csp clear orphans` only removed leaves whose source was gone.
+
+- **`manifest.json` records `cacheKey: {"ref": <string|null>}`** when `load_or_build_index`
+  writes a cache entry (an explicit `save` omits it). With `sourceId` and `content`, that is
+  every input of the key, so the key can be recomputed.
+- **`clear_orphan_indexes` also removes a leaf whose name differs from that recomputed key**,
+  reported as a stale key. The leaf under the current key is never removed.
+- **Doubt keeps a leaf.** Without `cacheKey` the ref is unknown: the key is recomputed ref-less,
+  and a mismatch removes the leaf only when its schema is older than `INDEX_SCHEMA_VERSION`
+  (such a leaf is unusable anyway). A newer schema, a malformed `cacheKey`, or a local source
+  that can't be resolved right now keeps the leaf.
+- No schema bump: the field is optional and ignored by loads.
+

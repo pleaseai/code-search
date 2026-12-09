@@ -6,7 +6,8 @@
 //! - `compute_content_hash` — order-independent sha256 of a file set.
 //! - `ensure_cache_dir` — create the `~/.csp → index → leaf` chain with 0700 permissions (NFR-003), tightening any pre-existing directory (Unix).
 //! - `clear_index_cache` — safety-guarded removal of the index root only.
-//! - `clear_orphan_indexes` — remove entries whose local source path is gone.
+//! - `clear_orphan_indexes` — remove entries whose local source path is gone, or
+//!   that sit under a cache key the current code no longer computes.
 //!
 //! The `load_or_build_index` orchestration lands in T016 (it composes `CspIndex`,
 //! which depends on the dense index — T013).
@@ -21,6 +22,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
+use crate::indexing::index::{CacheKeyInputs, INDEX_SCHEMA_VERSION};
 use crate::indexing::source::source_key;
 use crate::types::ContentType;
 use crate::utils::is_git_url;
@@ -58,13 +60,26 @@ pub struct ClearIndexResult {
     pub entries: usize,
 }
 
+/// Why [`clear_orphan_indexes`] removed an entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OrphanKind {
+    /// The local source path the manifest records no longer exists.
+    SourceGone,
+    /// The source still exists, but the entry sits under a key the current code
+    /// no longer computes for it (e.g. after #207 changed how sources are
+    /// keyed), so no load will ever read it again.
+    StaleKey,
+}
+
 /// A cache entry removed by [`clear_orphan_indexes`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OrphanIndex {
     /// The removed entry directory (`<home>/index/<key>`).
     pub path: PathBuf,
-    /// The local source path the entry's manifest recorded, which no longer exists.
+    /// The source the entry's manifest recorded.
     pub source_id: String,
+    /// Why the entry was removed.
+    pub kind: OrphanKind,
 }
 
 pub(crate) fn home_dir() -> PathBuf {
@@ -296,24 +311,113 @@ fn is_cache_key_name(name: &std::ffi::OsStr) -> bool {
     })
 }
 
-/// The one manifest field the orphan sweep needs. Serde skips every other
-/// field (notably the per-file `files` map) without building a value tree.
+/// The manifest fields the orphan sweep needs. Serde skips every other field
+/// (notably the per-file `files` map) without building a value tree. All but
+/// `sourceId` are kept loose, so a field the stale-key check cannot use only
+/// skips that check, never the source-gone one.
 #[derive(serde::Deserialize)]
-struct ManifestSourceId {
+struct ManifestKeyFields {
     #[serde(rename = "sourceId")]
     source_id: Option<String>,
+    #[serde(rename = "schemaVersion")]
+    schema_version: Option<serde_json::Value>,
+    content: Option<serde_json::Value>,
+    #[serde(rename = "cacheKey")]
+    cache_key: Option<serde_json::Value>,
 }
 
-/// Read just the `sourceId` out of `<dir>/manifest.json`, or `None` when the
-/// file is absent, unparseable, or records no string source. Deliberately does
-/// not go through `read_manifest`: the orphan sweep needs one scalar, while a
-/// full parse also deserializes the per-file manifest, which holds an entry for
-/// every indexed file.
-fn read_manifest_source_id(dir: &Path) -> Option<String> {
+/// What the sweep knows about one entry, from its manifest.
+struct EntryManifest {
+    source_id: String,
+    schema_version: Option<u64>,
+    content: Option<Vec<ContentType>>,
+    /// `Some(ref)` when the manifest records the ref the entry was keyed with
+    /// (`cacheKey`); `None` when it predates the field.
+    git_ref: Option<Option<String>>,
+    /// A `cacheKey` is present but malformed.
+    bad_cache_key: bool,
+}
+
+/// Read the fields the sweep needs out of `<dir>/manifest.json`, or `None`
+/// when the file is absent, unparseable, or records no string source.
+/// Deliberately does not go through `read_manifest`: a full parse also
+/// deserializes the per-file manifest, which holds an entry for every indexed
+/// file.
+fn read_entry_manifest(dir: &Path) -> Option<EntryManifest> {
     let raw = std::fs::read_to_string(dir.join("manifest.json")).ok()?;
-    let manifest: ManifestSourceId = serde_json::from_str(&raw).ok()?;
-    let source_id = manifest.source_id?;
-    (!source_id.is_empty()).then_some(source_id)
+    let fields: ManifestKeyFields = serde_json::from_str(&raw).ok()?;
+    let source_id = fields.source_id.filter(|s| !s.is_empty())?;
+    let (git_ref, bad_cache_key) = match fields.cache_key {
+        None | Some(serde_json::Value::Null) => (None, false),
+        Some(raw) => match serde_json::from_value::<CacheKeyInputs>(raw) {
+            Ok(inputs) => (Some(inputs.git_ref), false),
+            Err(_) => (None, true),
+        },
+    };
+    Some(EntryManifest {
+        source_id,
+        schema_version: fields
+            .schema_version
+            .as_ref()
+            .and_then(serde_json::Value::as_u64),
+        content: fields
+            .content
+            .and_then(|raw| serde_json::from_value(raw).ok()),
+        git_ref,
+        bad_cache_key,
+    })
+}
+
+/// Whether the entry in `dir` sits under a key the current code would not
+/// compute for its recorded source, content and ref — so no load reads it
+/// again. Conservative: any doubt keeps the entry.
+///
+/// - Only git URLs and absolute local paths whose source canonicalizes (it
+///   exists and is reachable) are judged: an unreachable path would key
+///   lexically and could differ from the key it was built under.
+/// - An entry written by a newer schema is left to that build, whose key
+///   formula may differ.
+/// - Without a recorded `cacheKey`, the ref is unknown. The key is recomputed
+///   without one; a mismatch removes the entry only when its schema is older
+///   than [`INDEX_SCHEMA_VERSION`], because no load can use such an entry anyway
+///   (a schema mismatch rebuilds it). A current-schema entry without `cacheKey`
+///   may have been built with a `--ref` and is kept.
+fn has_stale_key(dir: &Path, entry: &EntryManifest, loc: &CacheLocation) -> bool {
+    let source = entry.source_id.as_str();
+    let judgeable = if is_git_url(source) {
+        true
+    } else {
+        !is_url_scheme(source)
+            && Path::new(source).is_absolute()
+            && std::fs::canonicalize(source).is_ok()
+    };
+    if !judgeable || entry.bad_cache_key {
+        return false;
+    }
+    let (Some(schema), Some(content)) = (entry.schema_version, entry.content.as_deref()) else {
+        return false;
+    };
+    if schema > u64::from(INDEX_SCHEMA_VERSION) {
+        return false;
+    }
+    let (git_ref, ref_known) = match &entry.git_ref {
+        Some(git_ref) => (git_ref.clone(), true),
+        None => (None, false),
+    };
+    if !ref_known && schema == u64::from(INDEX_SCHEMA_VERSION) {
+        // Only a mismatch could remove it, and without the ref a mismatch is
+        // indistinguishable from a `--ref` entry.
+        return false;
+    }
+    let current = resolve_cache_dir(
+        source,
+        content,
+        &CacheLocation {
+            base_dir: loc.base_dir.clone(),
+            git_ref,
+        },
+    );
+    current.file_name() != dir.file_name()
 }
 
 /// Whether `source_id` names a path that is known to be gone — a genuine
@@ -345,14 +449,22 @@ fn source_is_gone(source_id: &str) -> bool {
     normalized == source_id || is_not_found(&normalized)
 }
 
-/// Remove cached indexes whose local source directory no longer exists (port of
-/// upstream `_clear_orphans`, semble#243). An entry qualifies only when it sits
-/// in a cache-key-shaped directory and its manifest records an absolute, local
-/// `sourceId` that is now `NotFound` — git-URL entries, unreadable or malformed
-/// manifests, relative `sourceId`s (which would be judged against the caller's
-/// cwd), and sources that merely cannot be reached are left untouched. Returns
-/// the removed entries, sorted by path. `clear all` deliberately does not
-/// include this pass.
+/// Remove cached indexes that no load will read again (port of upstream
+/// `_clear_orphans`, semble#243, extended by #209):
+///
+/// - [`OrphanKind::SourceGone`]: the manifest records an absolute, local
+///   `sourceId` that is now `NotFound`.
+/// - [`OrphanKind::StaleKey`]: the source still exists (or is a git URL), but
+///   the entry's directory name is not the key [`resolve_cache_dir`] computes
+///   today from the manifest's source, content and ref (see [`has_stale_key`]
+///   for the cases left alone). The entry under the current key is never
+///   removed.
+///
+/// An entry is considered only when it is a real directory with a
+/// cache-key-shaped name. Unreadable or malformed manifests, relative
+/// `sourceId`s (which would be judged against the caller's cwd), and sources
+/// that merely cannot be reached are left untouched. Returns the removed
+/// entries, sorted by path. `clear all` deliberately does not include this pass.
 pub fn clear_orphan_indexes(loc: &CacheLocation) -> Result<Vec<OrphanIndex>, String> {
     let Some(real_index_root) = guarded_index_root(loc)? else {
         return Ok(Vec::new());
@@ -384,26 +496,30 @@ pub fn clear_orphan_indexes(loc: &CacheLocation) -> Result<Vec<OrphanIndex>, Str
         if !dir.file_name().is_some_and(is_cache_key_name) {
             continue;
         }
-        let Some(source_id) = read_manifest_source_id(&dir) else {
+        let Some(entry) = read_entry_manifest(&dir) else {
             continue;
         };
-        // Git entries are re-rooted to their URL by `from_git`, so the URL check
-        // is what keeps a remote index (whose source is never a local path) out
-        // of the sweep.
-        if is_git_url(&source_id) {
-            continue;
-        }
-        // `from_path` records `std::path::absolute(root)`, so a local entry's
-        // source is always absolute. Anything else cannot be resolved without
-        // guessing a base directory.
-        if !Path::new(&source_id).is_absolute() || !source_is_gone(&source_id) {
-            continue;
-        }
+        // Git entries are re-rooted to their URL by `from_git`, so the URL
+        // check is what keeps a remote index (whose source is never a local
+        // path) out of the source-gone test. `from_path` records
+        // `std::path::absolute(root)`, so a local entry's source is always
+        // absolute; anything else cannot be resolved without guessing a base
+        // directory.
+        let source = entry.source_id.as_str();
+        let kind =
+            if !is_git_url(source) && Path::new(source).is_absolute() && source_is_gone(source) {
+                OrphanKind::SourceGone
+            } else if has_stale_key(&dir, &entry, loc) {
+                OrphanKind::StaleKey
+            } else {
+                continue;
+            };
         std::fs::remove_dir_all(&dir)
             .map_err(|e| format!("failed to remove {}: {e}", dir.display()))?;
         removed.push(OrphanIndex {
             path: dir,
-            source_id,
+            source_id: entry.source_id,
+            kind,
         });
     }
     Ok(removed)
@@ -782,6 +898,7 @@ mod tests {
             sparse_model_id: None,
             chunker_fingerprint: None,
             files: Default::default(),
+            cache_key: None,
         };
         serde_json::to_string(&manifest).unwrap()
     }
@@ -827,6 +944,7 @@ mod tests {
                     .join("index")
                     .join(dir.file_name().unwrap()),
                 source_id: gone.to_string_lossy().into_owned(),
+                kind: OrphanKind::SourceGone,
             }]
         );
         assert!(!dir.exists());
@@ -994,6 +1112,182 @@ mod tests {
         assert!(std::fs::metadata(&recorded).is_err(), "precondition");
         assert!(clear_orphan_indexes(&loc(&base)).unwrap().is_empty());
         assert!(dir.join("manifest.json").exists());
+    }
+
+    /// The key a build before #207 gave `source`: the spelling hashed as
+    /// written, without resolving symlinks or canonicalizing a git URL.
+    fn pre_207_key_dir(source: &str, entry_loc: &CacheLocation) -> PathBuf {
+        let json = serde_json::to_string(&CacheKeyPayload {
+            source_id: source.to_string(),
+            content: vec!["code"],
+            git_ref: entry_loc.git_ref.clone(),
+        })
+        .unwrap();
+        let digest = to_hex(&Sha256::digest(json.as_bytes()));
+        resolve_index_root(entry_loc).join(&digest[..KEY_LENGTH])
+    }
+
+    /// Write `dir/manifest.json` recording `source_id`, `schema` and, unless
+    /// `None`, a raw `cacheKey` value.
+    fn write_manifest_at(
+        dir: &Path,
+        source_id: &str,
+        schema: u32,
+        cache_key: Option<serde_json::Value>,
+    ) {
+        let mut manifest: serde_json::Value =
+            serde_json::from_str(&manifest_json(source_id, &[ContentType::Code])).unwrap();
+        manifest["schemaVersion"] = serde_json::json!(schema);
+        if let Some(cache_key) = cache_key {
+            manifest["cacheKey"] = cache_key;
+        }
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join("manifest.json"), manifest.to_string()).unwrap();
+    }
+
+    fn removed_names(removed: &[OrphanIndex]) -> Vec<(String, OrphanKind)> {
+        removed
+            .iter()
+            .map(|o| {
+                let name = o.path.file_name().unwrap().to_string_lossy().into_owned();
+                (name, o.kind)
+            })
+            .collect()
+    }
+
+    fn name_of(dir: &Path) -> String {
+        dir.file_name().unwrap().to_string_lossy().into_owned()
+    }
+
+    /// #209: a pre-#207 entry for a symlinked source (keyed on the link as
+    /// spelled, schema 4, no `cacheKey`) is swept once the source is keyed by
+    /// its resolved path; the entry under the current key stays.
+    #[cfg(unix)]
+    #[test]
+    fn orphans_removes_old_key_entry_and_keeps_the_current_one() {
+        let tmp = tempdir().unwrap();
+        let base = tmp.path().join(".csp");
+        let real = tmp.path().join("real-repo");
+        std::fs::create_dir_all(&real).unwrap();
+        let link = tmp.path().join("link-repo");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let link = link.to_string_lossy().into_owned();
+
+        let current = resolve_cache_dir(&link, &[ContentType::Code], &loc(&base));
+        let ref_null = serde_json::json!({ "ref": null });
+        write_manifest_at(&current, &link, INDEX_SCHEMA_VERSION, Some(ref_null));
+        let old = pre_207_key_dir(&link, &loc(&base));
+        assert_ne!(name_of(&old), name_of(&current), "precondition");
+        write_manifest_at(&old, &link, 4, None);
+
+        let removed = clear_orphan_indexes(&loc(&base)).unwrap();
+        assert_eq!(
+            removed_names(&removed),
+            vec![(name_of(&old), OrphanKind::StaleKey)]
+        );
+        assert_eq!(removed[0].source_id, link);
+        assert!(!old.exists());
+        assert!(current.join("manifest.json").exists());
+    }
+
+    /// #209: a git entry under a pre-#205 spelling's key is swept; the entry
+    /// under the canonical URL's key and one keyed with a recorded `--ref` stay.
+    #[test]
+    fn orphans_removes_git_entry_under_an_old_spelling_key() {
+        let tmp = tempdir().unwrap();
+        let base = tmp.path().join(".csp");
+        let spelled = "https://GitHub.com/x/y.git/";
+        let ref_null = serde_json::json!({ "ref": null });
+
+        let old = pre_207_key_dir(spelled, &loc(&base));
+        write_manifest_at(&old, spelled, 4, None);
+        let current = resolve_cache_dir(spelled, &[ContentType::Code], &loc(&base));
+        assert_ne!(name_of(&old), name_of(&current), "precondition");
+        write_manifest_at(&current, spelled, INDEX_SCHEMA_VERSION, Some(ref_null));
+        let mut ref_loc = loc(&base);
+        ref_loc.git_ref = Some("v1".to_string());
+        let with_ref = resolve_cache_dir(spelled, &[ContentType::Code], &ref_loc);
+        let ref_v1 = serde_json::json!({ "ref": "v1" });
+        write_manifest_at(&with_ref, spelled, INDEX_SCHEMA_VERSION, Some(ref_v1));
+
+        let removed = clear_orphan_indexes(&loc(&base)).unwrap();
+        assert_eq!(
+            removed_names(&removed),
+            vec![(name_of(&old), OrphanKind::StaleKey)]
+        );
+        assert!(current.join("manifest.json").exists());
+        assert!(with_ref.join("manifest.json").exists());
+    }
+
+    /// An entry whose manifest records its `cacheKey` is judged exactly, at any
+    /// schema up to the current one: a renamed copy is swept.
+    #[test]
+    fn orphans_removes_entry_whose_recorded_key_no_longer_matches() {
+        let tmp = tempdir().unwrap();
+        let base = tmp.path().join(".csp");
+        let live = tmp.path().join("live-repo");
+        std::fs::create_dir_all(&live).unwrap();
+        let live = live.to_string_lossy().into_owned();
+        let renamed = resolve_index_root(&loc(&base)).join("0123456789abcdef0123456789abcdef");
+        let ref_null = serde_json::json!({ "ref": null });
+        write_manifest_at(&renamed, &live, INDEX_SCHEMA_VERSION, Some(ref_null));
+
+        let removed = clear_orphan_indexes(&loc(&base)).unwrap();
+        assert_eq!(
+            removed_names(&removed),
+            vec![(name_of(&renamed), OrphanKind::StaleKey)]
+        );
+    }
+
+    /// Doubt keeps an entry: a current-schema entry without `cacheKey` may have
+    /// been built with a `--ref`, a newer schema may key differently, and a
+    /// malformed `cacheKey` can't be trusted.
+    #[test]
+    fn orphans_keeps_entries_whose_key_cannot_be_judged() {
+        let tmp = tempdir().unwrap();
+        let base = tmp.path().join(".csp");
+        let live = tmp.path().join("live-repo");
+        std::fs::create_dir_all(&live).unwrap();
+        let live = live.to_string_lossy().into_owned();
+        let mut ref_loc = loc(&base);
+        ref_loc.git_ref = Some("main".to_string());
+        let unknown_ref = resolve_cache_dir(&live, &[ContentType::Code], &ref_loc);
+        write_manifest_at(&unknown_ref, &live, INDEX_SCHEMA_VERSION, None);
+        let root = resolve_index_root(&loc(&base));
+        let newer = root.join("11111111111111111111111111111111");
+        let ref_null = serde_json::json!({ "ref": null });
+        write_manifest_at(&newer, &live, INDEX_SCHEMA_VERSION + 1, Some(ref_null));
+        let malformed = root.join("22222222222222222222222222222222");
+        write_manifest_at(&malformed, &live, 4, Some(serde_json::json!({ "ref": 7 })));
+        let schemaless = root.join("33333333333333333333333333333333");
+        write_manifest_at(&schemaless, &live, 4, None);
+        let mut raw: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(schemaless.join("manifest.json")).unwrap(),
+        )
+        .unwrap();
+        raw.as_object_mut().unwrap().remove("schemaVersion");
+        std::fs::write(schemaless.join("manifest.json"), raw.to_string()).unwrap();
+
+        assert!(clear_orphan_indexes(&loc(&base)).unwrap().is_empty());
+        for dir in [&unknown_ref, &newer, &malformed, &schemaless] {
+            assert!(dir.join("manifest.json").exists(), "{}", dir.display());
+        }
+    }
+
+    /// An old-schema entry under the key its source still gets is the one the
+    /// next load rebuilds in place, so it is not stale.
+    #[test]
+    fn orphans_keeps_old_schema_entry_under_the_current_key() {
+        let tmp = tempdir().unwrap();
+        let base = tmp.path().join(".csp");
+        let live = tmp.path().join("live-repo");
+        std::fs::create_dir_all(&live).unwrap();
+        let live = live.to_string_lossy().into_owned();
+        let current = resolve_cache_dir(&live, &[ContentType::Code], &loc(&base));
+        write_manifest_at(&current, &live, 4, None);
+
+        assert!(clear_orphan_indexes(&loc(&base)).unwrap().is_empty());
+        assert!(current.join("manifest.json").exists());
     }
 
     #[test]

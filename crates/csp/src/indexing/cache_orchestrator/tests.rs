@@ -569,3 +569,36 @@ fn load_or_build_rebuilds_a_cache_with_reordered_chunks() {
     // The rewritten cache loads again.
     CspIndex::load_from_disk(&cache_dir).unwrap();
 }
+
+/// #209: the cache write records the ref the entry is keyed with, so the
+/// orphan sweep can recompute the key and keeps a live `--ref` entry.
+#[test]
+fn cache_write_records_its_key_ref_and_survives_the_orphan_sweep() {
+    use crate::indexing::cache::clear_orphan_indexes;
+    let home = tempdir().unwrap();
+    let src = tempdir().unwrap();
+    std::fs::write(src.path().join("a.ts"), "function alpha() { return 1 }\n").unwrap();
+    let src_str = src.path().to_string_lossy().into_owned();
+    let base = home.path().join(".csp");
+    for git_ref in [None, Some("v1")] {
+        let location = CacheLocation {
+            base_dir: Some(base.clone()),
+            git_ref: git_ref.map(str::to_string),
+        };
+        let opts = LoadOrBuildOptions {
+            base_dir: Some(base.clone()),
+            git_ref: git_ref.map(str::to_string),
+            ..Default::default()
+        };
+        load_or_build_index(&src_str, &opts).unwrap();
+        let cache_dir = resolve_cache_dir(&src_str, DEFAULT_CONTENT, &location);
+        let manifest = read_json(&cache_dir.join("manifest.json"));
+        assert_eq!(manifest["cacheKey"], serde_json::json!({ "ref": git_ref }));
+    }
+
+    let location = CacheLocation {
+        base_dir: Some(base),
+        git_ref: None,
+    };
+    assert!(clear_orphan_indexes(&location).unwrap().is_empty());
+}

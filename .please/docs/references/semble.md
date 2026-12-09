@@ -374,26 +374,33 @@ Ported faithfully (`LazyLock<Regex>` for the static patterns, `RefCell<HashMap>`
   `std::path::absolute`, which keeps `..` segments and symlinks, so `source_is_gone` checks
   both spellings. A key change (#204 moved symlinked sources, and on macOS everything under
   `/tmp` and `/var`, to their `/private/...` form) orphans the old leaf: it is rebuilt once
-  under the new key, and the stale leaf stays until `csp clear index` (the orphan sweep only
-  removes leaves whose source is gone).
+  under the new key, and `csp clear orphans` removes the stale leaf (#209, below).
 - `clear_index_cache` removes only the index dir — never the `~/.csp` home (which also holds
   `savings.jsonl`).
 - `clear_orphan_indexes` (← upstream `cli.py::_clear_orphans`, #243) removes per-source leaves
-  whose manifest `sourceId` is a local path that is now `NotFound`. Same root guard as
-  `clear_index_cache`; a leaf is considered only when its directory name has the cache-key
-  shape (32 lowercase hex, mirroring upstream's `_SHA_256_REGEX`), so stray directories are
-  never swept. **Drift note:** upstream can guard with `cache_key(root_path) == dir name`
-  because its key is a hash of the resolved path alone; csp's key also folds in the content
-  selection and the `--ref`, neither of which the manifest fully records (a local entry built
-  with `--ref` keeps the ref only in its key), and leaves written before #204 were keyed
-  lexically — so the key must not be re-derived here. Git leaves are excluded by `is_git_url(sourceId)`
+  of two kinds (`OrphanKind`). **Source gone:** the manifest `sourceId` is a local path that is
+  now `NotFound`. **Stale key** (csp-only, #209): the source still exists (or is a git URL), but
+  the leaf's name differs from the key `resolve_cache_dir` computes today from the manifest's
+  `sourceId`, `content` and ref — a leaf left behind by a key change (#204/#205), which no load
+  reads again. Same root guard as `clear_index_cache`; a leaf is considered only when its
+  directory name has the cache-key shape (32 lowercase hex, mirroring upstream's
+  `_SHA_256_REGEX`), so stray directories are never swept. **Drift note:** upstream guards with
+  `cache_key(root_path) == dir name` because its key is a hash of the resolved path alone. csp's
+  key also folds in the content selection and the `--ref`, which the manifest recorded only
+  since #209: the cache write (`load_or_build_index`) now stores `cacheKey: {"ref": …}` (`null`
+  without a ref; an explicit `save` omits it). Without `cacheKey` the ref is unknown, so the
+  key is recomputed ref-less and a mismatch counts as stale only for a schema older than
+  `INDEX_SCHEMA_VERSION` (unusable anyway — a schema mismatch rebuilds it in place); a
+  current-schema leaf without `cacheKey` may be a `--ref` leaf and is kept. A leaf from a newer
+  schema, a malformed `cacheKey`, an unreachable local source (its key would fall back to the
+  lexical form) and a relative `sourceId` are never judged stale. Git leaves are never "gone"
   (`from_git` re-roots the manifest to the URL, unlike upstream, which stores the temp clone
   dir). Relative `sourceId`s are skipped (they would resolve against the caller's cwd), and
   only a `NotFound` counts as gone — a source that errors for another reason (unreadable
   parent, stale network handle) keeps its cache; an unmounted volume's path is simply absent
   and is swept like upstream. Traversal errors in the index root fail the sweep instead of
-  being skipped. Exposed as `csp clear orphans`; not part of `clear all` (matches
-  upstream).
+  being skipped. Exposed as `csp clear orphans` (stale-key removals print as "stale-key
+  index"); not part of `clear all` (matches upstream).
 - **Cache validity** (`try_reuse`): a cached index is reused only when the manifest's
   `chunk_size` equals the current `DESIRED_CHUNK_LENGTH_CHARS` (a manifest predating the field
   → `None` → rebuild) **and**, for local sources, the live source-file content hash matches.
