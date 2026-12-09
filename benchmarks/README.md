@@ -89,14 +89,15 @@ Two BM25 reports sit next to it:
 | File | Lexical leg | Ranking constants | NDCG@10 |
 |------|-------------|-------------------|--------:|
 | `csp-bm25-baseline.json` | BM25 | before #142 (stem ×2, coherence 0.2, saturation 0.5), csp `e4147c8` | 0.8500 |
-| `csp-bm25.json` | BM25 (`--variant bm25`) | current (stem ×3, coherence 0.3, saturation 0.3) | 0.8547 |
+| `csp-bm25.json` | BM25 (`--variant bm25`) | current (stem ×3, coherence 0.3, saturation 0.3), query-frequency weighting (#97) | 0.8563 |
 | `csp-default.json` | Shimmer | current | **0.8572** |
 
 `csp-bm25-baseline.json` is the gate the Shimmer switch had to pass
 (`compare csp-bm25-baseline.json csp-default.json --fail-on-regression`).
 `csp-bm25.json` measures what the offline fallback scores with today's
-constants, and separates the effect of the retuned constants (+0.0047) from the
-effect of Shimmer itself (+0.0025).
+constants. Before #97 weighted repeated query terms by their count (upstream
+`query_tf`), it scored 0.8547, which separated the effect of the retuned
+constants (+0.0047) from the effect of Shimmer itself (+0.0025).
 
 ### Against semble
 

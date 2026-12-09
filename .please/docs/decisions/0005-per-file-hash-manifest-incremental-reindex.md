@@ -71,9 +71,12 @@ hash** instead of `mtime_ns`:
   `(k1+1)` factor and weights repeated query terms by their query frequency. Only the first is
   rank-neutral: `(k1+1)` is a global constant, but the query-frequency weight varies per term,
   so for a query with a repeated token the two implementations can order documents differently.
-  That is a pre-existing parity gap, out of scope here and tracked in
+  That was a pre-existing parity gap, out of scope here and tracked in
   `.please/docs/references/semble.md` §6.1 item 10.
-  Recorded as an intentional adaptation in `.please/docs/references/semble.md` §6.1.
+  **Closed by [#97](https://github.com/pleaseai/code-search/issues/97) (2026-12-09):**
+  `Bm25Index::get_scores` now multiplies each term's contribution by its query count, as
+  upstream's last BM25 scorer does (`bm25.py` at `22a6c4c^`). Only the rank-neutral `(k1+1)`
+  numerator remains as a csp adaptation (semble.md §6.1 item 10).
 - Git sources (`from_git`) are URL+ref keyed and never take the incremental path, matching
   upstream (which only seeds `from_path`).
 
