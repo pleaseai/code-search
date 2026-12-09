@@ -186,6 +186,43 @@ fn session_key_resolves_a_symlink_before_dotdot() {
     assert_eq!(key(&path("work/link")), key(&path("elsewhere/dir/")));
 }
 
+/// #205: spellings of one git URL are cloned and indexed once, under the
+/// first spelling; a URL differing in path case is another repo.
+#[test]
+fn repo_list_collapses_spellings_of_one_git_url() {
+    let mut cache = IndexCache::with_seam(PerRepo::default());
+    let spellings = [
+        "https://host/o/r.git",
+        "https://host/o/r",
+        "https://host/o/r/",
+        "https://HOST/o/r",
+        "https://host/o/R",
+    ];
+    let out = search(&mut cache, &many(&spellings));
+    assert_eq!(
+        out["repos"],
+        json!({ "r": "https://host/o/r.git", "R": "https://host/o/R" }),
+        "{out}"
+    );
+    assert_eq!(cache.seam.builds("https://host/o/r.git"), 1);
+    assert_eq!(cache.seam.builds("https://host/o/R"), 1);
+    for later in &spellings[1..4] {
+        assert_eq!(cache.seam.builds(later), 0, "{later}");
+    }
+    // A single repo spelled another way is the same session entry.
+    search(&mut cache, &RepoSelection::from("https://HOST/o/r/"));
+    assert_eq!(cache.seam.builds("https://HOST/o/r/"), 0);
+    // Each ref is still its own entry.
+    assert_ne!(
+        cache.compute_key("https://host/o/r.git", Some("main"), CODE),
+        cache.compute_key("https://host/o/r", None, CODE)
+    );
+    assert_eq!(
+        cache.compute_key("https://host/o/r.git", Some("main"), CODE),
+        cache.compute_key("https://host/o/r", Some("main"), CODE)
+    );
+}
+
 #[test]
 fn a_list_longer_than_the_cache_is_not_memoized() {
     let mut cache = IndexCache::with_seam(PerRepo::default());

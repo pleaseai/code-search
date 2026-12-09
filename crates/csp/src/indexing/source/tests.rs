@@ -7,9 +7,13 @@ use crate::indexing::cache::{resolve_cache_dir, CacheLocation};
 use crate::types::ContentType;
 
 fn disk_key(source: &str) -> std::path::PathBuf {
+    disk_key_at(source, None)
+}
+
+fn disk_key_at(source: &str, git_ref: Option<&str>) -> std::path::PathBuf {
     let loc = CacheLocation {
         base_dir: Some("/h/.csp".into()),
-        git_ref: None,
+        git_ref: git_ref.map(str::to_string),
     };
     resolve_cache_dir(source, &[ContentType::Code], &loc)
 }
@@ -23,9 +27,10 @@ fn keeps_urls_verbatim() {
     for url in [
         "https://github.com/org/repo",
         "s3://bucket/repo",
-        "git@host:org/repo.git",
-        "deploy@host:org/repo.git",
+        "git@host:org/repo",
+        "deploy@host:org/repo",
         "user@host:repo",
+        "file:///srv/git/r.git",
     ] {
         assert_eq!(source_key(url), url);
     }
@@ -95,4 +100,69 @@ fn a_missing_path_keys_deterministically() {
     assert_eq!(source_key(&s(&missing)), source_key(&s(&missing)));
     assert_eq!(source_key(&folded), source_key(&s(&missing)));
     assert_eq!(disk_key(&folded), disk_key(&s(&missing)));
+}
+
+/// #205: one canonical form per git URL — scheme and host lower-cased, a
+/// trailing `/` and `.git` dropped, the path's case kept.
+#[test]
+fn git_url_spellings_share_a_key() {
+    let canonical = "https://host/o/r";
+    for spelling in [
+        "https://host/o/r",
+        "https://host/o/r/",
+        "https://host/o/r.git",
+        "https://host/o/r.git/",
+        "https://HOST/o/r",
+    ] {
+        assert_eq!(source_key(spelling), canonical, "{spelling}");
+        assert_eq!(disk_key(spelling), disk_key(canonical), "{spelling}");
+    }
+    // Only the host is lower-cased: the user and the path keep their case.
+    assert_eq!(
+        source_key("ssh://Git@Example.COM:22/O/R.git"),
+        "ssh://Git@example.com:22/O/R"
+    );
+    assert_ne!(source_key("https://host/o/R"), canonical);
+    // A ref still keys its own entry.
+    assert_ne!(
+        disk_key_at("https://host/o/r.git", Some("main")),
+        disk_key_at("https://host/o/r", None)
+    );
+    assert_eq!(
+        disk_key_at("https://host/o/r.git", Some("main")),
+        disk_key_at("https://HOST/o/r/", Some("main"))
+    );
+}
+
+/// scp-style remotes are canonicalized among themselves but never mapped onto
+/// an `ssh://` or `https://` spelling.
+#[test]
+fn scp_remotes_stay_apart_from_scheme_urls() {
+    assert_eq!(source_key("git@GitHub.com:o/r.git"), "git@github.com:o/r");
+    assert_eq!(source_key("git@github.com:o/r/"), "git@github.com:o/r");
+    assert_ne!(
+        source_key("git@github.com:o/r.git"),
+        source_key("https://github.com/o/r.git")
+    );
+    // `.git` alone is a segment, not a suffix to drop.
+    assert_eq!(source_key("https://host/.git"), "https://host/.git");
+}
+
+#[test]
+fn dedup_keeps_the_first_spelling_of_each_source() {
+    let tmp = tempdir().unwrap();
+    std::fs::create_dir_all(tmp.path().join("r")).unwrap();
+    let r = s(&tmp.path().join("r"));
+    let list = [
+        "https://host/o/r.git".to_string(),
+        format!("{r}/"),
+        "https://HOST/o/r/".to_string(),
+        "https://host/o/R".to_string(),
+        r.clone(),
+        "https://host/o/r".to_string(),
+    ];
+    assert_eq!(
+        dedup_sources(&list),
+        ["https://host/o/r.git", &format!("{r}/"), "https://host/o/R"]
+    );
 }

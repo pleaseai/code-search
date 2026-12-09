@@ -340,9 +340,12 @@ impl<S: LoadOrBuild> IndexCache<S> {
         content: &[ContentType],
     ) -> CacheKey {
         let source = if is_git_url(source) {
+            // The URL's canonical form, as on disk: `r`, `r/` and `r.git` are
+            // one session entry. Each ref is still its own.
+            let url = crate::indexing::source::source_key(source);
             match git_ref {
-                Some(r) if !r.is_empty() => format!("{source}@{r}"),
-                _ => source.to_string(),
+                Some(r) if !r.is_empty() => format!("{url}@{r}"),
+                _ => url,
             }
         } else {
             // Local paths go through the same normalizer as the on-disk cache
@@ -478,7 +481,8 @@ pub fn get_index<S: LoadOrBuild>(
 
 /// Resolve the tool's `repo` argument to one index: a single source (or none,
 /// for the server default) as [`get_index`] does, or a list merged into one
-/// (upstream `_get_index`). A list is de-duplicated in order; each entry is
+/// (upstream `_get_index`). A list is de-duplicated in order
+/// ([`dedup_sources`](crate::indexing::source::dedup_sources)); each entry is
 /// fetched exactly as a single explicit `repo` is (so the server's `--ref`
 /// never applies to it), and two or more distinct entries are merged through
 /// the cache's memoized [`IndexCache::get_merged`]. An empty list, or an empty
@@ -497,22 +501,12 @@ pub fn get_repo_index<S: LoadOrBuild>(
         }
         Some(RepoSelection::Many(list)) => list,
     };
+    if list.iter().any(String::is_empty) {
+        return Err("`repo` list entries must be non-empty local paths or git URLs.".to_string());
+    }
     // Each repo loads under the first spelling the caller gave, so the cache
     // keys match what a single-repo call with that spelling uses.
-    let mut keys: Vec<String> = Vec::with_capacity(list.len());
-    let mut repos: Vec<&str> = Vec::with_capacity(list.len());
-    for repo in list {
-        if repo.is_empty() {
-            return Err(
-                "`repo` list entries must be non-empty local paths or git URLs.".to_string(),
-            );
-        }
-        let key = dedup_key(repo);
-        if !keys.contains(&key) {
-            keys.push(key);
-            repos.push(repo);
-        }
-    }
+    let repos = crate::indexing::source::dedup_sources(list);
     if repos.is_empty() {
         return Err("`repo` must name at least one local path or git URL.".to_string());
     }
@@ -525,15 +519,6 @@ pub fn get_repo_index<S: LoadOrBuild>(
         return Ok(parts.remove(0).1);
     }
     cache.get_merged(parts)
-}
-
-/// The spelling a `repo` list is de-duplicated on: the source `merge`
-/// resolves it to (symlinks resolved, no trailing separator), so `./r`, `r`,
-/// and `r/` collapse to one entry instead of failing `merge` as the same repo
-/// twice. Only compared, never loaded: each repo loads under the caller's
-/// spelling.
-fn dedup_key(repo: &str) -> String {
-    crate::indexing::source::source_key(repo)
 }
 
 /// `search` tool handler. Returns a JSON string (results or `{error}`), or an

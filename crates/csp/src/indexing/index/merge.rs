@@ -1,6 +1,7 @@
 //! `CspIndex::merge` — one index over several repos. Port of upstream
 //! `SembleIndex.merge` (semble #263; Shimmer sparse merge since #341).
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use indexmap::IndexMap;
@@ -9,7 +10,7 @@ use super::{CspIndex, CspIndexState};
 use crate::indexing::dense::SelectableBasicBackend;
 use crate::indexing::file_sizes::FileSizes;
 use crate::indexing::lexical::LexicalIndex;
-use crate::indexing::source::source_key;
+use crate::indexing::source::{is_remote, source_key};
 use crate::indexing::types::FileManifest;
 
 impl CspIndex {
@@ -17,12 +18,14 @@ impl CspIndex {
     /// together, mirroring upstream `SembleIndex.merge`.
     ///
     /// `parts` are `(source, index)` pairs, where `source` is the local path or
-    /// git URL the index was built from. Local sources are normalized (`~`
-    /// expanded, made absolute, resolved) and the pairs sorted by source, so the
-    /// same set of repos always gets the same labels whatever the argument
-    /// order. Each label is the source's basename without `.git`; a repeated
+    /// git URL the index was built from. Each is keyed by its source key (a
+    /// local path with `~` expanded, made absolute and resolved; a git URL in
+    /// its canonical form, so `r` and `r.git` are one repo) and the pairs sorted
+    /// by it, so the same set of repos always gets the same labels whatever the
+    /// argument order. Each label is the source's basename without `.git`; a repeated
     /// name gets `-2`, `-3`, …. Chunk paths become `"{label}/{path}"` and the
-    /// result's [`sources`](Self::sources) maps each label to its source.
+    /// result's [`sources`](Self::sources) maps each label to its source (the
+    /// resolved path, or the URL as given).
     ///
     /// Dense vectors are stacked and the sparse indexes merged into one corpus
     /// (BM25 IDF and average length span every repo). Per-file metadata
@@ -64,10 +67,17 @@ impl CspIndex {
             }
         }
 
-        let mut resolved: Vec<(String, CspIndex)> = parts
-            .into_iter()
-            .map(|(source, index)| (source_key(&source), index))
-            .collect();
+        // Parts are compared and sorted by source key. A local part is listed
+        // under that resolved path, a URL under the spelling the caller gave.
+        let mut spelled: HashMap<String, String> = HashMap::new();
+        let mut resolved: Vec<(String, CspIndex)> = Vec::with_capacity(parts.len());
+        for (source, index) in parts {
+            let key = source_key(&source);
+            if is_remote(&source) {
+                spelled.insert(key.clone(), source);
+            }
+            resolved.push((key, index));
+        }
         // Sort by resolved source so labels don't depend on argument order.
         resolved.sort_by(|a, b| a.0.cmp(&b.0));
         let mut duplicates: Vec<&str> = resolved
@@ -111,7 +121,8 @@ impl CspIndex {
                 chunk
             }));
             vectors.extend(index.semantic_index.vectors);
-            sources.insert(label.clone(), source);
+            let shown = spelled.remove(&source).unwrap_or(source);
+            sources.insert(label.clone(), shown);
             file_sizes.push((label, index.file_sizes));
         }
 

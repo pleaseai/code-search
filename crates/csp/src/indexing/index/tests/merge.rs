@@ -246,6 +246,33 @@ fn merge_rejects_invalid_parts() {
     assert!(err(vec![("/x/a", fixture()), ("/x/a/../a", fixture())]).contains("more than once"));
 }
 
+/// #205: spellings of one git URL are one repo; a path differing in case is
+/// another, listed under the URL as the caller wrote it.
+#[test]
+fn merge_keys_git_urls_by_their_canonical_form() {
+    let parts = |urls: [&str; 2]| -> Vec<(String, CspIndex)> {
+        urls.iter().map(|u| (u.to_string(), fixture())).collect()
+    };
+    for twin in [
+        "https://host/o/r/",
+        "https://host/o/r.git",
+        "https://HOST/o/r",
+    ] {
+        let err = CspIndex::merge(parts(["https://host/o/r", twin])).unwrap_err();
+        assert!(err.contains("more than once"), "{twin}: {err}");
+    }
+    let merged = CspIndex::merge(parts(["https://host/o/r.git", "https://host/o/R"])).unwrap();
+    let sources: Vec<(&str, &str)> = merged
+        .sources
+        .iter()
+        .map(|(label, source)| (label.as_str(), source.as_str()))
+        .collect();
+    assert_eq!(
+        sources,
+        [("R", "https://host/o/R"), ("r", "https://host/o/r.git")]
+    );
+}
+
 #[test]
 fn save_rejects_merged_index() {
     let merged = CspIndex::merge(vec![("/x/a".to_string(), fixture())]).unwrap();

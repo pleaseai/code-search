@@ -355,8 +355,16 @@ Ported faithfully (`LazyLock<Regex>` for the static patterns, `RefCell<HashMap>`
   `Path(p).expanduser().resolve()` does (#100, #204). So `.`, `./r/../r`, `r/`, a symlink to `r`,
   and `/abs/r` share one leaf, while `link/../x` (with `link` a symlink) keys the folder it names
   rather than the lexical sibling `x`. A path that doesn't exist yet is normalized lexically, as
-  Python's non-strict `resolve` does, so it still keys deterministically. Anything
-  `is_git_url` accepts (scheme URLs and scp-style remotes) stays verbatim. The keyed form is
+  Python's non-strict `resolve` does, so it still keys deterministically. **Drift (#205,
+  csp-only):** upstream keys a git URL verbatim; csp keys anything `is_git_url` accepts by a
+  canonical form — scheme and host lower-cased, a trailing `/` and `.git` dropped, the path's
+  case kept — so `https://host/o/r`, `…/r/`, `…/r.git` and `https://HOST/o/r` share one leaf,
+  one session entry, one `merge` part and one `repo`-list entry, while the repo is still
+  cloned from the first spelling given. scp-style remotes get the same treatment among
+  themselves but are never mapped onto `ssh://`/`https://`; `file://` URLs (local paths,
+  where `r` and `r.git` can differ) and other `scheme://` sources stay verbatim. A `--ref`
+  still keys its own leaf. `merge` labels are unchanged (basename without `.git`), and its
+  `sources` map lists a URL as the caller wrote it. The keyed form is
   **not** byte-identical to the manifest `sourceId`: `from_path` records bare
   `std::path::absolute`, which keeps `..` segments and symlinks, so `source_is_gone` checks
   both spellings. A key change (#204 moved symlinked sources, and on macOS everything under
@@ -419,10 +427,12 @@ Clean two-layer split:
   is also checked against the live model kinds (`ModelSignature`, csp-only, #166), so an index
   built with the stub / BM25 fallback is rebuilt once the models recover.
 - **Multi-repo `repo`** (upstream #263): `RepoSelection` is `string | string[]` (serde untagged).
-  `get_repo_index` (upstream `_get_index`) de-duplicates a list in order (csp-only: each entry is compared
-  by the absolute, symlink-resolved path `merge` normalizes it to, with no trailing separator, so
-  `./r`, `r`, and `r/` are one entry, loaded under the first spelling given;
-  upstream compares the raw strings and lets `merge` reject the spellings as duplicates), rejects an empty list,
+  `get_repo_index` (upstream `_get_index`) de-duplicates a list in order (csp-only:
+  `source::dedup_sources` compares each entry by its source key — the symlink-resolved path, or a
+  git URL's canonical form — so `./r`, `r`, `r/`, and `https://host/o/r` / `…/r.git` collapse,
+  each loaded under the first spelling given; upstream compares the raw strings and lets `merge`
+  reject the spellings as duplicates). The CLI applies the same `dedup_sources` to its path list
+  (upstream's CLI passes them straight to `merge`), rejects an empty list,
   fetches each entry like a single explicit `repo`, and merges two or more through
   `IndexCache::get_merged` (upstream `get_merged`), which reuses the last merge while its parts
   are the same `Arc`s in the same order. The memo is dropped whenever one of its parts leaves the

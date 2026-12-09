@@ -4,6 +4,7 @@
 use std::path::Path;
 
 use csp::indexing::index::{load_or_build_index, CspIndex, LoadOrBuildOptions, QueryOptions};
+use csp::indexing::source::dedup_sources;
 use csp::stats::save_search_stats;
 use csp::types::{CallType, ContentType};
 use csp::utils::{format_results, resolve_chunk};
@@ -12,6 +13,8 @@ use csp::utils::{format_results, resolve_chunk};
 /// current directory): explicit `--index` loads verbatim; otherwise each path
 /// routes through the on-disk auto-cache (so each part is cached under its own
 /// key, as upstream saves each part) and several are merged into one index.
+/// Spellings of one repo are de-duplicated first (csp-only; upstream lets
+/// `merge` reject them as the same repo twice).
 /// The merged index itself is never saved. `--index` and `--ref` are
 /// single-source, so either one with several paths is an error.
 pub(crate) fn load_index(
@@ -38,6 +41,9 @@ fn load_index_with(
     paths: &[String],
     options: LoadOrBuildOptions,
 ) -> Result<CspIndex, String> {
+    // Two spellings of one repo (`r` and `r/`, a URL with and without `.git`)
+    // are searched once, under the first spelling given.
+    let paths = dedup_sources(paths);
     if paths.len() > 1 {
         if index_path.is_some() {
             return Err(
@@ -57,13 +63,15 @@ fn load_index_with(
     if let Some(path) = index_path {
         return CspIndex::load_from_disk(Path::new(path));
     }
-    match paths {
+    match paths.as_slice() {
         [] => load_or_build_index(".", &options),
         [path] => load_or_build_index(path, &options),
         _ => CspIndex::merge(
             paths
                 .iter()
-                .map(|path| load_or_build_index(path, &options).map(|index| (path.clone(), index)))
+                .map(|path| {
+                    load_or_build_index(path, &options).map(|index| (path.to_string(), index))
+                })
                 .collect::<Result<Vec<_>, String>>()?,
         ),
     }
@@ -230,6 +238,25 @@ mod tests {
         assert!(record["file_chars"].as_u64().unwrap() > 0);
 
         // Each part was cached under its own key; the merge was not saved.
+        let cached = std::fs::read_dir(root.path().join("home/index")).unwrap();
+        assert_eq!(cached.count(), 2);
+    }
+
+    /// Spellings of one repo are searched once, under the first spelling,
+    /// instead of `merge` rejecting them as the same repo twice.
+    #[test]
+    fn several_spellings_of_one_path_search_as_one_repo() {
+        let (root, paths, options) = two_repos();
+        let web = &paths[0];
+        let spellings = vec![format!("{web}/"), web.clone(), format!("{web}/../web")];
+        let idx = load_index_with(None, &spellings, options.clone()).unwrap();
+        assert!(idx.sources.is_empty(), "not a merged index");
+        assert!(idx.chunks.iter().all(|c| c.file_path == "web.ts"));
+
+        // With a second repo the list still merges, each repo once.
+        let with_api = vec![web.clone(), paths[1].clone(), format!("{web}/")];
+        let idx = load_index_with(None, &with_api, options).unwrap();
+        assert_eq!(idx.sources.keys().collect::<Vec<_>>(), ["api", "web"]);
         let cached = std::fs::read_dir(root.path().join("home/index")).unwrap();
         assert_eq!(cached.count(), 2);
     }
