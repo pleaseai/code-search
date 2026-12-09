@@ -60,8 +60,8 @@ Cross-compilation and publishing run in [`release-sdk.yml`](../../.github/workfl
 
 1. A per-target build matrix produces the `csp-sdk.<triple>.node` artifacts. Each leg also uploads the generated JS loader (`index.js`), which is gitignored and identical for every target. The publish job takes it from any leg that built, after checking that the copies match.
 2. The publish job runs `napi create-npm-dir -t .` and `napi artifacts` to place each addon in its `npm/<platform>/` package.
-3. It publishes each platform package that has an addon with `npm publish --access public`.
+3. It publishes each platform package that has an addon with [`scripts/npm-publish-resumable.sh`](../../scripts/npm-publish-resumable.sh) (`npm publish --access public`). The script skips a version that is already on npm and retries transient failures, so re-running a partly failed publish only publishes what is missing.
 4. It sets the wrapper's `optionalDependencies` to exactly those packages at the release version. The committed `0.0.0` values are placeholders.
-5. It publishes the wrapper `@pleaseai/csp-sdk`.
+5. It publishes the wrapper `@pleaseai/csp-sdk` the same way, once every platform package is on npm.
 
 Auth is npm Trusted Publishing (OIDC). A maintainer must create each package on npm once, then add a trusted publisher for `pleaseai/code-search` with the workflow `release-please.yml`, plus `release-sdk.yml` for manual-dispatch publishes. See [#184](https://github.com/pleaseai/code-search/issues/184).

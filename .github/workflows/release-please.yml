@@ -174,16 +174,16 @@ jobs:
 
       # Trusted Publishing supplies auth via OIDC and generates provenance
       # automatically, so no token or --provenance flag is needed.
+      # Platform packages first, then the wrapper last (its optionalDependencies
+      # pin the platform packages by version); the wrapper call only runs once
+      # every platform package is on the registry. The script skips versions
+      # that are already published and retries transient failures, so a re-run
+      # after a partial publish only publishes what is missing (#189).
       - name: Publish to npm
         run: |
-          set -e
-          # Platform packages first, then the wrapper last (its
-          # optionalDependencies pin the platform packages by version).
-          for dir in npm/dist/@pleaseai__*; do
-            echo "publishing $dir"
-            npm publish "$dir" --access public
-          done
-          npm publish npm/dist/csp --access public
+          set -euo pipefail
+          scripts/npm-publish-resumable.sh npm/dist/@pleaseai__*
+          scripts/npm-publish-resumable.sh npm/dist/csp
 
   update-homebrew-formula:
     needs: [release-please, build-and-upload]
