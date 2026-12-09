@@ -131,7 +131,7 @@ fn dispatch_index_then_search_and_find_related() {
     let search = dispatch_with_stats(
         Command::Search {
             query: "greet".to_string(),
-            path: None,
+            paths: vec![],
             top_k: Some(5),
             max_snippet_lines: None,
             content: vec![],
@@ -147,7 +147,7 @@ fn dispatch_index_then_search_and_find_related() {
         Command::FindRelated {
             file: "sample.ts".to_string(),
             line: "1".to_string(),
-            path: None,
+            paths: vec![],
             top_k: Some(5),
             max_snippet_lines: None,
             content: vec![],
@@ -163,7 +163,7 @@ fn dispatch_index_then_search_and_find_related() {
         Command::FindRelated {
             file: "sample.ts".to_string(),
             line: "abc".to_string(),
-            path: None,
+            paths: vec![],
             top_k: Some(5),
             max_snippet_lines: None,
             content: vec![],
@@ -256,7 +256,7 @@ fn dispatch_search_reports_missing_index() {
     let missing = tempdir().unwrap();
     let code = dispatch(Command::Search {
         query: "greet".to_string(),
-        path: None,
+        paths: vec![],
         top_k: Some(1),
         max_snippet_lines: None,
         content: vec![],
@@ -298,4 +298,34 @@ fn dispatch_init_writes_agent_file() {
     // Without --skill, init writes only the sub-agent file.
     assert!(!dir.path().join(".agents").exists());
     assert!(!dir.path().join(".claude/skills").exists());
+}
+
+#[test]
+fn dispatch_rejects_index_or_ref_with_several_paths() {
+    // Both are rejected before anything is loaded or built.
+    let paths = || vec!["a".to_string(), "b".to_string()];
+    let search = |index: Option<&str>, git_ref: Option<&str>| {
+        dispatch(Command::Search {
+            query: "greet".to_string(),
+            paths: paths(),
+            top_k: None,
+            max_snippet_lines: None,
+            content: vec![],
+            index: index.map(str::to_string),
+            git_ref: git_ref.map(str::to_string),
+        })
+    };
+    assert_eq!(search(Some("saved"), None), EXIT_FAILURE);
+    assert_eq!(search(None, Some("main")), EXIT_FAILURE);
+    let related = dispatch(Command::FindRelated {
+        file: "a/x.ts".to_string(),
+        line: "1".to_string(),
+        paths: paths(),
+        top_k: None,
+        max_snippet_lines: None,
+        content: vec![],
+        index: None,
+        git_ref: Some("main".to_string()),
+    });
+    assert_eq!(related, EXIT_FAILURE);
 }

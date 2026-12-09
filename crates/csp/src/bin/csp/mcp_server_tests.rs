@@ -80,7 +80,7 @@ fn search_params_deserialize_with_and_without_optionals() {
         "max_snippet_lines": 0
     }))
     .unwrap();
-    assert_eq!(full.repo.as_deref(), Some("./x"));
+    assert_eq!(full.repo, Some(RepoSelection::from("./x")));
     assert_eq!(full.top_k, Some(3));
     assert_eq!(full.max_snippet_lines, Some(0));
 
@@ -94,6 +94,65 @@ fn search_params_deserialize_with_and_without_optionals() {
     assert!(resolve_snippet_lines(nulled.max_snippet_lines).is_none());
     assert_eq!(resolve_snippet_lines(Some(3)), Some(3));
     assert_eq!(resolve_snippet_lines(Some(-4)), Some(0));
+}
+
+#[test]
+fn repo_param_accepts_a_string_or_a_list() {
+    let p: SearchParams =
+        serde_json::from_value(serde_json::json!({ "query": "q", "repo": ["./a", "./b"] }))
+            .unwrap();
+    assert_eq!(
+        p.repo,
+        Some(RepoSelection::Many(vec!["./a".into(), "./b".into()]))
+    );
+    let f: FindRelatedParams = serde_json::from_value(serde_json::json!({
+        "file_path": "a/x.ts",
+        "line": 1,
+        "repo": []
+    }))
+    .unwrap();
+    assert_eq!(f.repo, Some(RepoSelection::Many(vec![])));
+    // Anything else is still rejected at the protocol boundary.
+    assert!(serde_json::from_value::<SearchParams>(
+        serde_json::json!({ "query": "q", "repo": [1] })
+    )
+    .is_err());
+}
+
+/// Every JSON `type` a schema node admits, following `$ref` and `anyOf`.
+fn schema_types(doc: &serde_json::Value, node: &serde_json::Value) -> Vec<String> {
+    if let Some(reference) = node.get("$ref").and_then(|r| r.as_str()) {
+        let name = reference.strip_prefix("#/$defs/").unwrap();
+        return schema_types(doc, &doc["$defs"][name]);
+    }
+    let mut types: Vec<String> = match &node["type"] {
+        serde_json::Value::String(t) => vec![t.clone()],
+        serde_json::Value::Array(ts) => ts
+            .iter()
+            .filter_map(|t| t.as_str())
+            .map(Into::into)
+            .collect(),
+        _ => vec![],
+    };
+    for branch in node["anyOf"].as_array().into_iter().flatten() {
+        types.extend(schema_types(doc, branch));
+    }
+    types
+}
+
+#[test]
+fn tool_schemas_advertise_repo_as_string_or_array() {
+    for tool in CspMcpServer::tool_router().list_all() {
+        let schema = serde_json::to_value(&tool.input_schema).unwrap();
+        let types = schema_types(&schema, &schema["properties"]["repo"]);
+        for expected in ["string", "array"] {
+            assert!(
+                types.iter().any(|t| t == expected),
+                "{} `repo` lacks {expected}: {schema}",
+                tool.name
+            );
+        }
+    }
 }
 
 #[test]

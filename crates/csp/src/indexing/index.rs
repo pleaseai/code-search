@@ -68,7 +68,7 @@ pub struct CspIndexState {
 }
 
 /// Hybrid (dense + sparse) code search index.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct CspIndex {
     pub model: Model,
     /// The lexical leg: Shimmer, or the BM25 offline fallback.

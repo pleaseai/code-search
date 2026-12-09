@@ -17,7 +17,7 @@ use tokio::sync::Mutex;
 
 use csp::mcp::{
     find_related_tool, resolve_content_selection, search_tool, ContentSelection, DiskLoadOrBuild,
-    IndexCache, LoadOrBuild, SERVER_INSTRUCTIONS,
+    IndexCache, LoadOrBuild, RepoSelection, SERVER_INSTRUCTIONS,
 };
 use csp::stats::default_stats_file;
 use csp::types::ContentType;
@@ -34,9 +34,12 @@ fn default_max_snippet_lines() -> Option<i64> {
 pub struct SearchParams {
     /// Natural-language or code query.
     pub query: String,
-    /// Optional git URL or local path to index on demand. Defaults to the
-    /// server's pre-configured source.
-    pub repo: Option<String>,
+    /// A local directory path or https:// or http:// git URL (e.g.
+    /// https://github.com/org/repo) to index and search, or a list of them to
+    /// search several repos at once. Indexes are cached after the first call,
+    /// so repeat queries are fast. Multi-repo results prefix file_path with the
+    /// repo name. Defaults to the server's pre-configured source.
+    pub repo: Option<RepoSelection>,
     /// Maximum number of results (default 5).
     pub top_k: Option<u32>,
     /// Lines of source per result. Default 10 = signature + first body lines,
@@ -56,8 +59,9 @@ pub struct FindRelatedParams {
     pub file_path: String,
     /// Line number within that file.
     pub line: i64,
-    /// Optional git URL or local path to index on demand.
-    pub repo: Option<String>,
+    /// The repo (or list of repos) to search, as passed to `search`. For
+    /// several repos, pass `file_path` with its repo-name prefix, as returned.
+    pub repo: Option<RepoSelection>,
     /// Maximum number of results (default 5).
     pub top_k: Option<u32>,
     /// Lines of source per result. Default 10 = signature + first body lines.
@@ -136,7 +140,7 @@ impl CspMcpServer {
             self.default_source.as_deref(),
             self.default_ref.as_deref(),
             &p.query,
-            p.repo.as_deref(),
+            p.repo.as_ref(),
             &content,
             p.top_k.unwrap_or(5) as usize,
             resolve_snippet_lines(p.max_snippet_lines),
@@ -160,7 +164,7 @@ impl CspMcpServer {
             self.default_ref.as_deref(),
             &p.file_path,
             p.line,
-            p.repo.as_deref(),
+            p.repo.as_ref(),
             &content,
             p.top_k.unwrap_or(5) as usize,
             resolve_snippet_lines(p.max_snippet_lines),

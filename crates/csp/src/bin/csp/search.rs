@@ -8,25 +8,64 @@ use csp::stats::save_search_stats;
 use csp::types::{CallType, ContentType};
 use csp::utils::{format_results, resolve_chunk};
 
-/// Load the index for a search/find-related call: explicit `--index` loads
-/// verbatim; otherwise route through the on-disk auto-cache.
+/// Load the index for a search/find-related call over `paths` (empty → the
+/// current directory): explicit `--index` loads verbatim; otherwise each path
+/// routes through the on-disk auto-cache (so each part is cached under its own
+/// key, as upstream saves each part) and several are merged into one index.
+/// The merged index itself is never saved. `--index` and `--ref` are
+/// single-source, so either one with several paths is an error.
 pub(crate) fn load_index(
     index_path: Option<&str>,
-    source: &str,
+    paths: &[String],
     content: Vec<ContentType>,
     git_ref: Option<String>,
 ) -> Result<CspIndex, String> {
+    load_index_with(
+        index_path,
+        paths,
+        LoadOrBuildOptions {
+            content: Some(content),
+            git_ref,
+            ..Default::default()
+        },
+    )
+}
+
+/// [`load_index`] with the auto-cache options injected, so tests can keep
+/// their builds out of the real `~/.csp`.
+fn load_index_with(
+    index_path: Option<&str>,
+    paths: &[String],
+    options: LoadOrBuildOptions,
+) -> Result<CspIndex, String> {
+    if paths.len() > 1 {
+        if index_path.is_some() {
+            return Err(
+                "--index loads one saved index and can't be combined with several \
+                 paths. Pass a single path, or drop --index."
+                    .to_string(),
+            );
+        }
+        if options.git_ref.is_some() {
+            return Err(
+                "--ref pins a single git URL and can't be combined with several \
+                 paths. Search one repo with --ref, or drop it."
+                    .to_string(),
+            );
+        }
+    }
     if let Some(path) = index_path {
-        CspIndex::load_from_disk(Path::new(path))
-    } else {
-        load_or_build_index(
-            source,
-            &LoadOrBuildOptions {
-                content: Some(content),
-                git_ref,
-                ..Default::default()
-            },
-        )
+        return CspIndex::load_from_disk(Path::new(path));
+    }
+    match paths {
+        [] => load_or_build_index(".", &options),
+        [path] => load_or_build_index(path, &options),
+        _ => CspIndex::merge(
+            paths
+                .iter()
+                .map(|path| load_or_build_index(path, &options).map(|index| (path.clone(), index)))
+                .collect::<Result<Vec<_>, String>>()?,
+        ),
     }
 }
 
@@ -58,7 +97,7 @@ pub(crate) fn search_output(
     let out = if results.is_empty() {
         serde_json::json!({ "error": "No results found." })
     } else {
-        format_results(query, &results, max_snippet_lines)
+        format_results(query, &results, max_snippet_lines, &index.sources)
     };
     out.to_string()
 }
@@ -108,6 +147,7 @@ pub(crate) fn find_related_output(
             &format!("Chunks related to {file}:{line_num}"),
             &related,
             max_snippet_lines,
+            &index.sources,
         )
     };
     Ok(out.to_string())
@@ -137,6 +177,81 @@ mod tests {
                 assert!(first.get("content").is_some());
             }
         }
+        // A single-source index has no `repos` key.
+        assert!(value.get("repos").is_none());
+    }
+
+    /// `<root>/api/api.ts` and `<root>/web/web.ts`, plus a cache home under
+    /// `<root>/home` so the builds never touch the real `~/.csp`.
+    fn two_repos() -> (tempfile::TempDir, Vec<String>, LoadOrBuildOptions) {
+        let root = tempdir().unwrap();
+        let mut paths = Vec::new();
+        for name in ["web", "api"] {
+            let dir = root.path().join(name);
+            std::fs::create_dir(&dir).unwrap();
+            std::fs::write(
+                dir.join(format!("{name}.ts")),
+                format!("export function greet_{name}(name: string) {{ return `hi ${{name}}` }}\n"),
+            )
+            .unwrap();
+            paths.push(dir.to_string_lossy().into_owned());
+        }
+        let options = LoadOrBuildOptions {
+            base_dir: Some(root.path().join("home")),
+            content: Some(vec![ContentType::Code]),
+            ..Default::default()
+        };
+        (root, paths, options)
+    }
+
+    #[test]
+    fn several_paths_search_as_one_merged_index() {
+        let (root, paths, options) = two_repos();
+        let idx = load_index_with(None, &paths, options).unwrap();
+        let stats_file = root.path().join("savings.jsonl");
+        let out = search_output(&idx, "greet", 5, None, Some(&stats_file));
+        let value: serde_json::Value = serde_json::from_str(&out).unwrap();
+
+        let mut files: Vec<&str> = value["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["file_path"].as_str().unwrap())
+            .collect();
+        files.sort_unstable();
+        assert_eq!(files, ["api/api.ts", "web/web.ts"]);
+        let repos = value["repos"].as_object().unwrap();
+        assert_eq!(repos.keys().collect::<Vec<_>>(), ["api", "web"]);
+        assert!(repos["web"].as_str().unwrap().ends_with("web"));
+
+        // Savings still resolve sizes through the `<label>/` prefix.
+        let record: serde_json::Value =
+            serde_json::from_str(std::fs::read_to_string(&stats_file).unwrap().trim()).unwrap();
+        assert!(record["file_chars"].as_u64().unwrap() > 0);
+
+        // Each part was cached under its own key; the merge was not saved.
+        let cached = std::fs::read_dir(root.path().join("home/index")).unwrap();
+        assert_eq!(cached.count(), 2);
+    }
+
+    #[test]
+    fn find_related_takes_a_prefixed_path_on_a_merged_index() {
+        let (_root, paths, options) = two_repos();
+        let idx = load_index_with(None, &paths, options).unwrap();
+        let out = find_related_output(&idx, "web/web.ts", "1", 5, None, None).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(value["query"], "Chunks related to web/web.ts:1");
+        assert_eq!(value["results"][0]["file_path"], "api/api.ts");
+        assert!(value.get("repos").is_some());
+    }
+
+    #[test]
+    fn index_and_ref_reject_several_paths() {
+        let paths = vec!["a".to_string(), "b".to_string()];
+        let err = load_index(Some("saved"), &paths, vec![], None).unwrap_err();
+        assert!(err.starts_with("--index loads one saved index"), "{err}");
+        let err = load_index(None, &paths, vec![], Some("main".to_string())).unwrap_err();
+        assert!(err.starts_with("--ref pins a single git URL"), "{err}");
     }
 
     #[test]

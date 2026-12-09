@@ -53,6 +53,23 @@ pub enum ContentSelection {
     All,
 }
 
+/// The `repo` argument of the MCP tools: one local path or git URL, or a list
+/// of them to search together as one merged index (upstream `str | list[str]`,
+/// semble #263).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "cli", derive(schemars::JsonSchema))]
+#[serde(untagged)]
+pub enum RepoSelection {
+    One(String),
+    Many(Vec<String>),
+}
+
+impl From<&str> for RepoSelection {
+    fn from(repo: &str) -> Self {
+        Self::One(repo.to_string())
+    }
+}
+
 /// Canonical form of a content list — delegates to [`ContentType::normalize`],
 /// the single normalizer the on-disk cache key also derives from.
 pub fn normalize_content(content: &[ContentType]) -> Vec<ContentType> {
@@ -226,6 +243,16 @@ struct CacheKey {
 pub struct IndexCache<S: LoadOrBuild = DiskLoadOrBuild> {
     tasks: IndexMap<CacheKey, CacheEntry>,
     seam: S,
+    /// The last multi-repo merge and the parts it was built from (upstream
+    /// `_IndexCache._merged`). Dropped whenever one of those parts leaves
+    /// `tasks`, so it never outlives (or keeps alive) an evicted index.
+    merged: Option<MergedEntry>,
+}
+
+/// A memoized [`CspIndex::merge`] result keyed by the identity of its parts.
+struct MergedEntry {
+    parts: Vec<Arc<CspIndex>>,
+    index: Arc<CspIndex>,
 }
 
 impl IndexCache<DiskLoadOrBuild> {
@@ -246,7 +273,53 @@ impl<S: LoadOrBuild> IndexCache<S> {
         Self {
             tasks: IndexMap::new(),
             seam,
+            merged: None,
         }
+    }
+
+    /// Drop the memoized merge when `index` is one of its parts.
+    fn forget_merge_of(&mut self, index: &Arc<CspIndex>) {
+        if self
+            .merged
+            .as_ref()
+            .is_some_and(|m| m.parts.iter().any(|p| Arc::ptr_eq(p, index)))
+        {
+            self.merged = None;
+        }
+    }
+
+    /// Return one index over `(source, index)` parts, reusing the last merge
+    /// while its parts are the same cached indexes in the same order (upstream
+    /// `_IndexCache.get_merged`). A part that was rebuilt is a new `Arc`, so the
+    /// memo misses and the merge is redone.
+    pub fn get_merged(
+        &mut self,
+        parts: Vec<(String, Arc<CspIndex>)>,
+    ) -> Result<Arc<CspIndex>, String> {
+        let indexes: Vec<Arc<CspIndex>> = parts.iter().map(|(_, index)| index.clone()).collect();
+        if let Some(memo) = &self.merged {
+            if memo.parts.len() == indexes.len()
+                && memo
+                    .parts
+                    .iter()
+                    .zip(&indexes)
+                    .all(|(a, b)| Arc::ptr_eq(a, b))
+            {
+                return Ok(memo.index.clone());
+            }
+        }
+        // `merge` consumes its parts; the cached ones stay shared, so it works
+        // on copies (upstream's merge copies the chunks and vectors as well).
+        let owned = parts
+            .into_iter()
+            .map(|(source, index)| (source, CspIndex::clone(&index)))
+            .collect();
+        let index = Arc::new(CspIndex::merge(owned)?);
+        self.merged = Some(MergedEntry {
+            parts: indexes,
+            index: index.clone(),
+        });
+        Ok(index)
     }
 
     fn compute_key(
@@ -306,7 +379,9 @@ impl<S: LoadOrBuild> IndexCache<S> {
         };
 
         if stale {
-            entry = None;
+            if let Some(stale_entry) = entry.take() {
+                self.forget_merge_of(&stale_entry.index);
+            }
         }
 
         if let Some(entry) = entry {
@@ -318,7 +393,9 @@ impl<S: LoadOrBuild> IndexCache<S> {
 
         // LRU eviction: drop the oldest entry when full.
         if self.tasks.len() >= CACHE_MAX_SIZE {
-            self.tasks.shift_remove_index(0);
+            if let Some((_, oldest)) = self.tasks.shift_remove_index(0) {
+                self.forget_merge_of(&oldest.index);
+            }
         }
 
         let start = Instant::now();
@@ -342,7 +419,9 @@ impl<S: LoadOrBuild> IndexCache<S> {
     /// Remove the cached entry for `source` at this exact `content` selection.
     pub fn evict(&mut self, source: &str, git_ref: Option<&str>, content: &[ContentType]) {
         let key = self.compute_key(source, git_ref, content);
-        self.tasks.shift_remove(&key);
+        if let Some(entry) = self.tasks.shift_remove(&key) {
+            self.forget_merge_of(&entry.index);
+        }
     }
 
     /// Number of cached entries.
@@ -385,6 +464,52 @@ pub fn get_index<S: LoadOrBuild>(
         .map_err(|e| format!("Failed to index {}: {e}", json!(source)))
 }
 
+/// Resolve the tool's `repo` argument to one index: a single source (or none,
+/// for the server default) as [`get_index`] does, or a list merged into one
+/// (upstream `_get_index`). A list is de-duplicated in order; each entry is
+/// fetched exactly as a single explicit `repo` is (so the server's `--ref`
+/// never applies to it), and two or more distinct entries are merged through
+/// the cache's memoized [`IndexCache::get_merged`]. An empty list, or an empty
+/// entry, is an error.
+pub fn get_repo_index<S: LoadOrBuild>(
+    repo: Option<&RepoSelection>,
+    default_source: Option<&str>,
+    default_ref: Option<&str>,
+    content: &[ContentType],
+    cache: &mut IndexCache<S>,
+) -> Result<Arc<CspIndex>, String> {
+    let list = match repo {
+        None => return get_index(None, default_source, default_ref, content, cache),
+        Some(RepoSelection::One(repo)) => {
+            return get_index(Some(repo), default_source, default_ref, content, cache)
+        }
+        Some(RepoSelection::Many(list)) => list,
+    };
+    let mut repos: Vec<&str> = Vec::with_capacity(list.len());
+    for repo in list {
+        if repo.is_empty() {
+            return Err(
+                "`repo` list entries must be non-empty local paths or git URLs.".to_string(),
+            );
+        }
+        if !repos.contains(&repo.as_str()) {
+            repos.push(repo);
+        }
+    }
+    if repos.is_empty() {
+        return Err("`repo` must name at least one local path or git URL.".to_string());
+    }
+    let mut parts = Vec::with_capacity(repos.len());
+    for repo in repos {
+        let index = get_index(Some(repo), None, None, content, cache)?;
+        parts.push((repo.to_string(), index));
+    }
+    if parts.len() == 1 {
+        return Ok(parts.remove(0).1);
+    }
+    cache.get_merged(parts)
+}
+
 /// `search` tool handler. Returns a JSON string (results or `{error}`), or an
 /// error message string on failure (mirroring the TS handler's catch).
 /// `content` is the per-call selection already resolved against the server
@@ -398,13 +523,13 @@ pub fn search_tool<S: LoadOrBuild>(
     default_source: Option<&str>,
     default_ref: Option<&str>,
     query: &str,
-    repo: Option<&str>,
+    repo: Option<&RepoSelection>,
     content: &[ContentType],
     top_k: usize,
     max_snippet_lines: Option<usize>,
     stats_file: Option<&Path>,
 ) -> String {
-    let index = match get_index(repo, default_source, default_ref, content, cache) {
+    let index = match get_repo_index(repo, default_source, default_ref, content, cache) {
         Ok(idx) => idx,
         Err(e) => return e,
     };
@@ -427,7 +552,7 @@ pub fn search_tool<S: LoadOrBuild>(
     if results.is_empty() {
         json!({ "error": "No results found." }).to_string()
     } else {
-        format_results(query, &results, max_snippet_lines).to_string()
+        format_results(query, &results, max_snippet_lines, &index.sources).to_string()
     }
 }
 
@@ -441,13 +566,13 @@ pub fn find_related_tool<S: LoadOrBuild>(
     default_ref: Option<&str>,
     file_path: &str,
     line: i64,
-    repo: Option<&str>,
+    repo: Option<&RepoSelection>,
     content: &[ContentType],
     top_k: usize,
     max_snippet_lines: Option<usize>,
     stats_file: Option<&Path>,
 ) -> String {
-    let index = match get_index(repo, default_source, default_ref, content, cache) {
+    let index = match get_repo_index(repo, default_source, default_ref, content, cache) {
         Ok(idx) => idx,
         Err(e) => return e,
     };
@@ -487,10 +612,14 @@ pub fn find_related_tool<S: LoadOrBuild>(
             &format!("Chunks related to {file_path}:{line}"),
             &results,
             max_snippet_lines,
+            &index.sources,
         )
         .to_string()
     }
 }
+
+#[cfg(test)]
+mod repo_tests;
 
 #[cfg(test)]
 mod tests {

@@ -1,5 +1,6 @@
 //! Misc utilities. Port of `src/utils.ts` (← semble `utils.py`).
 
+use indexmap::IndexMap;
 use serde_json::{json, Value};
 
 use crate::chunking::core::split_lines_keep_ends;
@@ -54,18 +55,34 @@ pub fn result_to_dict(result: &SearchResult, max_snippet_lines: Option<usize>) -
 /// Build the `{ query, results }` payload the CLI prints and the MCP server
 /// returns. Port of `utils.format_results`. `max_snippet_lines` is forwarded to
 /// [`result_to_dict`] to cap each result's `content`.
+///
+/// `repos` is a merged index's [`sources`](crate::indexing::index::CspIndex::sources)
+/// (label → source). When non-empty it is emitted as a top-level `"repos"` key
+/// so callers can map each `"{label}/…"` file path back to its repo; a
+/// single-source index passes an empty map and the payload has no such key.
 pub fn format_results(
     query: &str,
     results: &[SearchResult],
     max_snippet_lines: Option<usize>,
+    repos: &IndexMap<String, String>,
 ) -> Value {
-    json!({
+    let mut out = json!({
         "query": query,
         "results": results
             .iter()
             .map(|r| result_to_dict(r, max_snippet_lines))
             .collect::<Vec<_>>(),
-    })
+    });
+    if !repos.is_empty() {
+        // Built entry by entry: csp's indexmap has no serde feature.
+        out["repos"] = Value::Object(
+            repos
+                .iter()
+                .map(|(label, source)| (label.clone(), json!(source)))
+                .collect(),
+        );
+    }
+    out
 }
 
 const GIT_URL_SCHEMES: [&str; 6] = [
@@ -207,7 +224,12 @@ mod tests {
 
     #[test]
     fn format_results_flat_shape_with_full_content() {
-        let out = format_results("q", &[result("line1\nline2\nline3")], None);
+        let out = format_results(
+            "q",
+            &[result("line1\nline2\nline3")],
+            None,
+            &IndexMap::new(),
+        );
         let entry = &out["results"][0];
         // Flat shape: fields live at the top level, no nested `chunk`.
         assert!(entry.get("chunk").is_none());
@@ -217,6 +239,25 @@ mod tests {
         assert_eq!(entry["score"], 0.5);
         assert_eq!(entry["content"], "line1\nline2\nline3");
         assert_eq!(out["query"], "q");
+        // A single-source index carries no `repos` key.
+        assert!(out.get("repos").is_none());
+    }
+
+    #[test]
+    fn format_results_adds_repos_for_a_merged_index() {
+        let repos = IndexMap::from([
+            ("zeta".to_string(), "/a/zeta".to_string()),
+            (
+                "alpha".to_string(),
+                "https://github.com/org/alpha".to_string(),
+            ),
+        ]);
+        let out = format_results("q", &[result("x")], None, &repos);
+        assert_eq!(
+            out["repos"],
+            json!({ "zeta": "/a/zeta", "alpha": "https://github.com/org/alpha" })
+        );
+        assert_eq!(out["results"][0]["file_path"], "a.ts");
     }
 
     #[test]
