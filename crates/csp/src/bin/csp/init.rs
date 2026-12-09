@@ -175,6 +175,21 @@ mod tests {
     }
 
     #[test]
+    fn init_writes_opencode_agent_denying_builtin_search() {
+        // Upstream's opencode.md permission block: the sub-agent searches
+        // through the CLI, not opencode's glob/grep tools.
+        let dir = tempdir().unwrap();
+        let rel = run_init(Agent::Opencode, false, dir.path()).unwrap();
+        assert_eq!(rel, ".opencode/agents/csp-search.md");
+        let written = std::fs::read_to_string(dir.path().join(rel))
+            .unwrap()
+            .replace("\r\n", "\n");
+        assert!(written.contains(
+            "permission:\n  bash: allow\n  read: allow\n  glob: deny\n  grep: deny\n---\n"
+        ));
+    }
+
+    #[test]
     fn init_writes_then_guards_overwrite() {
         let dir = tempdir().unwrap();
         let rel = run_init(Agent::Claude, false, dir.path()).unwrap();
