@@ -284,22 +284,26 @@ impl Bm25Index {
             return scores;
         }
 
-        // De-duplicate query terms, preserving first-appearance order so the
-        // order-sensitive f32 accumulation is deterministic.
-        let mut seen: HashSet<&str> = HashSet::new();
-        let mut unique: Vec<&str> = Vec::new();
+        // Count each query term (upstream `Counter(tokens)`), keeping
+        // first-appearance order so the order-sensitive f32 accumulation is
+        // deterministic. A term's contribution is weighted by its count.
+        let mut counts: HashMap<&str, usize> = HashMap::new();
+        let mut terms: Vec<&str> = Vec::new();
         for token in query_tokens {
-            if seen.insert(token.as_str()) {
-                unique.push(token.as_str());
+            let count = counts.entry(token.as_str()).or_insert(0);
+            if *count == 0 {
+                terms.push(token.as_str());
             }
+            *count += 1;
         }
 
         let avg = self.total_doc_length as f64 / corpus_size as f64;
         let avg = if avg != 0.0 { avg } else { 1.0 };
-        for term in unique {
+        for term in terms {
             let Some(docs) = self.postings.get(term) else {
                 continue;
             };
+            let query_tf = counts[term] as f64;
             let df = docs.len() as f64;
             // Lucene/Robertson IDF: log(1 + (N - df + 0.5) / (df + 0.5)).
             let idf = (1.0 + (corpus_size as f64 - df + 0.5) / (df + 0.5)).ln();
@@ -318,7 +322,9 @@ impl Bm25Index {
                     .map_or(0.0, |doc| doc.length as f64);
                 let denom = freq as f64 + K1 * (1.0 - B + (B * dl) / avg);
                 let denom = if denom != 0.0 { denom } else { 1.0 };
-                let contrib = (idf * (freq as f64 * (K1 + 1.0))) / denom;
+                // Upstream's `query_tf * idf * tf / denom`, with csp's Lucene
+                // `(k1 + 1)` numerator kept.
+                let contrib = (query_tf * idf * (freq as f64 * (K1 + 1.0))) / denom;
                 // Float32 accumulation (mirrors the float32 score array).
                 scores[position] = ((scores[position] as f64) + contrib) as f32;
             }

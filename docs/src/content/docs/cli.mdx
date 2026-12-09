@@ -42,7 +42,7 @@ Passing several paths or URLs searches them as one corpus, so a query from repo 
 | `csp search <query> [path...]` | Search a local path or git URL, or several together. Flags: `--top-k`, `--content`, `--index`, `--ref`, `--max-snippet-lines`. |
 | `csp index <path> -o <dir>` | Build an index and persist it to an explicit directory. Re-running it into the same `<dir>` reuses the unchanged files of the index already there. |
 | `csp find-related <file> <line> [path...]` | Return chunks semantically similar to the code at that location. |
-| `csp mcp` | Run the [MCP server](/mcp-server) over stdio, or over streamable HTTP on `127.0.0.1` with `--http [--port 8000]` (bearer token from `CSP_MCP_TOKEN`, or generated and printed to stderr when unset). |
+| `csp mcp` | Run the [MCP server](/mcp-server) over stdio, or over streamable HTTP on `127.0.0.1` with `--http [--port 8000]` (bearer token from `CSP_MCP_TOKEN`, or from the file named by `CSP_MCP_TOKEN_FILE`, re-read when it changes so the token rotates without a restart; generated and printed to stderr when neither is set). |
 | `csp init [--agent <name>] [--skill [--global] [--pointer]] [--force]` | Install the [`csp-search` sub-agent](/sub-agent), or with `--skill` the [`csp-search` skill](/sub-agent#skill). `--global` installs the skill under your home directory ([user-level install](/sub-agent#user-level-install)); `--pointer` adds a marked pointer to it in the agent's instructions file ([instructions pointer](/sub-agent#instructions-pointer)). `--force` overwrites existing skill files. |
 | `csp file-types [--content <type>...]` | Print the file extensions indexed for each content type, as JSON. |
 | `csp savings` | Show tokens saved across all searches. |

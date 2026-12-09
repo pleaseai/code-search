@@ -45,6 +45,8 @@ fn repo_index(source: &str) -> CspIndex {
 struct PerRepo {
     builds: RefCell<HashMap<String, usize>>,
     fingerprints: RefCell<HashMap<String, String>>,
+    /// Every build's (source, git ref), in call order.
+    loads: RefCell<Vec<(String, Option<String>)>>,
 }
 
 impl PerRepo {
@@ -58,8 +60,11 @@ impl LoadOrBuild for PerRepo {
         &self,
         source: &str,
         _c: &[ContentType],
-        _r: Option<&str>,
+        git_ref: Option<&str>,
     ) -> Result<CspIndex, String> {
+        self.loads
+            .borrow_mut()
+            .push((source.to_string(), git_ref.map(str::to_string)));
         *self
             .builds
             .borrow_mut()
@@ -278,6 +283,38 @@ fn empty_repo_list_and_empty_entry_are_errors() {
         .unwrap()
         .contains("must be non-empty"));
     assert_eq!(cache.size(), 0);
+}
+
+#[test]
+fn empty_repo_string_falls_back_to_the_default_source_and_ref() {
+    // #206: `repo: ""` resolves exactly like an omitted `repo`.
+    for repo in [None, Some(RepoSelection::from(""))] {
+        let mut cache = IndexCache::with_seam(PerRepo::default());
+        let index = get_repo_index(repo.as_ref(), Some(API), Some("v1"), CODE, &mut cache);
+        assert!(index.is_ok(), "{repo:?}: {:?}", index.err());
+        assert_eq!(
+            *cache.seam.loads.borrow(),
+            [(API.to_string(), Some("v1".to_string()))],
+            "{repo:?}"
+        );
+    }
+}
+
+#[test]
+fn empty_repo_string_without_a_default_is_an_error() {
+    let mut cache = IndexCache::with_seam(PerRepo::default());
+    let err =
+        get_repo_index(Some(&RepoSelection::from("")), None, None, CODE, &mut cache).unwrap_err();
+    assert!(err.contains("No repo specified"), "{err}");
+}
+
+#[test]
+fn empty_list_entry_is_an_error_even_with_a_default() {
+    let mut cache = IndexCache::with_seam(PerRepo::default());
+    let err =
+        get_repo_index(Some(&many(&[API, ""])), Some(WEB), None, CODE, &mut cache).unwrap_err();
+    assert!(err.contains("must be non-empty"), "{err}");
+    assert!(cache.seam.loads.borrow().is_empty());
 }
 
 #[test]

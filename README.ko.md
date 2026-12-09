@@ -375,7 +375,27 @@ claude mcp add --transport http csp http://127.0.0.1:8000/mcp \
   --header "Authorization: Bearer $CSP_MCP_TOKEN"
 ```
 
-모든 요청에는 `Authorization: Bearer <token>` 헤더가 있어야 하고, 없거나 틀리면 `401`을 돌려줍니다. 토큰은 서버를 띄우기 전에 `CSP_MCP_TOKEN` 환경 변수로 정해 두세요(예: `export CSP_MCP_TOKEN=$(openssl rand -hex 32)`). 비워 두면 서버가 시작할 때마다 무작위 토큰을 만들어 stderr에 출력하므로, 재시작할 때마다 클라이언트 설정을 바꿔야 합니다. 토큰을 플래그가 아니라 환경 변수로 받는 이유는 다른 사용자의 프로세스 목록에 노출되지 않게 하기 위해서입니다.
+모든 요청에는 `Authorization: Bearer <token>` 헤더가 있어야 하고, 없거나 틀리면 `401`을 돌려줍니다. 토큰은 서버를 띄우기 전에 `CSP_MCP_TOKEN` 환경 변수로 정해 두세요(예: `export CSP_MCP_TOKEN=$(openssl rand -hex 32)`). 이 변수와 아래의 `CSP_MCP_TOKEN_FILE`을 모두 비워 두면 서버가 시작할 때마다 무작위 토큰을 만들어 stderr에 출력하므로, 재시작할 때마다 클라이언트 설정을 바꿔야 합니다. 서버가 토큰(또는 아래에서 설명할 토큰 파일 경로)을 플래그가 아니라 환경 변수로 받는 이유는, 서버의 명령줄을 통해 토큰이 다른 사용자의 프로세스 목록에 노출되지 않게 하기 위해서입니다. 다만 아래처럼 `--header`로 클라이언트를 등록하면 잠깐 실행되는 `claude mcp add` 명령줄에는 토큰이 드러납니다. 여러 사람이 쓰는 머신이라면 클라이언트 설정 파일에 헤더를 직접 넣으세요.
+
+서버를 재시작하지 않고 토큰을 바꾸려면(재시작하면 메모리에 올라간 모델과 인덱스 캐시를 잃습니다) 토큰을 파일에 넣고, `CSP_MCP_TOKEN` 대신 `CSP_MCP_TOKEN_FILE`에 그 파일 경로를 지정하세요. 두 변수를 함께 설정하면 오류입니다. 서버는 시작할 때 파일을 읽고(파일이 없거나 비어 있으면 오류), 이후에는 요청이 올 때마다 파일이 바뀌었는지 확인해 다시 읽습니다. 시그널을 보내거나 재시작할 필요가 없습니다. 서버가 반쯤 쓰인 파일을 읽지 않도록, 새 토큰은 같은 디렉터리의 임시 파일에 먼저 쓴 다음 원래 파일 이름으로 rename 하세요.
+
+```bash
+mkdir -p ~/.csp
+# umask는 새로 만드는 파일에만 적용되므로(기존 파일에 리다이렉트하면 권한이 그대로) 먼저 지웁니다.
+rm -f ~/.csp/mcp-token && (umask 077 && openssl rand -hex 32 > ~/.csp/mcp-token)
+unset CSP_MCP_TOKEN   # 두 변수를 함께 설정하면 오류
+CSP_MCP_TOKEN_FILE=~/.csp/mcp-token csp mcp --http
+
+# 클라이언트 등록: 토큰은 파일에서 읽어 넘깁니다.
+claude mcp add --transport http csp http://127.0.0.1:8000/mcp \
+  --header "Authorization: Bearer $(cat ~/.csp/mcp-token)"
+
+# 교체: 권한이 제한된 새 파일을 쓴 뒤 기존 파일 위로 rename
+rm -f ~/.csp/mcp-token.new && (umask 077 && openssl rand -hex 32 > ~/.csp/mcp-token.new) \
+  && mv ~/.csp/mcp-token.new ~/.csp/mcp-token
+```
+
+이전 토큰과 새 토큰을 함께 받아 주는 유예 기간은 없습니다. 교체 직후 요청부터 이전 토큰은 `401`을 받으므로, 교체하자마자 클라이언트의 `Authorization` 헤더도 바꿔 주세요. 파일을 다시 읽다가 실패하거나 파일이 비어 있으면, 서버는 경고를 남기고 마지막으로 읽은 정상 토큰을 계속 씁니다.
 
 서버는 `127.0.0.1`에만 바인딩하고, `Host` 헤더가 루프백 이름이 아닌 요청은 거부하므로 다른 머신에서는 접근할 수 없습니다. 같은 머신의 다른 계정은 루프백에 접근할 수 있으니, 이들은 토큰으로 막습니다. `--port`(기본값 `8000`)는 `--http`와 함께일 때만 쓸 수 있습니다. `--content`, `--ref`, 기본 `path`는 stdio와 똑같이 동작합니다. 서버는 Ctrl-C나 SIGTERM으로 종료합니다.
 

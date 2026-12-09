@@ -126,12 +126,40 @@ fn full_mask_matches_baseline() {
     assert_eq!(masked, baseline);
 }
 
+/// #97: a repeated query term is weighted by its query count, as upstream
+/// `BM25.get_scores` does (`query_tf`). Expected scores come from running
+/// upstream's last BM25 scorer (`src/semble/index/bm25.py` at `22a6c4c^`) on
+/// this corpus, times csp's Lucene `(k1 + 1) = 2.5` numerator.
 #[test]
-fn repeated_query_tokens_do_not_compound() {
-    let index = Bm25Index::build(&docs(&[&["hello"]]));
-    let single = index.get_scores(&query(&["hello"]), None);
-    let repeated = index.get_scores(&query(&["hello", "hello", "hello"]), None);
-    assert_eq!(repeated, single);
+fn repeated_query_terms_are_weighted_by_query_frequency() {
+    let index = Bm25Index::build(&docs(&[
+        &["handler", "x"],
+        &["error", "x"],
+        &["error", "y"],
+        &["z", "w"],
+    ]));
+    let ranked = |q: &[&str]| {
+        let scores = index.get_scores(&query(q), None);
+        let mut order: Vec<usize> = (0..scores.len()).collect();
+        order.sort_by(|&a, &b| scores[b].total_cmp(&scores[a]).then(a.cmp(&b)));
+        (scores, order)
+    };
+    let close = |got: &[f32], upstream: [f32; 4]| {
+        for (g, u) in got.iter().zip(upstream) {
+            assert!((g - u * 2.5).abs() < 1e-5, "{got:?} vs {upstream:?} x 2.5");
+        }
+    };
+
+    // Upstream: [0.4815891, 0.2772589, 0.2772589, 0.0], order [0, 1, 2, 3].
+    let (scores, order) = ranked(&["error", "handler"]);
+    close(&scores, [0.481_589_1, 0.277_258_9, 0.277_258_9, 0.0]);
+    assert_eq!(order, [0, 1, 2, 3]);
+
+    // Upstream: [0.4815891, 0.5545177, 0.5545177, 0.0], order [1, 2, 0, 3].
+    // De-duplicating the query would keep the order above.
+    let (scores, order) = ranked(&["error", "error", "handler"]);
+    close(&scores, [0.481_589_1, 0.554_517_7, 0.554_517_7, 0.0]);
+    assert_eq!(order, [1, 2, 0, 3]);
 }
 
 // --- save / load (T014) ---

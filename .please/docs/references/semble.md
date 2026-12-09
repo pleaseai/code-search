@@ -262,8 +262,11 @@ The public façade (parallels `SembleIndex`):
   on the seed, same-language, excludes seed), `save` / `load_from_disk` (persists chunks +
   `sparse_index.bin` or `bm25.json` + semantic + `manifest.json` incl. the per-file `files`
   manifest and `retriever` / `sparseModelId`, plus csp-only `chunkerFingerprint` and per-file
-  `missingGrammar` (#94, ADR-0005 amendment); `INDEX_SCHEMA_VERSION = 4`; load rejects other
-  versions and chunk/vector/sparse-order count mismatches, and loads the model the manifest
+  `missingGrammar` (#94, ADR-0005 amendment), and a csp-only per-file `slot` on every
+  `chunks.json` entry (#168: orders chunks the chunker split from one long line, which share
+  `startLine`); `INDEX_SCHEMA_VERSION = 5`; load rejects other versions, chunk/vector/sparse-order
+  count mismatches, and a chunk whose `slot` is not its position among its file's chunks, and
+  loads the model the manifest
   names, failing when its kind differs from the manifest's `modelKind` — csp-only, #166). `from_path_with_retriever` is the seam tests use to pin a retriever.
 - `merge(Vec<(source, CspIndex)>)` (`index/merge.rs`, upstream #263) — one in-memory index over
   several repos: sources keyed by `source_key` (git URL in its canonical form, any other
@@ -533,16 +536,13 @@ Clean two-layer split:
 9. **Incremental reindex keyed on per-file content hash** (ADR-0005) — upstream #225 records
    `mtime_ns` per file; csp records the sha256 of the file bytes so the per-file decision uses
    the same oracle as the whole-tree `contentHash` fast path (ADR-0002).
-10. **BM25 scoring unchanged (fallback only since #142)** — csp keeps the Lucene `(k1+1)` numerator and de-duplicates
-    query terms; upstream's own `BM25` (#225) dropped `(k1+1)` and multiplies each term's
-    contribution by the query term frequency. The `(k1+1)` factor is a single global constant,
-    so dropping it is rank-neutral. The query-tf factor is **not** — it reweights terms against
-    one another whenever a query tokenises to a repeated token, which the identifier-aware
-    tokenizer makes common (`getUserById getUser` repeats `get` and `user`). Ranks can
-    therefore differ from upstream: for query tokens `[a, a, b]` with per-term contributions
-    `a → 1.0` (doc1) and `b → 1.8` (doc2), upstream scores doc1 `2.0` > doc2 `1.8` while csp
-    scores doc1 `1.0` < doc2 `1.8`. This was a **live parity gap** while BM25 was the default;
-    since #142 it affects only the offline BM25 fallback. The default Shimmer path weights
+10. **BM25 `(k1+1)` numerator (fallback only since #142)** — csp keeps the Lucene `(k1+1)`
+    numerator, which upstream's own `BM25` (#225) dropped. It is a single global constant, so it
+    is rank-neutral. Query terms are weighted by their query count exactly as upstream does
+    (`query_tf`, `Counter(tokens)` in `bm25.py` at `22a6c4c^`): a query that tokenises to a
+    repeated token (`getUserById getUser` repeats `get` and `user`) up-weights that term. Until
+    [#97](https://github.com/pleaseai/code-search/issues/97) csp de-duplicated query terms
+    instead, a live parity gap while BM25 was the default. The default Shimmer path weights
     repeated query tokens the way upstream does (`sqrt(count)`).
 11. **BM25 offline fallback** (ADR-0006) — upstream #341 raises when the Shimmer model can't be
     downloaded. csp warns once and indexes/scores with the pre-#341 `Bm25Index`, recording
@@ -594,6 +594,11 @@ Clean two-layer split:
   empty string inside an MCP `repo` list is an error, and the server `--ref` never applies to a
   list entry. Still open: the SDK `CspIndex.merge` binding
   ([#202](https://github.com/pleaseai/code-search/issues/202)).
+- **BM25 query-frequency weighting (`bm25.py` up to `22a6c4c^`) — ported**
+  ([#97](https://github.com/pleaseai/code-search/issues/97)): the BM25 fallback weights each query
+  term by its count instead of de-duplicating the query, closing the ADR-0005 parity gap. The
+  Lucene `(k1+1)` numerator stays (§6.1 item 10). csp-bench `--variant bm25`: 0.8547 → 0.8563.
+  The Shimmer path is unchanged.
 
 ---
 
