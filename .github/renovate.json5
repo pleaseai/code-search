@@ -1,0 +1,154 @@
+// Renovate config for the hosted Mend Renovate GitHub App (#222).
+// It only takes effect once the app is installed on this repository.
+// Scope: bun (root, crates/csp-node, docs), Cargo, and GitHub Actions.
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    // Keep the full-SHA action pins: Renovate rewrites the SHA and the `# vX.Y.Z` comment together.
+    "helpers:pinGitHubActionDigests"
+  ],
+
+  // Allowlist. mise.toml and rust-toolchain.toml are deliberately out of scope.
+  "enabledManagers": ["bun", "cargo", "github-actions"],
+
+  // `ignorePaths` replaces the :ignoreModulesAndTests default, so that list is restated here.
+  // npm/** holds the CLI launcher and the platform packages generated at release time;
+  // crates/csp-node/npm/** is where napi writes the SDK platform packages. Release-please and
+  // the release workflows own their versions.
+  "ignorePaths": [
+    "**/node_modules/**",
+    "**/bower_components/**",
+    "**/vendor/**",
+    "**/examples/**",
+    "**/__tests__/**",
+    "**/test/**",
+    "**/tests/**",
+    "**/__fixtures__/**",
+    "npm/**",
+    "crates/csp-node/npm/**"
+  ],
+
+  // Renovate does not read `packageManager`; without this it would install the latest bun and could
+  // rewrite the lockfiles in a newer format. Keep in step with mise.toml and package.json packageManager.
+  "constraints": { "bun": "1.3.14" },
+
+  "timezone": "Asia/Seoul",
+  // Weekly: Monday 00:00-08:59 KST.
+  "schedule": ["* 0-8 * * 1"],
+  "prConcurrentLimit": 5,
+  "prHourlyLimit": 2,
+  // The Dependency Dashboard issue is on through config:recommended.
+  "automerge": false,
+  "platformAutomerge": false,
+
+  // Supply-chain delay: a release must be 7 days old before Renovate proposes it.
+  "minimumReleaseAge": "7 days",
+
+  "semanticCommits": "enabled",
+
+  "packageRules": [
+    // Commit types. config:recommended marks production deps `fix(deps)`, which release-please would
+    // turn into a patch release per update; use `chore(deps)` everywhere and `ci(deps)` for actions.
+    { "matchPackageNames": ["*"], "semanticCommitType": "chore" },
+    { "matchManagers": ["github-actions"], "semanticCommitType": "ci" },
+
+    // Never update this repo's own packages (release-please and the release workflows own them;
+    // csp-node's optionalDependencies are deliberately 0.0.0).
+    {
+      "matchPackageNames": ["@pleaseai/csp", "@pleaseai/csp-*", "@pleaseai/csp-sdk-*"],
+      "enabled": false
+    },
+    // Runtime pins (bun/node) stay with mise.toml, which is out of scope: the package.json
+    // packageManager/engines fields and setup-bun's `bun-version` input in the workflows.
+    { "matchDepTypes": ["packageManager", "engines"], "enabled": false },
+    { "matchManagers": ["github-actions"], "matchDepNames": ["bun"], "enabled": false },
+
+    // Each group sets groupSlug too: presets in config:recommended (group:monorepos,
+    // group:githubArtifactActions) set their own slug, which would otherwise keep their branch.
+    // GitHub Actions: one group.
+    {
+      "matchManagers": ["github-actions"],
+      "groupName": "GitHub Actions",
+      "groupSlug": "github-actions"
+    },
+
+    // Cargo: one group for non-breaking updates. Breaking ones (major, and 0.x minor, which Cargo
+    // treats as breaking) stay one PR per crate. tree-sitter-language-pack is pinned exactly and
+    // is part of the index cache fingerprint (bump LANGUAGE_PACK_VERSION with it), so it never
+    // joins the group.
+    {
+      "matchManagers": ["cargo"],
+      "matchPackageNames": ["!tree-sitter-language-pack"],
+      "matchUpdateTypes": ["patch", "digest"],
+      "groupName": "Rust crates",
+      "groupSlug": "rust-crates"
+    },
+    {
+      "matchManagers": ["cargo"],
+      "matchPackageNames": ["!tree-sitter-language-pack"],
+      "matchUpdateTypes": ["minor"],
+      "matchCurrentVersion": "!/^0\\./",
+      "groupName": "Rust crates",
+      "groupSlug": "rust-crates"
+    },
+
+    // JS tooling at the root and the docs site: one group each. nimbus-docs owns scaffold files
+    // in docs/ (`nimbus-docs diff`), so it gets its own PR.
+    {
+      "matchManagers": ["bun"],
+      "matchFileNames": ["package.json"],
+      "groupName": "JS tooling",
+      "groupSlug": "js-tooling"
+    },
+    {
+      "matchManagers": ["bun"],
+      "matchFileNames": ["docs/**"],
+      "matchPackageNames": ["!@cloudflare/nimbus-docs"],
+      "groupName": "docs site",
+      "groupSlug": "docs-site"
+    },
+
+    // SDK release group, reviewed on its own because it feeds the npm publish (#184): the napi
+    // toolchain in crates/csp-node, the napi crates, and the actions in release-sdk.yml. It comes
+    // last so it wins over the groups above; an action used both here and in another workflow is
+    // updated in release-sdk.yml by this group and elsewhere by the GitHub Actions group.
+    {
+      "matchManagers": ["bun"],
+      "matchFileNames": ["crates/csp-node/**"],
+      "groupName": "SDK release toolchain",
+      "groupSlug": "sdk-release-toolchain",
+      "semanticCommitType": "chore"
+    },
+    {
+      "matchManagers": ["cargo"],
+      "matchPackageNames": ["napi", "napi-derive", "napi-build"],
+      "groupName": "SDK release toolchain",
+      "groupSlug": "sdk-release-toolchain",
+      "semanticCommitType": "chore"
+    },
+    {
+      "matchManagers": ["github-actions"],
+      "matchFileNames": [".github/workflows/release-sdk.yml"],
+      "groupName": "SDK release toolchain",
+      "groupSlug": "sdk-release-toolchain",
+      "semanticCommitType": "chore"
+    },
+
+    // Breaking updates open only after approval on the Dependency Dashboard, to keep PR volume low.
+    { "matchUpdateTypes": ["major"], "dependencyDashboardApproval": true },
+    {
+      "matchManagers": ["cargo"],
+      "matchUpdateTypes": ["minor"],
+      "matchCurrentVersion": "/^0\\./",
+      "dependencyDashboardApproval": true
+    },
+
+    // These update types carry no release timestamp; under the default
+    // minimumReleaseAgeBehaviour=timestamp-required they would stay pending forever.
+    {
+      "matchUpdateTypes": ["replacement", "pin", "bump", "rollback", "lockfileUpdate", "lockFileMaintenance"],
+      "minimumReleaseAge": null
+    }
+  ]
+}
