@@ -91,7 +91,7 @@ pub fn find_related_tool<S: LoadOrBuild>(
         );
     };
     let results = index.find_related(
-        &chunk.clone(),
+        chunk,
         &QueryOptions {
             top_k: Some(top_k),
             ..Default::default()

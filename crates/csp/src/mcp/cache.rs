@@ -274,21 +274,18 @@ impl<S: LoadOrBuild> IndexCache<S> {
         git_ref: Option<&str>,
         content: &[ContentType],
     ) -> CacheKey {
-        // A git URL is keyed by its canonical form, as on disk: `r`, `r/` and
-        // `r.git` are one session entry. Each ref is still its own.
+        // Each ref of a git URL is its own entry.
         let git_ref = git_ref
             .filter(|r| is_git_url(source) && !r.is_empty())
             .map(str::to_string);
-        let source = if is_git_url(source) {
-            crate::indexing::source::source_key(source)
-        } else {
-            // Local paths go through the same normalizer as the on-disk cache
-            // key (symlinks resolved), so `.`, `./r/../r`, and `/abs/r` name one
-            // session entry, while `link/../x` and `x` stay two —
-            // a second spelling of the same repo must not cost a duplicate
-            // `Arc<CspIndex>` and an LRU slot, or make `evict` silently miss.
-            crate::indexing::source::source_key(source)
-        };
+        // Local paths and git URLs share the on-disk cache key's normalizer, so
+        // one repo spelled two ways is one session entry: a git URL is keyed by
+        // its canonical form (`r`, `r/` and `r.git` match), and a local path is
+        // resolved, symlinks included (`.`, `./r/../r` and `/abs/r` match, while
+        // `link/../x` and `x` stay two). A second spelling of the same repo must
+        // not cost a duplicate `Arc<CspIndex>` and an LRU slot, or make `evict`
+        // silently miss.
+        let source = crate::indexing::source::source_key(source);
         CacheKey {
             source,
             git_ref,
