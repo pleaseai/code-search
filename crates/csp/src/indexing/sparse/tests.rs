@@ -21,7 +21,7 @@ fn query(tokens: &[&str]) -> Vec<String> {
     tokens.iter().map(|s| s.to_string()).collect()
 }
 
-// --- enrich_for_sparse (mirrors src/indexing/sparse.test.ts) ---
+// --- enrich_for_sparse ---
 
 #[test]
 fn enrich_appends_repeated_stem_and_dir_parts() {
@@ -162,7 +162,7 @@ fn repeated_query_terms_are_weighted_by_query_frequency() {
     assert_eq!(order, [1, 2, 0, 3]);
 }
 
-// --- save / load (T014) ---
+// --- save / load ---
 
 #[test]
 fn save_load_round_trips_scores() {

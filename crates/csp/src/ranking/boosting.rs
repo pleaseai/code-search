@@ -1,12 +1,11 @@
-//! Query-type boosting. Port of `src/ranking/boosting.ts` (← semble
-//! `ranking/boosting.py`).
+//! Query-type boosting. Port of semble `ranking/boosting.py`.
 //!
 //! Definition detection uses `fancy-regex` because the upstream patterns rely
 //! on a lookbehind (`(?<=\s)`) that the `regex` crate does not support; the
 //! patterns are otherwise transcribed verbatim. Other patterns
 //! (`SYMBOL_QUERY_RE`, `EMBEDDED_SYMBOL_RE`, `QUERY_WORD_RE`) use the `regex`
 //! crate. Score maps are [`super::Scores`] (`IndexMap<usize, f64>`), the Rust
-//! analogue of the TS `Map<Chunk, number>` keyed by object identity.
+//! analogue of upstream's `dict[Chunk, float]`.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -71,8 +70,8 @@ static STOPWORDS: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {
 // --- regexes ---------------------------------------------------------------
 
 /// Symbol-lookup queries: namespace-qualified, leading-underscore, or
-/// containing uppercase/underscore (`\w`/`\d` written as explicit ASCII classes,
-/// Unicode disabled, to match JavaScript semantics).
+/// containing uppercase/underscore. Explicit ASCII classes, as in upstream
+/// `_SYMBOL_QUERY_RE`, with Unicode disabled so none of them widens past ASCII.
 static SYMBOL_QUERY_RE: LazyLock<Regex> = LazyLock::new(|| {
     RegexBuilder::new(
         r"^(?:[A-Z_a-z][A-Za-z0-9_]*(?:(?:::|\\|->|\.)[A-Z_a-z][A-Za-z0-9_]*)+|_[A-Za-z0-9_]*|[A-Za-z][0-9a-z]*[A-Z_][A-Za-z0-9_]*|[A-Z][A-Za-z0-9]*)$",

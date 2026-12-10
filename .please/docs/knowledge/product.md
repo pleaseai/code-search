@@ -6,7 +6,7 @@
 
 `csp` (Code Search Please) gives AI coding agents instant, token-efficient access to any codebase through natural-language or symbol queries. It returns the precise code snippets the agent needs in milliseconds, on CPU, without API keys or external services — replacing the grep + read loop that dominates agent context windows today.
 
-`csp` is a TypeScript/Bun port of [MinishLab/semble](https://github.com/MinishLab/semble), bringing the same hybrid (dense + BM25) code-search experience to the JavaScript / TypeScript ecosystem.
+`csp` is a Rust port of [MinishLab/semble](https://github.com/MinishLab/semble), bringing the same hybrid (dense + sparse) code-search experience to any toolchain without a Python runtime. It ships as a standalone `csp` binary (Homebrew `brew install pleaseai/tap/csp`, `cargo install code-search-please`, or the `bunx @pleaseai/csp` npm launcher, which execs the native binary) and as `@pleaseai/csp-sdk`, a napi-rs native addon that exposes the same Rust core in-process to Node.js.
 
 ## Target Users
 
@@ -23,7 +23,7 @@
 2. **End-to-end latency under a second** for typical repos: indexing well under 1s, queries in single-digit ms.
 3. **Zero external dependencies at runtime**: no API keys, no GPU, no remote inference. CPU-only via static Model2Vec embeddings.
 4. **API surface compatibility with the published README** so MCP configs, AGENTS.md snippets, and library code shown to users work as documented from day one of the first feature-complete release.
-5. **First-class Bun support** (lockfile, `bun:test`, `bunx` entrypoints) with Node.js 22+ as a tested fallback.
+5. **No language runtime for the standalone binary**: Homebrew and `cargo install` give a self-contained native binary. The `bunx @pleaseai/csp` npm launcher needs Node to install; its postinstall copies the platform binary over the JS shim so calls skip Node, except on Windows or when postinstall is skipped, where the shim spawns the binary. The `@pleaseai/csp-sdk` addon runs in-process on Node.js 22+.
 
 ## Non-goals
 
@@ -38,7 +38,7 @@
 - **Derivative work**: `csp` is MIT, derived from MIT-licensed `MinishLab/semble`. Algorithmic decisions, default parameters (`alpha=0.3/0.5`, RRF `k=60`, chunk length 1500, file-saturation decay 0.5, etc.) follow the upstream unless there is a clear reason to diverge — divergence must be recorded as an ADR.
 - **README is the public contract**: `README.md` and `README.ko.md` document the intended MCP commands, CLI flags, library symbols, and stats path (`~/.csp/savings.jsonl`). Renames or signature changes require updating both READMEs in the same change.
 - **Bilingual documentation**: every user-facing doc that exists in English must exist in Korean (or vice versa). README pair is the canonical example.
-- **Algorithmic ports must read the original Python source**, not summaries or memory. Use `ask src github:MinishLab/semble@main` to fetch the upstream and read it before writing TS.
+- **Algorithmic ports must read the original Python source**, not summaries or memory. Use `ask src github:MinishLab/semble@main` to fetch the upstream and read it before writing the Rust port.
 
 ## Out-of-scope (for now, may revisit)
 

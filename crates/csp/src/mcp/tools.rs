@@ -12,7 +12,9 @@ use crate::utils::{format_results, resolve_chunk};
 use super::{get_repo_index, IndexCache, LoadOrBuild, RepoSelection};
 
 /// `search` tool handler. Returns a JSON string (results or `{error}`), or an
-/// error message string on failure (mirroring the TS handler's catch).
+/// error message string on failure (mirroring upstream `mcp.py`, where
+/// `_get_one_index` turns a build failure into a `ValueError` whose message the
+/// tool returns).
 /// `content` is the per-call selection already resolved against the server
 /// default (see [`resolve_content_selection`](super::resolve_content_selection)). `stats_file`, when `Some`,
 /// records token-savings telemetry (tests pass `None`).

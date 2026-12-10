@@ -20,8 +20,8 @@
 
 ## API & Code Style
 
-- **Camel-case at the public boundary.** Python's `chunk.file_path / start_line / end_line` becomes `chunk.filePath / startLine / endLine` in the TS surface — this is the explicit, documented translation and external code in the README depends on it.
-- **Enums as TS string-literal unions or `as const` objects**, not classes — keep the bundle small and tree-shakeable.
+- **Camel-case at the public boundary.** Python's `chunk.file_path / start_line / end_line` becomes `chunk.filePath / startLine / endLine` in the SDK surface (`@pleaseai/csp-sdk`'s `index.d.ts`) and the on-disk `ChunkDict` — this is the explicit, documented translation and external code in the README depends on it.
+- **`ContentType` is a closed enum** (`Code | Docs | Config`): a Rust enum serialized as the lowercase strings `code` / `docs` / `config` on the CLI, MCP and on-disk wire, and the napi-generated `ContentType` enum in the SDK.
 - **No semicolons, single quotes, 2-space indent** — enforced by `@pleaseai/eslint-config`. Don't fight the linter.
 - **Comments explain *why*, not *what***. Match the spirit of the upstream semble comments (e.g. the `# Vicinity returns cosine distance; convert to similarity` style — short, load-bearing).
 - **No emoji in code, READMEs, or commit messages** unless a user explicitly asks. (Aligned with global Claude Code instructions.)

@@ -9,11 +9,9 @@
 > **Analyzed at**: upstream semble `136b6f7` (2026-06-18); Rust port baseline `2f2baa2`
 > (PR #34 "Rust rewrite foundation"), since advanced by PR #37 (ranking wired + chunk 750).
 > **Source of truth**: the **Python upstream** (`MinishLab/semble`) — the Rust port targets
-> behavioral equivalence with it. The TS `src/` is **deprecated** (slated for deletion, kept
-> only as a historical/reference implementation) and is no longer the parity oracle; its test
-> suite remains usable as language-neutral golden fixtures for already-ported modules, but where
-> the Rust port has moved past the old TS stubs (real dense embeddings, wired ranking, chunk
-> length 750) the upstream Python is authoritative.
+> behavioral equivalence with it, and is the only parity oracle. The former TypeScript `src/`
+> has been removed; the golden fixtures ported from its test suite live on in the Rust tests
+> (`crates/csp/src/**/tests.rs` and the in-module `#[cfg(test)]` blocks).
 > **Upstream layout**: Python `src/semble/`. **Port layout**: `crates/csp/src/` (lib) +
 > `crates/csp/src/bin/csp/` (the `csp` binary, behind the `cli` feature).
 
@@ -115,8 +113,8 @@ The full ranking in `ranking::{boosting,penalties}` is now **wired** into `searc
     `#[serde(rename_all = "camelCase")]`), used for **on-disk persistence** (`chunk_to_dict` /
     `chunk_from_dict` / `search_result_to_dict`), matching the camelCase public API.
   - `utils::result_to_dict` / `format_results` — **snake_case** (`file_path, start_line,
-    end_line`), the **CLI/MCP wire format** (built with the `json!` macro, mirroring the TS
-    `SearchResult.toDict`).
+    end_line`), the **CLI/MCP wire format** (built with the `json!` macro, mirroring upstream
+    `utils.format_results`).
 - `chunk_from_dict` returns `Result<Chunk, ChunkFromDictError>` (`thiserror`) instead of throwing.
 - `chunk_location(chunk)` → `"{file_path}:{start}-{end}"`.
 
@@ -184,8 +182,9 @@ Same contract as semble `tokens.py`:
 ### 4.6 `indexing/dense.rs` — Model2Vec embeddings (real + stub)
 
 - `Model` is an **enum**: `Static { inner: Arc<StaticModel>, dim }` (real `model2vec-rs`
-  `StaticModel::from_pretrained` + `encode`) | `Stub { dim }` (offline/test, the bit-for-bit TS
-  stub via `stub_embed`). `Model::encode` / `Model::dim` dispatch over the variant.
+  `StaticModel::from_pretrained` + `encode`) | `Stub { dim }` (offline/test, the golden stub
+  vectors via `stub_embed`, bit-for-bit with the removed TS stub). `Model::encode` /
+  `Model::dim` dispatch over the variant.
 - `load_model` resolves `minishlab/potion-code-16M` (or env override) and **falls back to the
   stub with a stderr warning** if loading fails; `load_model_with` is the DI seam that keeps unit
   tests offline. `make_stub_model(dim)` for tests. `MODEL_CACHE` is an
@@ -306,9 +305,9 @@ The heart of ranking. `search(query, model, semantic_index, sparse_index, chunks
   `LexicalIndex` / `SparseIndex` / `Bm25Index`.
   Tests inject mocks.
 - `Scores = IndexMap<usize, f64>` (see `ranking/mod.rs`) — keyed by **chunk index** into the
-  canonical `&[Chunk]`, insertion-ordered. This is the Rust counterpart of the TS
-  `Map<Chunk, number>` (object-identity keyed) whose iteration order the upstream relies on for
-  tie-breaking. Rust can't hash `Chunk` cheaply, so it indexes instead.
+  canonical `&[Chunk]`, insertion-ordered. This is the Rust counterpart of upstream's
+  `dict[Chunk, float]`, whose insertion order the ranking relies on for tie-breaks (Python's
+  `sorted` is stable). Rust can't hash `Chunk` cheaply, so it indexes instead.
 - **Error degradation**: a backend `query` failure prints to stderr and returns empty rather
   than panicking — matters for the long-running MCP server.
 - `SearchOptions` struct (`alpha`, `selector`, `rerank`) instead of Python kwargs.
@@ -534,7 +533,7 @@ Clean two-layer split:
 
 ### 6.1 Intentional adaptations (Rust port by design)
 
-1. **Score maps keyed by index** — `Scores = IndexMap<usize, f64>` vs Python/TS `dict/Map`
+1. **Score maps keyed by index** — `Scores = IndexMap<usize, f64>` vs Python `dict`
    keyed by the `Chunk` object. Same semantics, different key type.
 2. **Trait seams** — `EmbeddingModel`/`VectorBackend`/`SparseBackend` for DI/testability.
 3. **`Model` enum** (real `model2vec-rs` `Static` + offline `Stub`), graceful stub fallback.

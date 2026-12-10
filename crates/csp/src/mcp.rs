@@ -1,6 +1,6 @@
 //! MCP server core — the session index cache, the source-safety layer, and the
 //! `search` / `find_related` tool handlers. Port of the verifiable core of
-//! `src/mcp/server.ts` (← semble `mcp.py`).
+//! semble `mcp.py`.
 //!
 //! The handlers and [`IndexCache`] are transport-agnostic and fully tested here.
 //! The rmcp stdio server in the `csp` binary (`src/bin/csp/mcp_server.rs`, behind

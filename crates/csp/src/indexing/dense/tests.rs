@@ -11,7 +11,7 @@ fn chunk(content: &str) -> Chunk {
     }
 }
 
-// --- stub parity (golden vectors captured from the TS implementation) ---
+// --- stub parity (golden stub vectors, captured from the removed TS stub) ---
 
 #[test]
 fn fnv1a_matches_ts() {
@@ -20,8 +20,9 @@ fn fnv1a_matches_ts() {
 
 #[test]
 fn stub_embed_matches_ts_golden() {
-    // Golden values captured from the TS `stubEmbed` (Float32Array entries
-    // widened to f64); `as f32` reproduces the exact stored f32.
+    // Golden values captured from the removed TS stub's `stubEmbed`
+    // (Float32Array entries widened to f64); `as f32` reproduces the exact
+    // stored f32.
     let expected_hello: [f64; 8] = [
         0.085_591_696_202_754_97,
         -0.438_301_533_460_617_07,

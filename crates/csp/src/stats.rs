@@ -1,4 +1,4 @@
-//! Token-savings telemetry. Port of `src/stats.ts` (← semble `stats.py`).
+//! Token-savings telemetry. Port of semble `stats.py`.
 //!
 //! Appends one JSONL record per search/find_related call to
 //! `~/.csp/savings.jsonl`, and renders an aggregated report. Writes are
@@ -78,7 +78,11 @@ struct StatsRecord {
     file_chars: u64,
 }
 
-/// UTF-16 code-unit length (matches JS `String.length`).
+/// UTF-16 code-unit length. The unit is inherited from the removed TS port (JS
+/// `String.length`), not chosen to match upstream: semble counts `snippet_chars`
+/// with `len()` (code points) and `file_chars` with `st_size` (bytes), so the
+/// counts differ for non-ASCII text (tracked in #243). The manifest's per-file
+/// `chars` (ADR-0005) uses the same unit, so change both together.
 fn utf16_len(s: &str) -> u64 {
     s.encode_utf16().count() as u64
 }

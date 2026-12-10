@@ -1,5 +1,5 @@
-//! File language detection and content classification. Port of
-//! `src/indexing/files.ts` (← semble `index/files.py`).
+//! File language detection and content classification. Port of semble
+//! `index/files.py`.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{LazyLock, OnceLock};
