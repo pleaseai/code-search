@@ -583,8 +583,7 @@ Clean two-layer split:
 - **Chunk length 750 (reconciled)** — the Rust port now uses `DESIRED_CHUNK_LENGTH_CHARS = 750`
   (was 1500), matching upstream `chunking/chunking.py`. The value is recorded in the index
   manifest as `chunk_size` and validated in `try_reuse`, so the change auto-invalidates stale
-  caches (mirrors upstream's added metadata field + cache check). The TS source still uses 1500,
-  but per the current direction Python upstream — not TS — is the source of truth.
+  caches (mirrors upstream's added metadata field + cache check).
 - **Partial (incremental) reindexing (#225, `204ae4e`) — ported** ([#84](https://github.com/pleaseai/code-search/issues/84),
   ADR-0005): per-file `files` manifest, id-keyed incremental `Bm25Index`, `PreviousIndex`
   reuse in `create_index_from_path`, `load_previous_for_incremental` in the orchestrator,
