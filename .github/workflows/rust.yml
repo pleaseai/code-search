@@ -94,7 +94,7 @@ jobs:
         uses: jdx/mise-action@e6a8b3978addb5a52f2b4cd9d91eafa7f0ab959d # v4.2.0
 
       - name: Install SDK build tooling
-        run: bun install
+        run: bun install --frozen-lockfile
 
       - name: Build native addon (debug, host triple)
         run: bunx napi build --platform

@@ -30,12 +30,15 @@ fn empty_index() -> CspIndex {
 
 /// Stub seam: counts git vs path builds, never touches disk. `fingerprint`
 /// simulates a local source's live validity token (mutate it to fake a file
-/// change); git URLs report `None` like the real seam.
+/// change); git URLs report `git_fingerprint`, `None` by default like the real
+/// seam. Set it after the first build to fake a live git fingerprint: `get`
+/// skips the comparison only because the entry stored `None` at build time.
 pub(super) struct Stub {
     pub(super) git_calls: RefCell<usize>,
     pub(super) path_calls: RefCell<usize>,
     pub(super) fail: bool,
     pub(super) fingerprint: RefCell<Option<String>>,
+    pub(super) git_fingerprint: RefCell<Option<String>>,
 }
 impl Stub {
     pub(super) fn new() -> Self {
@@ -44,6 +47,7 @@ impl Stub {
             path_calls: RefCell::new(0),
             fail: false,
             fingerprint: RefCell::new(Some("fp1".to_string())),
+            git_fingerprint: RefCell::new(None),
         }
     }
 }
@@ -67,7 +71,7 @@ impl LoadOrBuild for Stub {
 
     fn fingerprint(&self, source: &str, _c: &[ContentType]) -> Option<String> {
         if is_git_url(source) {
-            None
+            self.git_fingerprint.borrow().clone()
         } else {
             self.fingerprint.borrow().clone()
         }
