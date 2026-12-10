@@ -13,8 +13,11 @@ ADR 0003 dropped the JS-importable library API (`import { CspIndex }`) for the R
 kept the `csp` core crate as the seam a napi-rs layer could later sit on, and rejected napi-rs as
 the *primary* artifact because that conflicts with single-binary distribution.
 
-Before [#56](https://github.com/pleaseai/code-search/pull/56), Node code could reach csp only
-through the `@pleaseai/csp` CLI and MCP server, which run as a separate process. The SDK exists so
+From the first Rust release (0.1.0, [#41](https://github.com/pleaseai/code-search/pull/41)) until
+[#56](https://github.com/pleaseai/code-search/pull/56), the only package on npm was the
+`@pleaseai/csp` CLI and MCP launcher, so Node code could reach csp only by running it as a
+separate process. The TypeScript implementation had a JS `CspIndex` API, but it was never
+published ([#42](https://github.com/pleaseai/code-search/pull/42) marked it private). The SDK exists so
 JS callers can search in-process: no subprocess, no JSON round-trip, native objects back
 (`crates/csp-node/README.md`).
 
@@ -48,8 +51,9 @@ and do not convert it to napi.**
 ### Positive
 
 - Node and Bun programs embed csp search in-process and get native objects back.
-- The CLI, the MCP server and the Homebrew formula keep the single-binary, no-runtime install that
-  ADR 0003 chose. The launcher's copy-over-shim startup path is untouched.
+- The standalone binary (Homebrew, GitHub Releases, `cargo install`) keeps the no-runtime install
+  that ADR 0003 chose. The npm launcher still needs Node or Bun to install, and keeps its
+  copy-over-shim startup path untouched.
 - Search behavior cannot drift between channels, because both use the same `crates/csp` core.
 
 ### Negative
