@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Documentation site for csp (Code Search Please), built with Cloudflare Nimbus and deployed as Cloudflare Workers static assets.",
+  "description": "Documentation site for csp (Code Search Please), built with Cloudflare Nimbus and deployed to Cloudflare Pages.",
   "scripts": {
     "dev": "astro dev",
     "build": "astro build",

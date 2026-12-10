@@ -1,8 +1,8 @@
-# Cargo workspace for the Rust rewrite of @pleaseai/csp (see ADR-0003).
-#
-# Phase 0 scaffold. The TypeScript implementation under `src/` remains the
-# source of truth until the Rust line reaches behavioral parity, at which point
-# it is retired and this becomes the primary tree.
+# Cargo workspace for csp (@pleaseai/csp), the Rust port of MinishLab/semble and
+# the only implementation (see ADR-0003). Members:
+#   - crates/csp       the library plus the `csp` binary (published as `code-search-please`)
+#   - crates/csp-node  the napi-rs Node SDK (`@pleaseai/csp-sdk`)
+#   - benchmarks       `csp-bench`, the NDCG@10 retrieval-quality harness
 [workspace]
 resolver = "2"
 members = ["crates/csp", "crates/csp-node", "benchmarks"]
