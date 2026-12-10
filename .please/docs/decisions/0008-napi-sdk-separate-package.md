@@ -40,9 +40,12 @@ and do not convert it to napi.**
 
 - `crates/csp-node` holds the `#[napi]` bindings. It is a workspace member with
   `publish = false`; only its npm package ships.
-- The SDK surface mirrors the README library contract: `CspIndex` with `fromPath`, `fromGit` and
-  `loadFromDisk` as async functions on the libuv worker pool, and `search`, `findRelated`, `save`
-  and `stats` as sync calls. `inner` is held behind `Arc` so a later move to async stays cheap.
+- The SDK surface mirrors the README library contract around `CspIndex`. Calls that build or load
+  an index (`fromPath`, `fromGit`, `loadFromDisk`) are async and run on the libuv worker pool;
+  calls on a built index (`search`, `findRelated`, `save`, `stats`, and the later multi-repo
+  `merge` and `sources` from [#213](https://github.com/pleaseai/code-search/pull/213)) are sync.
+  `inner` is held behind `Arc` so a later move to async stays cheap. `index.d.ts` is the complete
+  surface.
 - `@pleaseai/csp` (CLI + MCP, `npm/`) and `@pleaseai/csp-sdk` (in-process library) are separate
   distribution channels. Both build from the one `crates/csp` core.
 
