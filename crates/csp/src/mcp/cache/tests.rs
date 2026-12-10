@@ -123,10 +123,11 @@ fn cache_git_url_not_revalidated() {
 
     // Git entries are still revalidated once the cooldown elapses (against the
     // live models and grammars), but a git entry stores `fingerprint: None`, so
-    // the fingerprint comparison is skipped: a drifted local fingerprint must
-    // not evict it. Force the cooldown to have elapsed so `get` enters the
-    // revalidation branch instead of serving the entry untouched.
+    // the fingerprint comparison is skipped: a live fingerprint reported for the
+    // URL must not evict it. Force the cooldown to have elapsed so `get` enters
+    // the revalidation branch instead of serving the entry untouched.
     *cache.seam.fingerprint.borrow_mut() = Some("fp2".to_string());
+    *cache.seam.git_fingerprint.borrow_mut() = Some("fp2".to_string());
     let forced = Instant::now();
     cache.tasks.get_mut(&key).unwrap().revalidate_after = forced;
     cache.get(url, None, CODE).unwrap();
