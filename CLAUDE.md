@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 `@pleaseai/csp` (binary: `csp`) is a **Rust** port of [MinishLab/semble](https://github.com/MinishLab/semble), a Python hybrid code-search library for agents. The implementation lives in `crates/csp` — the library plus the `csp` binary (`src/bin/csp/`, gated behind the default-on `cli` feature). The README is the canonical spec for the public surface (MCP server, CLI, library).
 
-The deprecated TypeScript implementation that formerly lived under `src/` has been **removed** — the Rust port is the only implementation. The root `package.json` / `tsconfig.json` / `eslint.config.ts` remain only as repo JS tooling (lint/typecheck of `npm/`) and the release-please version anchor. The **napi-rs native-binding SDK** binds the `crates/` Rust directly (it does not reintroduce a TS port).
+The deprecated TypeScript implementation that formerly lived under `src/` has been **removed** — the Rust port is the only implementation. The root `package.json` / `tsconfig.json` / `eslint.config.ts` remain only as repo JS tooling (eslint over the `npm/` JS and the repo's JSON/YAML/TOML/Markdown; `tsc --noEmit` checks only `eslint.config.ts`) and the release-please version anchor. The **napi-rs native-binding SDK** binds the `crates/` Rust directly (it does not reintroduce a TS port).
 
 **SDK packaging decision: keep the two distribution channels separate.** `npm/` stays the Biome-style optional-dependency launcher for the **standalone Rust binary** (this preserves the no-runtime Homebrew story; do NOT convert it to napi). It uses the esbuild **copy-over-shim**: a `postinstall` (`npm/csp/install.js`) copies the resolved platform binary over the `bin/csp.js` Node launcher so `.bin/csp` execs native code directly (no Node process on the hot path, ~10× faster startup); the Node launcher remains only as a fallback when postinstall is skipped (e.g. bun blocks it unless `@pleaseai/csp` is in `trustedDependencies`). Shared platform resolution lives in `npm/csp/lib/resolve.js` (never overwritten, so re-running postinstall is idempotent). The napi-rs SDK is a distinct concern: `crates/csp-node` holds `#[napi]` bindings over `crates/csp` and is shipped as its **own npm package** (`@pleaseai/csp-sdk`), an in-process native addon — not merged into `npm/`. Both build outputs share the one `crates/csp` core. The SDK is in place: `#[napi]` bindings (`fromPath`/`fromGit`/`loadFromDisk` are async on the libuv worker pool; `search`/`findRelated`/`save`/`stats` sync, with `inner` held behind `Arc` to enable a future async move), the `napi build` toolchain (`.node` + `index.js`; `index.d.ts` is the committed type surface), and the cross-compile + Trusted-Publishing release in `release-sdk.yml`. The remaining step is publish-only — a maintainer must configure the npm trusted publisher for `@pleaseai/csp-sdk` + its platform packages (see `crates/csp-node/README.md`).
 
@@ -35,7 +35,7 @@ The implementation is **Rust** (a Cargo workspace). A thin Node/Bun toolchain re
 - **Impl**: Rust, edition 2021. Cargo workspace — `crates/csp` holds the lib **and** the `csp` binary (`src/bin/csp/`, behind the default-on `cli` feature; published as `code-search-please`, so `cargo install code-search-please` yields the CLI), plus `crates/csp-node` (napi SDK). Toolchain pinned by `rust-toolchain.toml`. Single-binary release profile (`lto`, `codegen-units=1`, `strip`).
 - **Tests**: `cargo test --workspace` (255+ lib + CLI tests). Network-gated grammar-fetch tests run with `-- --ignored` (see ADR-0004).
 - **Distribution**: self-contained Rust binary via Homebrew (`pleaseai/homebrew-tap`) + an npm wrapper under `npm/` that preserves the `bunx @pleaseai/csp` entrypoint.
-- **JS tooling** (no TS implementation): Bun ≥1.3.10 / Node ≥22 (the `engines` floor; `mise.toml` pins 1.3.14 / 24 for dev + CI). `@pleaseai/eslint-config` (wraps `@antfu/eslint-config`) lints `npm/` JS + `eslint.config.ts`; `tsc --noEmit` typechecks. No semicolons, single quotes, 2-space indent.
+- **JS tooling** (no TS implementation): Bun ≥1.3.10 / Node ≥22 (the `engines` floor; `mise.toml` pins 1.3.14 / 24 for dev + CI). `@pleaseai/eslint-config` (wraps `@antfu/eslint-config`) lints `npm/` JS, `eslint.config.ts` and the repo's JSON, YAML, TOML and Markdown (it ignores `crates/**`, `benchmarks/**`, `docs/**` and `Cargo.toml`); `tsc --noEmit` typechecks only `eslint.config.ts` (the sole `include` in `tsconfig.json`), so `npm/` JS is linted, not type-checked. No semicolons, single quotes, 2-space indent.
 - **Toolchain manager**: `mise.toml` pins `node`/`bun` + `hk` (the git hook manager); the Rust channel stays owned by `rust-toolchain.toml`. `mise install` provisions tools and runs `hk install --mise`, wiring git hooks from `hk.pkl` (pre-commit: eslint on `npm/` JS + `rustfmt` on staged `.rs`; commit-msg: conventional-commit check). `mise run check` is the full local gate. On Intel macOS hk is pinned via the `cargo:` backend (aqua has no darwin-amd64).
 
 ### Docs site (`docs/`)
@@ -51,9 +51,9 @@ cargo run -p code-search-please -- search "query" .   # run the CLI locally (bin
 cargo test --workspace                         # test runner
 cargo fmt --all && cargo clippy --all-targets --all-features -- -D warnings   # pre-commit gate
 
-# JS tooling (lint/typecheck of npm/ + configs; no TS sources to build)
+# JS tooling (eslint: npm/ JS + JSON/YAML/TOML/Markdown; tsc: eslint.config.ts only; no TS sources to build)
 bun install        # install dev tooling
-bun run typecheck  # tsc --noEmit
+bun run typecheck  # tsc --noEmit (eslint.config.ts only)
 bun run lint       # eslint . --cache
 bun run lint:fix   # eslint . --fix --cache
 ```
@@ -104,7 +104,7 @@ For full file listing with workspace artifacts, use `Skill("please:project-knowl
 ### Domain Knowledge (.please/docs/knowledge/)
 - `product.md` — Product vision, target users, goals, non-goals
 - `product-guidelines.md` — Voice, CLI UX, API style, attribution rules
-- `tech-stack.md` — Technology choices with rationale (TS / Bun / tsdown / `@pleaseai/eslint-config`)
+- `tech-stack.md` — Technology choices with rationale: Rust toolchain and core crates, distribution channels, quality tooling, docs site, repo automation
 - `workflow.md` — Task lifecycle, TDD, quality gates, dev commands, stacked PR strategy
 
 ### Decision Records
