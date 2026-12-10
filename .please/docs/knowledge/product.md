@@ -23,7 +23,7 @@
 2. **End-to-end latency under a second** for typical repos: indexing well under 1s, queries in single-digit ms.
 3. **Zero external dependencies at runtime**: no API keys, no GPU, no remote inference. CPU-only via static Model2Vec embeddings.
 4. **API surface compatibility with the published README** so MCP configs, AGENTS.md snippets, and library code shown to users work as documented from day one of the first feature-complete release.
-5. **No runtime to install**: a self-contained native binary from Homebrew or `bunx @pleaseai/csp` (the npm launcher puts the platform binary on the hot path, with no Node process in between), plus the `@pleaseai/csp-sdk` addon for in-process use from Node.js 22+.
+5. **No language runtime for the standalone binary**: Homebrew and `cargo install` give a self-contained native binary. The `bunx @pleaseai/csp` npm launcher needs Node to install; its postinstall copies the platform binary over the JS shim so calls skip Node, except on Windows or when postinstall is skipped, where the shim spawns the binary. The `@pleaseai/csp-sdk` addon runs in-process on Node.js 22+.
 
 ## Non-goals
 

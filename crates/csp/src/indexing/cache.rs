@@ -14,9 +14,11 @@
 //! `cache_orchestrator`.
 //!
 //! The cache key JSON (`{"sourceId":…,"content":[…],"ref":…}`) and the
-//! content-hash byte stream (`"<utf16-len>:<path>"` + raw bytes) are frozen:
-//! changing either moves every cache leaf under `~/.csp/index/` and invalidates
-//! the content hashes recorded in existing manifests (ADR-0002, ADR-0005).
+//! content-hash byte stream (`"<utf16-len>:<path>"` + raw bytes) are frozen.
+//! Changing the cache key JSON moves every cache leaf under `~/.csp/index/`;
+//! changing the content-hash byte stream leaves the leaves in place but makes
+//! every local-source manifest's recorded `content_hash` mismatch, so each
+//! index is rebuilt on its next load (ADR-0002, ADR-0005).
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
