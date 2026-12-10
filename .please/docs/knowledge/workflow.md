@@ -49,10 +49,10 @@ Executed when all tasks in a phase are complete:
 
 Before marking any task complete:
 
-- [ ] All tests pass (`bun test`)
+- [ ] All tests pass (`cargo test --workspace`)
 - [ ] Code coverage meets requirements (>80%)
-- [ ] Code follows project style guidelines (`bun run lint`)
-- [ ] No type errors (`bun run typecheck`)
+- [ ] Code follows project style guidelines (`cargo fmt --all` and `cargo clippy --all-targets --all-features -- -D warnings`; `bun run lint` for JS under `npm/`)
+- [ ] No type errors (`cargo clippy` above; `bun run typecheck` for the root TS configs)
 - [ ] No security vulnerabilities introduced
 - [ ] Documentation updated if needed (especially README + README.ko)
 
@@ -61,51 +61,52 @@ Before marking any task complete:
 ### Setup
 
 ```bash
-bun install              # install dependencies (uses bun.lock)
+mise install             # node, bun, hk (installs the git hooks), mbx; the Rust channel comes from rust-toolchain.toml
+bun install              # JS tooling for lint/typecheck (uses bun.lock)
 ```
 
 ### Daily Development
 
 ```bash
-bun run dev              # tsdown --watch (rebuild on save)
-bun run --bun src/cli.ts # run the CLI directly from sources
+cargo build --release                                  # → target/release/csp
+cargo run -p code-search-please -- search "query" .    # run the CLI from sources
 ```
 
 ### Testing
 
 ```bash
-bun test                          # full test suite
-bun test path/to/file.test.ts     # single file
-bun test --watch                  # watch mode (use CI=true to disable in CI)
-bun test --coverage               # coverage report
+cargo test --workspace                       # full test suite
+cargo test -p code-search-please <filter>    # tests whose name matches <filter>
+cargo test --workspace -- --ignored          # network-gated grammar-fetch tests (ADR-0004)
+cargo llvm-cov --workspace --all-features    # coverage report (needs cargo-llvm-cov; CI runs it in sonar.yml)
 ```
 
 ### Before Committing
 
 ```bash
+cargo fmt --all
+cargo clippy --all-targets --all-features -- -D warnings
+cargo test --workspace
+bun run lint          # eslint . --cache (npm/ JS, JSON, YAML, TOML, Markdown)
 bun run typecheck     # tsc --noEmit
-bun run lint          # eslint . --cache
-bun run lint:fix      # eslint . --fix --cache
-bun run build         # tsdown — verify a clean build
-bun test              # full suite
 ```
 
-A pre-commit ritual is `bun run typecheck && bun run lint && bun test`.
+`mise run check` runs all of the above in one step (with `cargo fmt --all --check`).
 
 ## Testing Requirements
 
 ### Unit Testing
 
-- Every module must have corresponding tests under `src/**/*.test.ts` (co-located with the source) or `tests/`
-- Mock external dependencies (filesystem, network, `git` subprocess) — use `bun:test`'s `mock` and `spyOn`
+- Tests live next to the code: a `#[cfg(test)]` module in the source file, or a sibling `*_tests.rs` / `tests.rs` file under `crates/csp/src/`
+- Keep the default suite offline: build fixture repos in temp dirs (`tempfile`) and mark tests that need the network `#[ignore]`
 - Test both success and failure cases
-- Fixture repos for indexing tests live under `tests/fixtures/`
 
 ### Integration Testing
 
 - Index → search round-trip tests on small fixture repos
-- MCP server tests: spawn the server, send tool calls over stdio, assert responses
-- CLI tests: invoke `csp` via `Bun.spawn`, assert stdout/exit code
+- MCP server tests: tool parameter schemas and handlers (`crates/csp/src/bin/csp/mcp_server_tests.rs`; the `csp mcp --http` end-to-end test in `mcp_http.rs`)
+- CLI tests: subcommand dispatch and option handling (`crates/csp/src/bin/csp/*_tests.rs`)
+- SDK tests: `node --test` against the built addon (`crates/csp-node/__test__/`)
 
 ## Commit Guidelines
 
@@ -123,7 +124,7 @@ Follow the conventional commits convention. See `Skill("standards:commit-convent
 
 ### Project-specific guidance
 
-- When porting an upstream `semble` module, the commit subject must name it: `feat(chunking): port src/semble/chunking/core.py to TS`.
+- When porting an upstream `semble` module, the commit subject must name it: `feat(chunking): port src/semble/chunking/core.py to Rust`.
 - Public API renames (anything in the README's library / CLI / MCP sections) must update both `README.md` and `README.ko.md` in the same commit.
 
 ## Stacked PR Workflow
@@ -143,7 +144,7 @@ A task is complete when:
 1. All code implemented to specification
 2. Unit tests written and passing
 3. Code coverage meets project requirements (>80%)
-4. Code passes `bun run typecheck`, `bun run lint`, `bun run build`
+4. Code passes the Rust gate (`cargo fmt`, `cargo clippy`, `cargo test --workspace`) and `bun run lint` / `bun run typecheck`
 5. Progress updated in `plan.md`
 6. Changes committed with proper conventional message
 7. README + README.ko updated if the public API surface changed
