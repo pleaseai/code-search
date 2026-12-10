@@ -48,8 +48,8 @@ anyhow = "1"
 thiserror = "2"
 regex = "1"            # ranking/penalty patterns (no lookarounds)
 fancy-regex = "0.16"   # boosting definition patterns (lookbehind/lookahead)
-indexmap = "2"         # insertion-ordered score maps (Map<Chunk,number> parity)
-sha2 = "0.10"          # content-hash cache keys (sha256, parity with node:crypto)
+indexmap = "2"         # insertion-ordered maps: score maps keep upstream Python dict order (tie-breaks)
+sha2 = "0.10"          # sha256: index cache keys + manifest content hashes (ADR-0002, ADR-0005)
 tempfile = "3"         # temp dirs (git clone checkout) + tests
 rayon = "1.12"         # parallel per-file read/hash/chunk/tokenize during indexing (#115)
 # napi-rs native SDK (separate distribution channel — the @pleaseai/csp-sdk npm
