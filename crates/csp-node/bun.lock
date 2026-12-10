@@ -1,0 +1,23 @@
+{
+  "lockfileVersion": 1,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "@pleaseai/csp-sdk",
+      "devDependencies": {
+        "@napi-rs/cli": "^2.18.4",
+      },
+      "optionalDependencies": {
+        "@pleaseai/csp-sdk-darwin-arm64": "0.0.0",
+        "@pleaseai/csp-sdk-darwin-x64": "0.0.0",
+        "@pleaseai/csp-sdk-linux-arm64-gnu": "0.0.0",
+        "@pleaseai/csp-sdk-linux-x64-gnu": "0.0.0",
+        "@pleaseai/csp-sdk-linux-x64-musl": "0.0.0",
+        "@pleaseai/csp-sdk-win32-x64-msvc": "0.0.0",
+      },
+    },
+  },
+  "packages": {
+    "@napi-rs/cli": ["@napi-rs/cli@2.18.4", "", { "bin": { "napi": "scripts/index.js" } }, "sha512-SgJeA4df9DE2iAEpr3M2H0OKl/yjtg1BnRI5/JyowS71tUWhrfSu2LT0V3vlHET+g1hBVlrO60PmEXwUEKp8Mg=="],
+  }
+}
