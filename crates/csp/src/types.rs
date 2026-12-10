@@ -1,9 +1,8 @@
-//! Core domain types. Port of `src/types.ts` (← semble `types.py`).
+//! Core domain types. Port of semble `types.py`.
 //!
 //! The dict helpers are the on-disk / round-trip representation of a [`Chunk`]:
 //! camelCase field names plus a derived `location`. `chunk_from_dict` validates
-//! untrusted JSON (the Rust counterpart of the TypeScript `TypeError` guards) so
-//! corrupt input cannot pollute the index.
+//! untrusted JSON so corrupt input cannot pollute the index.
 
 use std::collections::BTreeSet;
 
@@ -32,7 +31,7 @@ pub enum ContentType {
 
 impl ContentType {
     /// The lowercase string form (matches the serde `rename_all = "lowercase"`
-    /// serialization and the TS `String(ContentType.X)` value).
+    /// serialization and upstream's `ContentType.X.value`).
     pub fn as_str(self) -> &'static str {
         match self {
             ContentType::Code => "code",
@@ -123,8 +122,9 @@ pub fn chunk_to_dict(chunk: &Chunk) -> ChunkDict {
 }
 
 /// A finite, non-negative integer line number, or `None` for any other JSON
-/// value. Mirrors the TypeScript `isFiniteNumber` guard; JSON cannot represent
-/// `NaN`/`Infinity`, so those JS-only cases are unrepresentable here by design.
+/// value: negative, fractional, out-of-range (`> u32::MAX`) and non-numeric
+/// values are all rejected. JSON cannot represent `NaN`/`Infinity`, so those
+/// need no check.
 fn as_line_number(value: Option<&serde_json::Value>) -> Option<u32> {
     value
         .and_then(serde_json::Value::as_u64)
@@ -183,7 +183,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    // Mirrors src/types.test.ts (port-parity with semble test_types.py).
+    // Golden cases from the removed TS suite (port-parity with semble test_types.py).
 
     #[test]
     fn normalize_dedups_into_enum_order() {

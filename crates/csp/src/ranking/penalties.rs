@@ -1,9 +1,8 @@
-//! Path penalties and top-k reranking. Port of `src/ranking/penalties.ts`
-//! (← semble `ranking/penalties.py`).
+//! Path penalties and top-k reranking. Port of semble `ranking/penalties.py`.
 //!
 //! Patterns operate on file paths only (no newlines), so the default
-//! Unicode-aware regex matches the upstream JavaScript behavior for any
-//! realistic (ASCII) path. (Unicode cannot be disabled here because the negated
+//! Unicode-aware regex matches upstream's (Unicode-aware) Python `re` behavior
+//! for any realistic (ASCII) path. (Unicode cannot be disabled here because the negated
 //! class `[^/]` would then permit invalid-UTF-8 matches, which a string `Regex`
 //! rejects.)
 
@@ -97,7 +96,8 @@ pub fn file_path_penalty(file_path: &str) -> f64 {
 }
 
 /// Descending comparison for scores, treating incomparable (`NaN`) as equal so
-/// the sort stays stable (mirrors JS `(a, b) => b - a` over finite scores).
+/// the sort stays stable (mirrors upstream's stable
+/// `sorted(penalised, key=lambda c: -penalised[c])` over finite scores).
 fn by_score_desc(a: f64, b: f64) -> Ordering {
     b.partial_cmp(&a).unwrap_or(Ordering::Equal)
 }
@@ -190,7 +190,7 @@ mod tests {
         pairs.iter().copied().collect()
     }
 
-    // --- _filePathPenalty (mirrors src/ranking/penalties.test.ts) ---
+    // --- _file_path_penalty (golden cases from the removed TS suite) ---
 
     #[test]
     fn penalises_js_ts_test_files() {

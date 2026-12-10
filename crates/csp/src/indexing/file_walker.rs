@@ -1,10 +1,10 @@
-//! Gitignore-aware file walking. Port of `src/indexing/file-walker.ts`
-//! (← semble `index/file_walker.py`).
+//! Gitignore-aware file walking. Port of semble `index/file_walker.py`.
 //!
-//! Uses the `ignore` crate's `Gitignore` matcher. Its `Match::{None, Ignore,
-//! Whitelist}` maps onto the npm `ignore` package's `{ignored, unignored}`
-//! result the upstream relied on. The negation-with-extension "bypass" (`found`)
-//! is reproduced with per-pattern matchers, exactly as the TS port does.
+//! Uses the `ignore` crate's `Gitignore` matcher in place of upstream's
+//! `pathspec.GitIgnoreSpec`; its `Match::{None, Ignore, Whitelist}` gives the
+//! ignored / re-included decision upstream reads off each pattern's `include`.
+//! The negation-with-extension "bypass" (`found`) is reproduced with
+//! per-pattern matchers, as upstream `_is_ignored` loops over its patterns.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};

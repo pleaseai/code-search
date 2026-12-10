@@ -1,13 +1,13 @@
-//! Dense embeddings + cosine vector backend. Port of `src/indexing/dense.ts`
-//! (← semble `index/dense.py`).
+//! Dense embeddings + cosine vector backend. Port of semble `index/dense.py`.
 //!
 //! [`load_model`] loads a **real** Model2Vec model via `model2vec-rs` (the
 //! official MinishLab Rust port) — `StaticModel::from_pretrained(id_or_path)` +
 //! `encode` — matching semble's `StaticModel`. When the model can't be loaded
 //! (offline, missing weights, bad path) it falls back to a deterministic stub
-//! embedder so indexing still works; the stub reproduces the former TS stub
-//! bit-for-bit (FNV-1a over UTF-16 units, mulberry32, Box-Muller, exact f64↔f32
-//! narrowing) and is also what the offline unit tests use.
+//! embedder so indexing still works; the stub reproduces its golden stub vectors
+//! (captured from the removed TS stub) bit-for-bit (FNV-1a over UTF-16 units,
+//! mulberry32, Box-Muller, exact f64↔f32 narrowing) and is also what the
+//! offline unit tests use.
 //!
 //! `SelectableBasicBackend` is the in-memory cosine backend with optional
 //! candidate-selector filtering and a csp-local on-disk format.
@@ -58,10 +58,10 @@ impl Mulberry32 {
     }
 }
 
-/// Build a deterministic unit-length vector from a string. Reproduces the TS
-/// `stub_embed` exactly, including its f64↔f32 narrowing: `g` is stored to f32,
-/// but `norm` accumulates the pre-narrowing f64 `g`, and the final scale reads
-/// the f32 value back, divides in f64, and re-narrows.
+/// Build a deterministic unit-length vector from a string. Reproduces the
+/// removed TS stub's `stubEmbed` exactly, including its f64↔f32 narrowing: `g`
+/// is stored to f32, but `norm` accumulates the pre-narrowing f64 `g`, and the
+/// final scale reads the f32 value back, divides in f64, and re-narrows.
 fn stub_embed(text: &str, dim: usize) -> Vec<f32> {
     let mut rng = Mulberry32::new(fnv1a(text));
     let mut v = vec![0f32; dim];
@@ -90,7 +90,7 @@ fn stub_embed(text: &str, dim: usize) -> Vec<f32> {
 pub enum Model {
     /// Real Model2Vec. `Arc` keeps `Clone` cheap and the model `Send + Sync`.
     Static { inner: Arc<StaticModel>, dim: usize },
-    /// Deterministic hash-seeded stub (reproduces the former TS stub bit-for-bit).
+    /// Deterministic hash-seeded stub (reproduces the golden stub vectors bit-for-bit).
     Stub { dim: usize },
 }
 

@@ -1,4 +1,4 @@
-//! rmcp stdio MCP server. Transport layer for the `csp::mcp` tool core (T021).
+//! rmcp stdio MCP server. Transport layer for the `csp::mcp` tool core.
 //!
 //! Exposes the `search` and `find_related` tools over the Model Context Protocol
 //! (stdio transport). The tool bodies delegate to the transport-agnostic,
@@ -29,7 +29,7 @@ fn default_max_snippet_lines() -> Option<i64> {
     Some(10)
 }
 
-/// Parameters for the `search` tool (mirrors the TS MCP tool's args).
+/// Parameters for the `search` tool (mirrors the upstream `mcp.py` tool args).
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 pub struct SearchParams {
     /// Natural-language or code query.

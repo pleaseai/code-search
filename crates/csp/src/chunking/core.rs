@@ -1,5 +1,5 @@
-//! AST-based chunker with a line-based fallback. Port of
-//! `src/chunking/core.ts` (← semble `chunking/core.py`).
+//! AST-based chunker with a line-based fallback. Port of semble
+//! `chunking/core.py`.
 //!
 //! The merge algorithm is generic over [`AstNode`] so it can be unit-tested with
 //! mock nodes; in production it is driven by [`tree_sitter::Node`] via [`TsNode`].

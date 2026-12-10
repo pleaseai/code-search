@@ -19,7 +19,8 @@ impl Default for BasicArgs {
     }
 }
 
-/// L2-normalise a vector in place (f64 accumulation, f32 storage — matching TS).
+/// L2-normalise a vector in place (f64 accumulation, f32 storage, as the
+/// removed TS backend did).
 /// Zero vectors stay zero.
 fn normalize_in_place(v: &mut [f32]) {
     let mut n: f64 = 0.0;

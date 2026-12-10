@@ -1,7 +1,7 @@
-//! Identifier-aware tokenization. Port of `src/tokens.ts` (← semble `tokens.py`).
+//! Identifier-aware tokenization. Port of semble `tokens.py`.
 //!
-//! Behavioral equivalence with the TypeScript implementation is verified against
-//! the same test vectors (see the test module). The upstream `CAMEL_RE` uses a
+//! Behavioral equivalence is verified against golden vectors (see the test
+//! module). The upstream `CAMEL_RE` uses a
 //! regex lookahead (`(?=[A-Z][a-z])`), which the Rust `regex` crate does not
 //! support; the camelCase splitter is reimplemented here as a state machine that
 //! reproduces the regex's match sequence exactly (and runs faster on the hot
@@ -154,7 +154,7 @@ fn token_matches(text: &str) -> Vec<&str> {
 mod tests {
     use super::*;
 
-    // Mirrors src/tokens.test.ts (golden fixtures from the TypeScript suite).
+    // Golden fixtures (originally from the removed TS suite).
 
     #[test]
     fn splits_pascal_case() {

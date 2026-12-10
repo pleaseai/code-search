@@ -1,4 +1,4 @@
-//! Misc utilities. Port of `src/utils.ts` (← semble `utils.py`).
+//! Misc utilities. Port of semble `utils.py`.
 
 use indexmap::IndexMap;
 use serde_json::{json, Value};

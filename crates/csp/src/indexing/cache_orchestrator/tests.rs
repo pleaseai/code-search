@@ -211,7 +211,7 @@ fn try_reuse_rejects_a_schema_2_cache() {
     assert!(CspIndex::load_from_disk(dir.path()).is_err());
 }
 
-// --- load_or_build_index (cache.ts loadOrBuildIndex parity) ---
+// --- load_or_build_index ---
 
 /// A missing local source fails with the path error before anything is
 /// created or loaded.

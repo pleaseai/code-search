@@ -1,5 +1,5 @@
-//! Semantic/BM25 blending weight. Port of `src/ranking/weighting.ts`
-//! (← semble `ranking/weighting.py`).
+//! Semantic/sparse blending weight. Port of `resolve_alpha` and the
+//! `_ALPHA_SYMBOL` / `_ALPHA_NL` constants from semble `ranking/boosting.py`.
 
 use super::boosting::is_symbol_query;
 
@@ -10,7 +10,7 @@ pub const ALPHA_NL: f64 = 0.5;
 
 /// Return the blending weight for semantic scores, auto-detecting from query
 /// type when `alpha` is `None`. An explicit `Some(0.0)` is honored (not treated
-/// as missing), matching the TypeScript `null`/`undefined` distinction.
+/// as missing), matching upstream's `if alpha is not None` check.
 pub fn resolve_alpha(query: &str, alpha: Option<f64>) -> f64 {
     match alpha {
         Some(value) => value,
@@ -28,7 +28,7 @@ pub fn resolve_alpha(query: &str, alpha: Option<f64>) -> f64 {
 mod tests {
     use super::*;
 
-    // Mirrors src/ranking/weighting.test.ts.
+    // Golden cases from the removed TS suite.
 
     #[test]
     fn returns_nl_for_plain_lowercase_queries() {

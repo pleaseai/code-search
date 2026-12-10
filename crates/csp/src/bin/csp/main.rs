@@ -1,4 +1,4 @@
-//! `csp` CLI entrypoint. Port of `src/cli.ts`.
+//! `csp` CLI entrypoint. Port of semble `cli.py`.
 //!
 //! Wires the clap subcommands to the `csp` core: search / find-related route
 //! through the on-disk auto-cache (or an explicit `--index`), index builds and

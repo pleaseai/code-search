@@ -1,5 +1,4 @@
-//! Public chunking entry point. Port of `src/chunking/chunk-source.ts`
-//! (← semble `chunking/chunking.py`).
+//! Public chunking entry point. Port of semble `chunking/chunking.py`.
 //!
 //! Takes raw source text and a language hint and returns concrete [`Chunk`]
 //! values with 1-indexed line numbers, using the AST chunker when the language

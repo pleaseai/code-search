@@ -1,5 +1,6 @@
-//! Global on-disk index cache location + content hashing. Port of the *pure*
-//! pieces of `src/indexing/cache.ts` (T015):
+//! Global on-disk index cache location + content hashing: the cache-location
+//! half of semble `cache.py`, adapted to csp's global content-hash cache
+//! (ADR-0002):
 //!
 //! - `resolve_cache_dir` — deterministic cache dir for a (source, content, ref) triple.
 //! - `resolve_index_root` — `<home>/index`, parent of every cache leaf.
@@ -9,12 +10,13 @@
 //! - `clear_orphan_indexes` — remove entries whose local source path is gone, or
 //!   that sit under a cache key the current code no longer computes.
 //!
-//! The `load_or_build_index` orchestration lands in T016 (it composes `CspIndex`,
-//! which depends on the dense index — T013).
+//! The build-or-reuse orchestration (`load_or_build_index`) lives in
+//! `cache_orchestrator`.
 //!
 //! The cache key JSON (`{"sourceId":…,"content":[…],"ref":…}`) and the
-//! content-hash byte stream (`"<utf16-len>:<path>"` + raw bytes) match the TS
-//! serialization, so digests agree across implementations.
+//! content-hash byte stream (`"<utf16-len>:<path>"` + raw bytes) are frozen:
+//! changing either moves every cache leaf under `~/.csp/index/` and invalidates
+//! the content hashes recorded in existing manifests (ADR-0002, ADR-0005).
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
