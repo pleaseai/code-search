@@ -102,7 +102,7 @@ let embeddings = model.encode(&["where do we embed chunks".to_string()]);
 (`Static { StaticModel }`, loaded via `model2vec-rs` `StaticModel::from_pretrained`) **and** a
 deterministic stub used only as a fallback when the model can't be loaded (offline / missing weights
 / bad path) or in tests. The stub reproduces its golden vectors bit-for-bit; they were captured
-from the removed TS stub (see [semble.md §4.6](semble.md), `dense-embedding-is-a-stub`).
+from the removed TS stub (see [semble.md §4.6](semble.md)).
 `SelectableBasicBackend` does cosine kNN over the resulting matrix. With real `potion-code-16M` weights loaded the dense leg matches the
 benchmark table above; the BM25 leg and ranking are unchanged either way.
 

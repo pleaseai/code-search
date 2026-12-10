@@ -122,8 +122,8 @@ pub fn chunk_to_dict(chunk: &Chunk) -> ChunkDict {
 }
 
 /// A finite, non-negative integer line number, or `None` for any other JSON
-/// value: negative, fractional, out-of-range (`> u32::MAX`) and non-numeric
-/// values are all rejected. JSON cannot represent `NaN`/`Infinity`, so those
+/// value: negative, float-encoded (even `5.0` or `1e2`), out-of-range
+/// (`> u32::MAX`) and non-numeric values are all rejected. JSON cannot represent `NaN`/`Infinity`, so those
 /// need no check.
 fn as_line_number(value: Option<&serde_json::Value>) -> Option<u32> {
     value
