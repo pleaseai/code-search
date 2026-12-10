@@ -117,14 +117,23 @@ fn cache_revalidates_stale_local_path() {
 fn cache_git_url_not_revalidated() {
     let mut cache = IndexCache::with_seam(Stub::new());
     let url = "https://github.com/org/repo.git";
+    let key = cache.compute_key(url, None, CODE);
     cache.get(url, None, CODE).unwrap();
     assert_eq!(*cache.seam.git_calls.borrow(), 1);
 
-    // Even if the (local-only) fingerprint changes, git URLs are keyed by
-    // URL+ref and never revalidated → always served from cache.
+    // Git entries are still revalidated once the cooldown elapses (against the
+    // live models and grammars), but a git entry stores `fingerprint: None`, so
+    // the fingerprint comparison is skipped: a drifted local fingerprint must
+    // not evict it. Force the cooldown to have elapsed so `get` enters the
+    // revalidation branch instead of serving the entry untouched.
     *cache.seam.fingerprint.borrow_mut() = Some("fp2".to_string());
+    let forced = Instant::now();
+    cache.tasks.get_mut(&key).unwrap().revalidate_after = forced;
     cache.get(url, None, CODE).unwrap();
     assert_eq!(*cache.seam.git_calls.borrow(), 1);
+    // The revalidation branch ran and kept the entry: its next revalidation
+    // was pushed out by a fresh cooldown window.
+    assert!(cache.tasks.get(&key).unwrap().revalidate_after > forced);
 }
 
 #[test]
