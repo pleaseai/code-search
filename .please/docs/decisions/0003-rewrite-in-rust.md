@@ -1,6 +1,8 @@
 # ADR 0003 — Rewrite `@pleaseai/csp` from TypeScript/Bun to Rust
 
-- **Status**: Proposed
+- **Status**: Accepted
+  - Accepted 2026-12-10, recording what shipped. The release pipeline switched to the Rust binary on 2026-06-20 ([#42](https://github.com/pleaseai/code-search/pull/42)), and the first Rust release, 0.1.0, followed ([#41](https://github.com/pleaseai/code-search/pull/41)). The TypeScript `src/` was removed on 2026-06-23 ([#56](https://github.com/pleaseai/code-search/pull/56)), which made the Rust line the only implementation.
+  - Amended by [ADR-0008](0008-napi-sdk-separate-package.md). The JS library API this ADR deferred came back as the separate napi-rs package `@pleaseai/csp-sdk`. The single-binary CLI and MCP distribution is unchanged.
 - **Date**: 2026-06-18
 - **Deciders**: csp maintainers
 - **Relates to**: [ADR 0001](0001-native-tree-sitter.md) (native tree-sitter bindings), [ADR 0002](0002-index-storage-cache-model.md) (global index cache)
