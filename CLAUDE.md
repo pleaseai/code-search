@@ -30,7 +30,7 @@ Read the Python source directly — do not infer behavior from the README. Key u
 
 ## Stack
 
-The implementation is **Rust** (a Cargo workspace). A thin Node/Bun toolchain remains for repo-level JS lint/typecheck and the future napi-rs SDK.
+The implementation is **Rust** (a Cargo workspace). A thin Node/Bun toolchain remains for repo-level JS tooling (eslint over the `npm/` JS and the repo's JSON/YAML/TOML/Markdown; `tsc --noEmit` checks only `eslint.config.ts`) and for building and testing the napi-rs SDK in `crates/csp-node` (`napi build`, `node --test`).
 
 - **Impl**: Rust, edition 2021. Cargo workspace — `crates/csp` holds the lib **and** the `csp` binary (`src/bin/csp/`, behind the default-on `cli` feature; published as `code-search-please`, so `cargo install code-search-please` yields the CLI), plus `crates/csp-node` (napi SDK). Toolchain pinned by `rust-toolchain.toml`. Single-binary release profile (`lto`, `codegen-units=1`, `strip`).
 - **Tests**: `cargo test --workspace` (255+ lib + CLI tests). Network-gated grammar-fetch tests run with `-- --ignored` (see ADR-0004).

@@ -20,7 +20,6 @@ categories = ["development-tools", "text-processing"]
 name = "csp"
 
 [dependencies]
-# Populated per the ADR-0003 migration phases.
 serde = { workspace = true }
 # `preserve_order`: wire objects (`format_results`, MCP schemas) keep insertion
 # order, matching upstream's Python dicts, instead of sorting keys (#210).
@@ -34,13 +33,13 @@ sha2 = { workspace = true }
 tempfile = { workspace = true }
 # Parallel per-file indexing work (read, hash, chunk, tokenize) — semble #295.
 rayon = { workspace = true }
-# Phase 3 — real Model2Vec dense embeddings (official MinishLab Rust port).
+# Real Model2Vec dense embeddings (official MinishLab Rust port).
 model2vec-rs = { workspace = true }
 # Shimmer learned sparse retriever (#142, ADR-0006): model2vec-rs has no sparse
 # support, so csp reads the CSR codes and fetches the model itself.
 hf-hub = { workspace = true }
 safetensors = { workspace = true }
-# Phase 3 — tree-sitter AST chunking. Full upstream-parity grammar coverage via
+# Tree-sitter AST chunking. Full upstream-parity grammar coverage via
 # `tree-sitter-language-pack` (306 languages), replacing the earlier ~14-grammar
 # curated static set (see ADR-0004). Parsers are fetched from GitHub releases on
 # first use and cached on disk (`dynamic-loading` + `download`, the crate
