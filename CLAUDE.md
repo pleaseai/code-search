@@ -90,7 +90,7 @@ This is a derivative work. Keep the "Credits" section and the Semble Zenodo cita
 
 ## Repo layout note
 
-Single package, not a monorepo (despite the `pleaseai/code-search` repo name). If a future split into core / cli / mcp packages is needed, the README's API surface is the seam — `CspIndex` and types go to core, `csp` binary to cli, MCP server to mcp.
+A Cargo workspace (root `Cargo.toml`) with three members: `crates/csp` (the library plus the `csp` binary behind the `cli` feature, published to crates.io as `code-search-please`), `crates/csp-node` (the napi SDK crate, `publish = false`) and `benchmarks` (`csp-bench`, `publish = false`). npm ships two packages, each with per-platform packages: the `npm/csp` launcher `@pleaseai/csp` and the SDK `@pleaseai/csp-sdk` (`crates/csp-node/package.json`). The root `package.json` and the `docs/` site are private. For why the launcher and the SDK stay separate, see the "SDK packaging decision" paragraph above and `.please/docs/knowledge/tech-stack.md`. If `crates/csp` is ever split further, the README's public API surface is the seam: `CspIndex` and types to a core crate, the `csp` binary and MCP server to their own crates.
 
 <!-- please:knowledge v1 -->
 ## Project Knowledge
