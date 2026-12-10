@@ -21,13 +21,13 @@ Python upstream is the behavioral reference for the port.
 
 ## Core Dependencies
 
-All declared in `[workspace.dependencies]` in `Cargo.toml` and opted into by `crates/csp/Cargo.toml`.
+Declared in `[workspace.dependencies]` in `Cargo.toml` and opted into by `crates/csp/Cargo.toml`, except `tree-sitter-language-pack`, which `crates/csp/Cargo.toml` pins directly.
 
 | Concern | Choice | Rationale |
 |---------|--------|-----------|
 | Dense embeddings | **`model2vec-rs`** | The official MinishLab Rust port of Model2Vec, the same embeddings semble uses. This was the deciding factor for the rewrite ([ADR-0003](../decisions/0003-rewrite-in-rust.md)). |
 | Sparse retrieval | **Shimmer** learned sparse model, read through **`hf-hub`** + **`safetensors`**; in-house **BM25** as the offline fallback | Matches upstream semble #341. `model2vec-rs` has no sparse support, so csp fetches the model and reads its CSR codes itself; BM25 covers machines that can't download it ([ADR-0006](../decisions/0006-shimmer-sparse-retriever.md)). |
-| AST chunking | **`tree-sitter`** + **`tree-sitter-language-pack`** (pinned exactly in `crates/csp/Cargo.toml`) | Upstream-parity grammar coverage. Parsers download on first use; a language with no grammar falls back to line chunking ([ADR-0004](../decisions/0004-rust-grammar-coverage-language-pack.md)). The musl release binary links a curated grammar set statically instead ([ADR-0007](../decisions/0007-static-grammars-in-musl-binary.md)). The pack version is part of the index cache fingerprint, so upgrading it also bumps `LANGUAGE_PACK_VERSION`. |
+| AST chunking | **`tree-sitter`** + **`tree-sitter-language-pack`** (pinned exactly in `crates/csp/Cargo.toml`) | Upstream-parity grammar coverage. Every build except the musl release binary downloads parsers on first use; a language with no grammar falls back to line chunking ([ADR-0004](../decisions/0004-rust-grammar-coverage-language-pack.md)). The static musl binary cannot load downloaded parsers, so it compiles in a curated grammar set and falls back to line chunking for every other language ([ADR-0007](../decisions/0007-static-grammars-in-musl-binary.md)). The pack version is part of the index cache fingerprint, so upgrading it also bumps `LANGUAGE_PACK_VERSION`. |
 | File walking | **`ignore`** | ripgrep's crate; handles `.gitignore` and `.cspignore` semantics. |
 | Index cache | Global `~/.csp/index/`, content-hash keyed (**`sha2`**), incremental reindex on a per-file hash manifest | Keeps indexes out of the repo, keyed by source identity plus content selection; stale files are detected by content hash, not mtime ([ADR-0002](../decisions/0002-index-storage-cache-model.md), [ADR-0005](../decisions/0005-per-file-hash-manifest-incremental-reindex.md)). |
 | Parallel indexing | **`rayon`** | Per-file read, hash, chunk, and tokenize run in parallel (upstream semble #295). |
@@ -47,7 +47,7 @@ The napi SDK is a separate channel and package (see the SDK packaging decision i
 |---------|-----------|-------|
 | Prebuilt binaries | GitHub Release assets for six targets (macOS arm64/x64, Linux gnu x64/arm64, Linux musl x64, Windows x64) | Built by `.github/workflows/release-rust.yml`. |
 | Homebrew | Formula in `pleaseai/homebrew-tap` | Updated by the `update-homebrew-formula` job in `release-please.yml`. No runtime needed. |
-| npm launcher | `@pleaseai/csp` (`npm/csp`) plus per-platform binary packages generated at release time | Keeps the `bunx @pleaseai/csp` entrypoint used throughout the README. A `postinstall` (`npm/csp/install.js`) copies the platform binary over the `bin/csp.js` Node launcher, so `.bin/csp` runs native code directly; the Node launcher remains as a fallback when postinstall is skipped. Shared platform resolution lives in `npm/csp/lib/resolve.js`. |
+| npm launcher | `@pleaseai/csp` (`npm/csp`) plus per-platform binary packages generated at release time | Keeps the `bunx @pleaseai/csp` entrypoint used throughout the README. A `postinstall` (`npm/csp/install.js`) copies the platform binary over the `bin/csp.js` Node launcher, so on macOS and Linux `.bin/csp` runs native code directly. On Windows the npm bin shims invoke `node bin/csp.js`, so `install.js` skips the copy and Windows keeps the Node launcher (and needs Node). Everywhere, the Node launcher remains the fallback when postinstall is skipped. Shared platform resolution lives in `npm/csp/lib/resolve.js`. |
 | crates.io | `code-search-please` (library + `csp` binary) | `cargo install code-search-please` yields the CLI. Published from `release-please.yml` via Trusted Publishing, gated on the `CRATES_IO_PUBLISH` repo variable. |
 | Node SDK | `@pleaseai/csp-sdk` (`crates/csp-node`), an in-process native addon | Kept separate from the `npm/` launcher so the launcher stays a standalone-binary shim. Built and published by `.github/workflows/release-sdk.yml` via npm Trusted Publishing. |
 
@@ -59,7 +59,7 @@ Renaming any of them requires updating both READMEs.
 
 | Tool | Purpose | Config |
 |------|---------|--------|
-| **`cargo fmt` / `cargo clippy` / `cargo test`** | The Rust gate: `cargo fmt --all && cargo clippy --all-targets --all-features -- -D warnings && cargo test --workspace` | `rustfmt.toml`; `mise run check` runs the same gate plus the JS checks. Network-gated grammar tests are `#[ignore]`d and run with `-- --ignored` ([ADR-0004](../decisions/0004-rust-grammar-coverage-language-pack.md)). |
+| **`cargo fmt` / `cargo clippy` / `cargo test`** | The Rust gate: `cargo fmt --all && cargo clippy --all-targets --all-features -- -D warnings && cargo test --workspace` | `rustfmt.toml`; `mise run check` runs the same gate plus the JS checks. Network-gated tests (grammar downloads from GitHub releases, model downloads from Hugging Face) are `#[ignore]`d and run with `-- --ignored` ([ADR-0004](../decisions/0004-rust-grammar-coverage-language-pack.md)). |
 | **`hk`** | Git hooks: pre-commit runs eslint on staged JS/TS and `rustfmt` on staged `.rs`; commit-msg checks the conventional-commit format | `hk.pkl`, installed by `mise install`. clippy and tests are left to `mise run check` and CI. |
 | **`@pleaseai/eslint-config`** | Lint + format for the repo's JS (the `npm/` launcher and generator) and its JSON, YAML, TOML, and Markdown files | `eslint.config.ts` (wraps `@antfu/eslint-config`: 2-space, single quotes, no semicolons). Ignores `crates/**`, `benchmarks/**`, and `docs/**`. |
 | **`tsc --noEmit`** | Typecheck of the root TS config files | `tsconfig.json` (`include` is `eslint.config.ts` only). |

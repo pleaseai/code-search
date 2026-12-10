@@ -51,7 +51,7 @@ Before marking any task complete:
 
 - [ ] All tests pass (`cargo test --workspace`)
 - [ ] Code coverage meets requirements (>80%)
-- [ ] Code follows project style guidelines (`cargo fmt --all` and `cargo clippy --all-targets --all-features -- -D warnings`; `bun run lint` for JS under `npm/`)
+- [ ] Code follows project style guidelines (`cargo fmt --all` and `cargo clippy --all-targets --all-features -- -D warnings`; `bun run lint` for `npm/` JS and the repo's JSON, YAML, TOML, and Markdown)
 - [ ] No type errors (`cargo clippy` above; `bun run typecheck` for the root TS configs)
 - [ ] No security vulnerabilities introduced
 - [ ] Documentation updated if needed (especially README + README.ko)
@@ -77,7 +77,7 @@ cargo run -p code-search-please -- search "query" .    # run the CLI from source
 ```bash
 cargo test --workspace                       # full test suite
 cargo test -p code-search-please <filter>    # tests whose name matches <filter>
-cargo test --workspace -- --ignored          # network-gated grammar-fetch tests (ADR-0004)
+cargo test --workspace -- --ignored          # network-gated tests: grammar downloads (ADR-0004) and Hugging Face model downloads
 cargo llvm-cov --workspace --all-features    # coverage report (needs cargo-llvm-cov; CI runs it in sonar.yml)
 ```
 
