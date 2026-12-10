@@ -1,6 +1,7 @@
 # ADR 0001 — Use Native Tree-sitter Bindings via `@kreuzberg/tree-sitter-language-pack`
 
-- **Status**: Accepted
+- **Status**: Superseded by [ADR-0003](0003-rewrite-in-rust.md) and [ADR-0004](0004-rust-grammar-coverage-language-pack.md)
+  - This decision was for the TypeScript implementation, which ADR-0003 replaced and [#56](https://github.com/pleaseai/code-search/pull/56) removed. The Rust line gets its grammars as ADR-0004 describes. The body below is kept as history.
 - **Date**: 2026-05-28
 - **Deciders**: csp maintainers
 - **Supersedes**: the "No native add-ons" guideline previously stated in `ARCHITECTURE.md`
