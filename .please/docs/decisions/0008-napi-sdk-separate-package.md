@@ -22,10 +22,12 @@ Two earlier constraints bear on how it ships:
 
 - [ADR 0001](0001-native-tree-sitter.md), written for the TypeScript line, required any further
   NAPI / node-gyp dependency to get its own ADR. The SDK is a NAPI add-on.
-- `npm/` is the Biome-style launcher for the standalone Rust binary. Its postinstall
-  (`npm/csp/install.js`) copies the resolved platform binary over the `bin/csp.js` Node launcher,
-  so `.bin/csp` execs native code with no Node process on the hot path. The Homebrew formula
-  installs the same binary and needs no Node runtime at all (`CLAUDE.md`).
+- `npm/` is the Biome-style launcher for the standalone Rust binary. On non-Windows installs, its
+  postinstall (`npm/csp/install.js`) copies the resolved platform binary over the `bin/csp.js`
+  Node launcher, so `.bin/csp` execs native code with no Node process on the hot path. On
+  Windows, when postinstall is skipped, or when the copy fails, the Node launcher stays as the
+  fallback. The Homebrew formula installs the same binary and needs no Node runtime at all
+  (`CLAUDE.md`).
 
 ## Decision
 
