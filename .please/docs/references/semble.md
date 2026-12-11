@@ -88,7 +88,7 @@ The full ranking in `ranking::{boosting,penalties}` is now **wired** into `searc
 | `index/index.py` | `csp/src/indexing/index.rs` (+ `index/manifest.rs`) | ported | `CspIndex` orchestrator (from_path/from_git/search/find_related/save/load) + `load_or_build_index`; manifest type + validating parser |
 | `cache.py` | `csp/src/indexing/cache.rs` + `cache_orchestrator.rs` | adapted | content-hash cache at `~/.csp/index/` (ADR-0002), 0700 perms; `try_reuse` + `load_previous_for_incremental` (ADR-0005) |
 | `search.py` | `csp/src/search.rs` | ported (ranking wired) | hybrid RRF + alpha blend; trait seams |
-| `ranking/weighting.py` | `csp/src/ranking/weighting.rs` | ported | adaptive alpha |
+| `ranking/boosting.py` (`resolve_alpha`, `_ALPHA_*`) | `csp/src/ranking/weighting.rs` | ported | adaptive alpha; csp keeps alpha resolution in its own module (upstream folded `weighting.py` into `boosting.py` in #272) |
 | `ranking/boosting.py` | `csp/src/ranking/boosting.rs` | ported (wired) | query-type detection + definition/stem/embedded boosts |
 | `ranking/penalties.py` | `csp/src/ranking/penalties.rs` | ported (wired) | path penalties + file-saturation rerank |
 | `stats.py` | `csp/src/stats.rs` | adapted | `~/.csp/savings.jsonl` read/write + report formatting |
@@ -320,6 +320,9 @@ The heart of ranking. `search(query, model, semantic_index, sparse_index, chunks
 
 ### 4.11 `ranking/weighting.rs` — adaptive alpha
 
+Upstream location: `ranking/boosting.py` (`resolve_alpha`, `_ALPHA_SYMBOL`, `_ALPHA_NL`), moved there from
+`ranking/weighting.py` by upstream #272 (`784750c`).
+
 `resolve_alpha(query, alpha)`: explicit wins; else `ALPHA_SYMBOL = 0.3` (sparse-leaning) for symbol
 queries vs `ALPHA_NL = 0.5` for NL, decided by `is_symbol_query`.
 
@@ -507,7 +510,7 @@ Clean two-layer split:
 | Constant | semble | Rust | Location |
 |---|---|---|---|
 | RRF k | `60` | `60` | `search.rs RRF_K` |
-| α symbol / NL | `0.3` / `0.5` | `0.3` / `0.5` | `ranking/weighting.rs` |
+| α symbol / NL | `0.3` / `0.5` | `0.3` / `0.5` | `ranking/boosting.py` / `ranking/weighting.rs` |
 | candidate over-fetch | `top_k * 5` | `top_k * 5` | `search.rs` |
 | desired chunk length | `750` | `750` | `chunking/source.rs` |
 | min chunk size | `50` | `50` | `chunking/core.rs` |
@@ -604,6 +607,9 @@ Clean two-layer split:
   empty string inside an MCP `repo` list is an error, and the server `--ref` never applies to a
   list entry. Still open: the SDK `CspIndex.merge` binding
   ([#202](https://github.com/pleaseai/code-search/issues/202)).
+- **`ranking/weighting.py` removed (#272, `784750c`) — no port change needed**: upstream moved
+  `resolve_alpha` and `_ALPHA_SYMBOL` / `_ALPHA_NL` into `ranking/boosting.py`. csp keeps them in
+  `ranking/weighting.rs` (same behavior; only the module layout differs). See §3 / §4.11.
 - **BM25 query-frequency weighting (`bm25.py` up to `22a6c4c^`) — ported**
   ([#97](https://github.com/pleaseai/code-search/issues/97)): the BM25 fallback weights each query
   term by its count instead of de-duplicating the query, closing the ADR-0005 parity gap. The
