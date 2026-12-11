@@ -1,0 +1,23 @@
+{
+  "id": "agent-surface",
+  "title": "Agent-facing surface: CLI · MCP · SDK",
+  "extractor": {
+    "command": ["node", ".github/projections/agent-surface/extract.mjs"],
+    "sources": [
+      ".github/projections/agent-surface/extract.mjs",
+      ".github/projections/lib/rust-source.mjs"
+    ],
+    "access": "files"
+  },
+  "inputs": {
+    "cliDir": "crates/csp/src/bin/csp/",
+    "sdkTypes": "crates/csp-node/index.d.ts",
+    "sdkPackage": "crates/csp-node/package.json"
+  },
+  "execution": {
+    "determinism": "pure",
+    "scope": ["crates/csp/src/bin/csp", "crates/csp-node/index.d.ts", "crates/csp-node/package.json"]
+  },
+  "relevance": ["crates/csp/src/bin/csp/**", "crates/csp-node/index.d.ts", "crates/csp-node/package.json"],
+  "renderer": "dag"
+}

@@ -1,0 +1,76 @@
+{
+  "format": "projections.bookmarks",
+  "version": 0,
+  "bookmarks": [
+    {
+      "id": "github-actions-jobs-rust-pr-217",
+      "title": "#217 ci(sdk): build the napi addon and run the Node SDK tests on PRs (#215) (#217)",
+      "projectionId": "github-actions-jobs-rust",
+      "before": "ebe63e3f84b7cd9350d75159613add0c98636814",
+      "after": "6a64eb662aa6ea2129305eccb98b68d35503abd5"
+    },
+    {
+      "id": "github-actions-jobs-release-sdk-pr-185",
+      "title": "#185 fix(ci): publish a working SDK wrapper (no double platform publish, ship index.js) (#185)",
+      "projectionId": "github-actions-jobs-release-sdk",
+      "before": "be1057d9de928f9439aebe824ea8f2a6ed31a77e",
+      "after": "3689b8d9a6eaf56e8a566f4fbab2b4501bae9afe"
+    },
+    {
+      "id": "github-actions-jobs-release-sdk-pr-181",
+      "title": "#181 ci(release): fix release build credentials, Apple Silicon runner, and SDK npm dirs (#181)",
+      "projectionId": "github-actions-jobs-release-sdk",
+      "before": "4458184b587ecc6db29117cf47f219abe9c2e682",
+      "after": "8d7b819ca82f0a1372d410ad52fa045fb22a5dad"
+    },
+    {
+      "id": "github-actions-jobs-release-rust-pr-181",
+      "title": "#181 ci(release): fix release build credentials, Apple Silicon runner, and SDK npm dirs (#181)",
+      "projectionId": "github-actions-jobs-release-rust",
+      "before": "4458184b587ecc6db29117cf47f219abe9c2e682",
+      "after": "8d7b819ca82f0a1372d410ad52fa045fb22a5dad"
+    },
+    {
+      "id": "github-actions-jobs-release-rust-pr-175",
+      "title": "#175 fix(release): compile tree-sitter grammars into the musl binary (#175)",
+      "projectionId": "github-actions-jobs-release-rust",
+      "before": "248d97144c8f86b1c73c4821dc83d5ff421bb27a",
+      "after": "4458184b587ecc6db29117cf47f219abe9c2e682"
+    },
+    {
+      "id": "ranking-pipeline-pr-158",
+      "title": "#158 feat(sparse): replace BM25 with the Shimmer learned sparse retriever (#158)",
+      "projectionId": "ranking-pipeline",
+      "before": "2ba750d3887890a6a09939247739a9eec8622b26",
+      "after": "85b171a58905ee029a38af128440958f7d5a86b5"
+    },
+    {
+      "id": "ranking-pipeline-pr-37",
+      "title": "#37 feat(search): wire real ranking pipeline + reconcile chunk size to 750 (#37)",
+      "projectionId": "ranking-pipeline",
+      "before": "9a0cde3c492fb9dae8619810299014fe331807ff",
+      "after": "3b47fb5d229bb866cf7686fab6324506c58758f3"
+    },
+    {
+      "id": "agent-surface-pr-203",
+      "title": "#203 feat: multi-repo search in the CLI and MCP (#203)",
+      "projectionId": "agent-surface",
+      "before": "da85ab423ddc924cd2abac65db9fe285ad97d63a",
+      "after": "05c141bf088e49984e0cbed8ee7de5e5a079ece3"
+    },
+    {
+      "id": "agent-surface-pr-213",
+      "title": "#213 feat: SDK merge binding and small fixes (#210, #212, #202) (#213)",
+      "projectionId": "agent-surface",
+      "before": "e80b33ebf0dc795e4bf8a83d968f6013f8d2fd80",
+      "after": "36046ad317fccb3430071f6768e5597885045b03"
+    },
+    {
+      "id": "agent-surface-pr-162",
+      "title": "#162 feat(init): install the csp-search skill with csp init --skill (#162)",
+      "projectionId": "agent-surface",
+      "before": "0003105df6785e54dd3fdfda033f64507748cafa",
+      "after": "04e437f1d76412fefdcd8c2a3dab7166adde9891"
+    }
+  ]
+}

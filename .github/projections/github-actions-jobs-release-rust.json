@@ -1,0 +1,21 @@
+{
+  "id": "github-actions-jobs-release-rust",
+  "title": "GitHub Actions jobs: release-rust.yml",
+  "extractor": "github-actions-jobs",
+  "renderer": "github-actions",
+  "inputs": {
+    "workflowPath": ".github/workflows/release-rust.yml"
+  },
+  "presentation": {
+    "versionAttributes": [
+      "ref",
+      "uses",
+      "container",
+      "image",
+      "action"
+    ]
+  },
+  "relevance": [
+    ".github/workflows/release-rust.yml"
+  ]
+}

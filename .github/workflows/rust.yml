@@ -11,6 +11,9 @@ on:
       - rust-toolchain.toml
       - rustfmt.toml
       - .github/workflows/rust.yml
+      - '.github/projections/**'
+      - .github/workflows/release-sdk.yml
+      - .github/workflows/release-rust.yml
   pull_request:
     paths:
       - 'crates/**'
@@ -19,6 +22,9 @@ on:
       - rust-toolchain.toml
       - rustfmt.toml
       - .github/workflows/rust.yml
+      - '.github/projections/**'
+      - .github/workflows/release-sdk.yml
+      - .github/workflows/release-rust.yml
   # The `ignored-tests` job below is network-gated; run it manually or weekly so
   # the PR gate stays offline. See ADR-0004.
   workflow_dispatch:
@@ -63,6 +69,14 @@ jobs:
 
       - name: Test
         run: mbx test --all-features --locked --workspace
+
+      - name: Projections
+        if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'push') }}
+        continue-on-error: true
+        uses: githubnext/projections@b51f670997b375db50d1e1253d02aa03e5f72b9f # v0.4.0
+        with:
+          version: v0.4.0
+          trust: true
 
   # Build the napi SDK addon (crates/csp-node) from source and run its Node
   # tests, so a change that breaks the JS binding, the loader (index.js) or the
