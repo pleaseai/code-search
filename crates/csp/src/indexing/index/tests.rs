@@ -463,6 +463,22 @@ fn from_path_records_file_sizes() {
     assert_eq!(idx.files["sample.ts"].chars, Some(19));
 }
 
+/// #243: a file's size is its byte length, like upstream `st_size`, not a
+/// character count: 1,000 Hangul syllables are 3,000 UTF-8 bytes.
+#[test]
+fn from_path_records_non_ascii_file_size_in_bytes() {
+    let dir = tempdir().unwrap();
+    let text = format!("// {}\n", "가".repeat(1000));
+    assert_eq!(text.chars().count(), 1004);
+    std::fs::write(dir.path().join("hangul.ts"), &text).unwrap();
+
+    let idx = CspIndex::from_path(dir.path(), &LoadOptions::default()).unwrap();
+
+    // "// " + 1,000 × 3 bytes + "\n".
+    assert_eq!(idx.files["hangul.ts"].chars, Some(3004));
+    assert_eq!(idx.file_sizes.get("hangul.ts"), Some(3004));
+}
+
 /// #93: sizes are persisted with the index, so they survive save/load even
 /// once the source is gone, and describe the indexed content rather than the
 /// file as it is now.

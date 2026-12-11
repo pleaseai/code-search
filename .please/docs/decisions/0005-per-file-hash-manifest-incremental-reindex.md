@@ -120,13 +120,14 @@ left behind.
 
 ## Amendment — persisted per-file sizes (2026-12-09, [#93](https://github.com/pleaseai/code-search/issues/93))
 
-Token-savings telemetry needs each returned file's UTF-16 length (`file_chars`). It used to be
+Token-savings telemetry needs each returned file's UTF-16 length (`file_chars`; its size in
+bytes since the #243 amendment below). It used to be
 read lazily from the source at search time (#92), which drifted from the indexed content once the
 source changed and was unavailable for a git index reloaded from cache or a moved source.
 
 - **`files.<path>.chars`** (`FileManifestEntry.chars`, omitted when unset): the UTF-16 length of
-  the file's lossily decoded text, computed while the indexer reads the file to hash it. It is
-  recorded for every file, reused ones included, so an incremental rebuild refreshes all entries,
+  the file's lossily decoded text (bytes since #243, see below), computed while the indexer reads
+  the file to hash it. It is recorded for every file, reused ones included, so an incremental rebuild refreshes all entries,
   updates changed files and drops removed ones with the rest of the manifest.
 - **Why the manifest:** the size is per-file metadata keyed exactly like the hash it describes,
   and `manifest.json` is written last by `save`, after the chunks, sparse index and vectors. A
@@ -139,3 +140,25 @@ source changed and was unavailable for a git index reloaded from cache or a move
   sized again by the next rebuild from a current build.
 - `FileSizes` is now the captured map plus a merged index's parts; the lazy read, its path guards
   and its `Mutex` memo are gone.
+
+## Amendment — unit of `chars` (2026-12-11, [#243](https://github.com/pleaseai/code-search/issues/243))
+
+The #93 amendment took its unit, UTF-16 code units, from the removed TypeScript port (JS
+`String.length`), not from upstream. Upstream semble sizes a file with `st_size` in
+`_compute_file_sizes` (bytes) and counts a snippet with `len()` in `save_search_stats` (code
+points), so csp recorded different `file_chars`/`snippet_chars` for non-ASCII text and its
+savings ratio drifted from upstream's. Both now match upstream:
+
+- **`files.<path>.chars`** is the file's size in bytes: the length of the raw bytes the indexer
+  already reads to hash the file. It no longer depends on how the text decodes.
+- **`snippet_chars`** (in `~/.csp/savings.jsonl`, not in the manifest) counts code points. A
+  snippet capped by `max_snippet_lines` counts like upstream's
+  `len("\n".join(content.splitlines()[:n]))`, using the line splitter that caps the delivered
+  snippet.
+- **No schema bump.** Schema 5 is still unreleased, so the field's meaning changes in place. An
+  index built by an earlier dev build keeps UTF-16 sizes until its next rebuild; every rebuild,
+  incremental or full, re-sizes all entries.
+- **No migration of `savings.jsonl`.** Records written before the change keep the old unit and
+  are summed with new ones as they are; the two agree for ASCII text.
+- The cache key's content hash still folds in a `"<utf16-len>:<path>"` prefix
+  (`indexing::cache`). That is a hash input, not telemetry, and stays frozen.

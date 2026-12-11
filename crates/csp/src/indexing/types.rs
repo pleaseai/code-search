@@ -35,9 +35,11 @@ pub struct FileManifestEntry {
         skip_serializing_if = "Option::is_none"
     )]
     pub missing_grammar: Option<String>,
-    /// UTF-16 length of the file's (lossily decoded) text at index time, for
-    /// the `file_chars` side of token-savings telemetry (#93). Absent in an
-    /// index written before sizes were persisted; such a file reports 0.
+    /// The file's size in bytes at index time (upstream `st_size`), for the
+    /// `file_chars` side of token-savings telemetry (#93). Absent in an index
+    /// written before sizes were persisted; such a file reports 0. An index
+    /// built before the unit changed to bytes holds UTF-16 lengths until its
+    /// next rebuild.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chars: Option<u64>,
 }

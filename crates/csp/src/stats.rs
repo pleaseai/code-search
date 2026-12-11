@@ -14,6 +14,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+use crate::chunking::core::split_lines_keep_ends;
 use crate::indexing::file_sizes::FileSizes;
 use crate::search::SearchResult;
 use crate::types::CallType;
@@ -78,31 +79,34 @@ struct StatsRecord {
     file_chars: u64,
 }
 
-/// UTF-16 code-unit length. The unit is inherited from the removed TS port (JS
-/// `String.length`), not chosen to match upstream: semble counts `snippet_chars`
-/// with `len()` (code points) and `file_chars` with `st_size` (bytes), so the
-/// counts differ for non-ASCII text (tracked in #243). The manifest's per-file
-/// `chars` (ADR-0005) uses the same unit, so change both together.
-fn utf16_len(s: &str) -> u64 {
-    s.encode_utf16().count() as u64
+/// Unicode code-point count, like Python `len(str)` in upstream
+/// `save_search_stats` (`snippet_chars`).
+fn code_points(s: &str) -> u64 {
+    s.chars().count() as u64
 }
 
 /// Characters actually delivered to the caller for one result, honoring the
 /// `max_snippet_lines` cap (mirrors semble#206): `None` → the whole chunk,
-/// `Some(0)` → nothing, `Some(n)` → the first `n` lines.
+/// `Some(0)` → nothing, `Some(n)` → the first `n` lines. Counted the way
+/// upstream counts it, `len("\n".join(content.splitlines()[:n]))`, with the
+/// same line splitter [`crate::utils::result_to_dict`] uses to cap the
+/// snippet, so the count matches the delivered `content`.
 fn delivered_chars(content: &str, max_snippet_lines: Option<usize>) -> u64 {
     match max_snippet_lines {
-        None => utf16_len(content),
+        None => code_points(content),
         Some(0) => 0,
         Some(n) => {
             // Sum of the first `n` lines plus one `\n` between each pair, without
             // materializing the joined snippet.
-            let (len, count) = content
-                .lines()
-                .take(n)
-                .fold((0u64, 0u64), |(len, count), line| {
-                    (len + utf16_len(line), count + 1)
-                });
+            let (len, count) = split_lines_keep_ends(content).into_iter().take(n).fold(
+                (0u64, 0u64),
+                |(len, count), line| {
+                    (
+                        len + code_points(line.trim_end_matches(['\r', '\n'])),
+                        count + 1,
+                    )
+                },
+            );
             len + count.saturating_sub(1)
         }
     }
@@ -563,7 +567,7 @@ mod tests {
         let dir = tempdir().unwrap();
         let file = dir.path().join("savings.jsonl");
         let results = vec![result("line1\nline2\nline3", "a.ts")];
-        // The first 2 lines "line1\nline2" are 11 UTF-16 units (semble#206).
+        // The first 2 lines "line1\nline2" are 11 characters (semble#206).
         save_search_stats(
             &file,
             &results,
@@ -575,6 +579,46 @@ mod tests {
         let record: StatsRecord = serde_json::from_str(content.lines().next().unwrap()).unwrap();
         assert_eq!(record.snippet_chars, 11);
         assert_eq!(record.file_chars, 100);
+    }
+
+    #[test]
+    fn save_counts_snippet_chars_in_code_points() {
+        // #243: upstream counts `len(content)`, i.e. code points. The astral
+        // emoji is 1 code point (2 UTF-16 units, 4 bytes); each Hangul
+        // syllable is 1 (3 bytes). "한글 😀" is 4 code points.
+        let dir = tempdir().unwrap();
+        let file = dir.path().join("savings.jsonl");
+        let results = vec![result("한글 😀", "a.ts")];
+        save_search_stats(
+            &file,
+            &results,
+            CallType::Search,
+            &sizes(&[("a.ts", 100)]),
+            None,
+        );
+        let content = std::fs::read_to_string(&file).unwrap();
+        let record: StatsRecord = serde_json::from_str(content.lines().next().unwrap()).unwrap();
+        assert_eq!(record.snippet_chars, 4);
+    }
+
+    #[test]
+    fn save_caps_non_ascii_snippet_chars_like_upstream() {
+        // Upstream: `len("\n".join(content.splitlines()[:n]))`. Line endings
+        // (`\r\n` and bare `\r` included) are dropped, one `\n` joins each
+        // pair, and every code point counts 1: "가😀\n나" is 4.
+        let dir = tempdir().unwrap();
+        let file = dir.path().join("savings.jsonl");
+        let results = vec![result("가😀\r\n나\r다\n라", "a.ts")];
+        save_search_stats(
+            &file,
+            &results,
+            CallType::Search,
+            &sizes(&[("a.ts", 100)]),
+            Some(2),
+        );
+        let content = std::fs::read_to_string(&file).unwrap();
+        let record: StatsRecord = serde_json::from_str(content.lines().next().unwrap()).unwrap();
+        assert_eq!(record.snippet_chars, 4);
     }
 
     #[test]

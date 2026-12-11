@@ -1,8 +1,9 @@
-//! Per-file character counts feeding the `file_chars` side of token-savings
-//! telemetry (`crate::stats`).
+//! Per-file sizes feeding the `file_chars` side of token-savings telemetry
+//! (`crate::stats`).
 //!
-//! The indexer records each file's UTF-16 length in the per-file manifest
-//! (`FileManifestEntry::chars`, persisted in `manifest.json`), so sizes always
+//! The indexer records each file's size in bytes (upstream `st_size`) in the
+//! per-file manifest (`FileManifestEntry::chars`, persisted in
+//! `manifest.json`), so sizes always
 //! describe the indexed content and need no I/O at search time — also for a
 //! git index reloaded from cache or a local source that has since moved
 //! (#93). Upstream semble recomputes them eagerly from the source tree in
@@ -12,7 +13,7 @@ use std::collections::HashMap;
 
 use crate::indexing::types::FileManifest;
 
-/// UTF-16 character counts per repo-relative file path, captured at build time.
+/// File sizes in bytes per repo-relative file path, captured at build time.
 #[derive(Debug, Default, Clone)]
 pub struct FileSizes {
     captured: HashMap<String, u64>,
