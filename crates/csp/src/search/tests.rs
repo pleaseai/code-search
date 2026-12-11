@@ -8,6 +8,7 @@ fn make_chunk(content: &str, file_path: &str, start_line: u32, end_line: u32) ->
         start_line,
         end_line,
         language: Some("ts".to_string()),
+        definitions: None,
     }
 }
 

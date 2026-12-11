@@ -20,6 +20,7 @@ fn make_chunk(file_path: &str, content: &str) -> Chunk {
         start_line: 1,
         end_line: 10,
         language: Some("typescript".to_string()),
+        definitions: None,
     }
 }
 

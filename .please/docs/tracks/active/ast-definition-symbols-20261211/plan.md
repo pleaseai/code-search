@@ -36,11 +36,11 @@ Considered and not built:
 
 ## Tasks
 
-- [ ] T001 [SPIKE] Measure tags-query coverage and the TypeScript arrow-function case (file: crates/csp/src/chunking/grammars.rs)
+- [x] T001 [SPIKE] Measure tags-query coverage and the TypeScript arrow-function case (file: crates/csp/src/chunking/grammars.rs)
   Validation: the Decision Log tabulates, for the 19 benchmark languages (plus a count over all compiled-in ones), whether a tags query exists, compiles and yields definitions, and whether `const fetchUser = async () => {…}` yields `fetchUser`.
   Method: throwaway test printing the table, not committed.
   STOP: fewer than 14 of the 19 benchmark languages yield definitions, or the arrow function cannot be captured even with the JavaScript query.
-- [ ] T002 Extract each chunk's definitions during chunking (file: crates/csp/src/chunking/core.rs) (depends on T001)
+- [x] T002 Extract each chunk's definitions during chunking (file: crates/csp/src/chunking/core.rs) (depends on T001)
   Validation: a `"class Foo"` string or comment yields no definition, the arrow function yields `fetchUser`, and a class spanning several chunks is attributed only to the chunk holding its name; line-fallback chunks and languages without a usable query report *not extracted*, distinct from empty; a query that fails to compile disables extraction for that language and indexing still succeeds.
   Method: `cargo test -p code-search-please chunking`
 - [ ] T003 Persist definitions in index schema 6 (file: crates/csp/src/indexing/index.rs) (depends on T002)
@@ -88,9 +88,20 @@ Considered and not built:
 
 ## Progress
 
+- [x] (2026-12-11 16:45 KST) T001 tags-query coverage spike (throwaway test, removed)
+  Evidence: 14/19 benchmark languages yield definitions from the pack's `tags.scm` (python, javascript, go, java, ruby, rust, csharp, kotlin, scala, swift, cpp, elixir, c, lua); no query for typescript, php, bash, haskell, zig. The pack bundles 49 tags queries in all. The JavaScript query compiles on the `typescript` and `tsx` grammars and yields `fetchUser` for `const fetchUser = async () => {…}` → STOP not triggered (14 ≥ 14, arrow function captured).
+- [x] (2026-12-11 17:20 KST) T002 extract each chunk's definitions during chunking
+  Evidence: `cargo test -p code-search-please --lib chunking -- --include-ignored` → 41 passed (string/comment `class Foo` yields none; TS/TSX arrow `fetchUser`; a class split over ≥3 chunks is attributed only to chunk 0 and each method to its own chunk; bash reports not extracted vs python `Some([])`; a non-compiling or definition-less query disables extraction; CRLF + multibyte text keeps line and chunk); `cargo test --workspace` → 470 + 86 passed.
+
 ## Decision Log
 
 - 2026-12-11: extraction uses `tags.scm` queries on the existing parse; `process()` and a node-kind table rejected (see Non-Goals).
 - 2026-12-11: definitions persist outside `ChunkDict` with schema 6, so wire and SDK output do not change.
 
+- 2026-12-11: TypeScript/TSX use the JavaScript tags query plus tree-sitter-typescript's own `queries/tags.scm`, vendored verbatim (`chunking/queries/typescript-tags.scm`). That is how upstream tree-sitter-typescript composes its tags (`tree-sitter.json`), and the pack bundles neither, so it stays within "each grammar's tags.scm".
+- 2026-12-11: definition kinds kept: class, constructor, enum, extension, function, interface, macro, method, mixin, module, namespace, object, struct, trait, type, union. Constants, variables, fields, properties, parameters and labels are dropped; a variable binding a function is already `definition.function` in the JS query. Patterns without a kept kind are disabled before matching, and `@doc` is disabled.
+- 2026-12-11: `find_related` excluded its seed with `chunk == seed`; an SDK seed is rebuilt from a `ChunkDict` with no definitions, so the seed check now uses `Chunk::same_source` (identity fields only).
+
 ## Surprises & Discoveries
+
+- Plan named `crates/csp/src/chunking/grammars.rs` for T001; grammar resolution lives in `chunking/core.rs` (the fingerprint module is `indexing/grammars.rs`). The spike was throwaway, so nothing depended on the path.

@@ -62,6 +62,40 @@ pub struct Chunk {
     pub start_line: u32,
     pub end_line: u32,
     pub language: Option<String>,
+    /// The symbols this chunk defines, read from its grammar's tags query
+    /// while chunking (#131). `None` means they were not extracted: the
+    /// language has no usable tags query, or the file was line-chunked, so the
+    /// definition boosts fall back to the keyword pattern. `Some(vec![])` means
+    /// the chunk was parsed and defines nothing. Persisted in `chunks.json`
+    /// (schema v6) but never part of [`ChunkDict`] or any CLI, MCP or SDK output.
+    pub definitions: Option<Vec<Definition>>,
+}
+
+impl Chunk {
+    /// True when both chunks cover the same source: content, file, lines and
+    /// language. Ignores [`Chunk::definitions`], which are derived from the
+    /// source and absent on a chunk rebuilt from a [`ChunkDict`] (an SDK or
+    /// MCP seed), so such a chunk still matches its indexed copy.
+    pub fn same_source(&self, other: &Chunk) -> bool {
+        self.content == other.content
+            && self.file_path == other.file_path
+            && self.start_line == other.start_line
+            && self.end_line == other.end_line
+            && self.language == other.language
+    }
+}
+
+/// A symbol a [`Chunk`] defines: a tags-query `@definition.*` capture whose
+/// `@name` lies inside the chunk.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Definition {
+    /// The defined identifier, as written in the source.
+    pub name: String,
+    /// The capture's kind: the `<kind>` in `@definition.<kind>` (`function`,
+    /// `class`, `method`, ...).
+    pub kind: String,
+    /// 1-indexed line of the name (counting `\n` only, like chunk lines).
+    pub line: u32,
 }
 
 /// A chunk serialized to a plain camelCase dict (e.g. for `chunks.json`).
@@ -167,6 +201,7 @@ pub fn chunk_from_dict(value: &serde_json::Value) -> Result<Chunk, ChunkFromDict
         start_line,
         end_line,
         language,
+        definitions: None,
     })
 }
 
@@ -235,6 +270,7 @@ mod tests {
             start_line: 10,
             end_line: 25,
             language: None,
+            definitions: None,
         };
         assert_eq!(chunk_location(&chunk), "file.ts:10-25");
     }
@@ -247,6 +283,7 @@ mod tests {
             start_line: 5,
             end_line: 5,
             language: None,
+            definitions: None,
         };
         assert_eq!(chunk_location(&chunk), "src/a.py:5-5");
     }
@@ -259,6 +296,7 @@ mod tests {
             start_line: 1,
             end_line: 3,
             language: Some("typescript".into()),
+            definitions: None,
         };
         let dict = chunk_to_dict(&original);
         assert_eq!(
@@ -284,6 +322,7 @@ mod tests {
             start_line: 1,
             end_line: 10,
             language: None,
+            definitions: None,
         };
         let dict = chunk_to_dict(&original);
         assert_eq!(dict.language, None);
@@ -368,6 +407,7 @@ mod tests {
             start_line: 1,
             end_line: 2,
             language: Some("python".into()),
+            definitions: None,
         };
         let dict = search_result_to_dict(&chunk, 0.87);
         assert_eq!(

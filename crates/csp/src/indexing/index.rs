@@ -337,7 +337,7 @@ impl CspIndex {
             let Some(chunk) = self.chunks.get(index) else {
                 continue;
             };
-            if chunk == seed {
+            if chunk.same_source(seed) {
                 continue;
             }
             results.push(SearchResult {

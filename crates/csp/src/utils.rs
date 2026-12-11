@@ -206,6 +206,7 @@ mod tests {
             start_line,
             end_line,
             language: None,
+            definitions: None,
         }
     }
 
@@ -217,6 +218,7 @@ mod tests {
                 start_line: 1,
                 end_line: 3,
                 language: Some("ts".to_string()),
+                definitions: None,
             },
             score: 0.5,
         }

@@ -16,6 +16,7 @@ fn make_chunk(
         start_line: start,
         end_line: end,
         language: language.map(str::to_string),
+        definitions: None,
     }
 }
 
