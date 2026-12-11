@@ -647,6 +647,7 @@ dependencies = [
  "code-search-please",
  "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
