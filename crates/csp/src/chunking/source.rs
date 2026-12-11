@@ -193,4 +193,24 @@ mod tests {
             assert!(w[1].start_line >= w[0].end_line);
         }
     }
+
+    #[test]
+    fn bare_cr_line_endings_do_not_advance_line_numbers() {
+        // Known limitation (#263, upstream parity): only `\n` advances the line
+        // number, so a bare-`\r` file reports line 1 for every chunk.
+        let lines: Vec<String> = (0..100)
+            .map(|i| format!("{i:03} {}", "x".repeat(35)))
+            .collect();
+        let bare_cr = chunk_source(&format!("{}\r", lines.join("\r")), "foo.txt", None);
+        assert!(bare_cr.len() >= 2);
+        for c in &bare_cr {
+            assert_eq!((c.start_line, c.end_line), (1, 1));
+        }
+        // `\r\n` counts its `\n` once, so line numbers advance normally.
+        let crlf = chunk_source(&format!("{}\r\n", lines.join("\r\n")), "foo.txt", None);
+        assert!(crlf.len() >= 2);
+        assert_eq!(crlf[0].start_line, 1);
+        assert_eq!(crlf[1].start_line, crlf[0].end_line + 1);
+        assert_eq!(crlf.last().unwrap().end_line, 100);
+    }
 }

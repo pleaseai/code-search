@@ -152,7 +152,8 @@ Same contract as semble `tokens.py`:
   editors, `grep -n` and git count; upstream can cut a chunk at a `\f` in the middle of such a
   line (a form feed is a page break in GNU C or Emacs Lisp, not a new line). A bare `\r` is the
   exception: both sides split on it, although `grep -n` and git don't count it as a line break,
-  and since numbering counts only `\n` the chunks on either side of it can share a line number.
+  and since numbering counts only `\n` the chunks on either side of it can share a line number
+  (see the #263 limitation below).
 
 **`source.rs`** (`chunk_source`):
 - `DESIRED_CHUNK_LENGTH_CHARS = 750` (matches upstream `_DESIRED_CHUNK_LENGTH_CHARS`).
@@ -162,6 +163,17 @@ Same contract as semble `tokens.py`:
   subsequent `chunk(...)` may still return `None` (e.g. an offline grammar fetch failure),
   falling back to line chunking. Char offsets → 1-indexed line numbers; clamps end to avoid the
   zero-length off-by-one.
+- **Limitation** (known, #263): `advance_to` turns char offsets into line numbers by counting
+  only `\n`, and `chunk_source` runs every chunk boundary through it, AST chunks as well as
+  line-fallback chunks. A file whose lines end only in a bare `\r` (classic Mac OS) therefore
+  reports `start_line` 1 / `end_line` 1 for every chunk, and in a mixed file the chunks around a
+  bare `\r` can share a line number. `\r\n` files are unaffected: their `\n` is counted once.
+  Upstream does the same: `chunking/chunking.py` sets `start_line`/`end_line` with
+  `bisect_left` over the offsets of `\n` only. It stays as is because such files are rare, and
+  counting a bare `\r` would diverge from upstream and need a `CHUNKER_VERSION` bump that
+  rebuilds every cached index. Line counting also varies by tool: many editors treat a lone
+  `\r` as a line break, `grep -n` and `wc -l` don't. Pinned by the `source.rs` test
+  `bare_cr_line_endings_do_not_advance_line_numbers`.
 
 ### 4.4 `indexing/file_walker.rs` — gitignore-aware walk
 
