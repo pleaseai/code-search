@@ -108,6 +108,7 @@ export function stripTestModules(src, masked) {
     const blankRange = str => str.slice(0, hit.index) + str.slice(hit.index, close + 1).replace(/[^\n]/g, ' ') + str.slice(close + 1)
     s = blankRange(s)
     m = blankRange(m)
+    re.lastIndex = close + 1
   }
   return { src: s, masked: m }
 }

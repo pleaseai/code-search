@@ -93,7 +93,7 @@ if (command) {
     }
     const variant = head[1]
     const nameAttr = attrs.find(a => a[1] === 'command' && /\bname\s*=/.test(a[2]))
-    const name = nameAttr ? /name\s*=\s*"([^"]+)"/.exec(nameAttr[2])[1] : kebab(variant)
+    const name = (nameAttr && /\bname\s*=\s*"([^"]+)"/.exec(nameAttr[2])?.[1]) ?? kebab(variant)
     const args = []
     const flags = []
     const fieldsOpen = item.indexOf('{')
