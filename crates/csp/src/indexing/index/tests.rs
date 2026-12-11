@@ -724,3 +724,56 @@ fn find_related_excludes_a_seed_rebuilt_without_definitions() {
     assert!(!results.is_empty());
     assert!(!results.iter().any(|r| r.chunk.same_source(&chunks[0])));
 }
+
+#[test]
+fn symbol_query_results_survive_save_and_load() {
+    // AC-005: the reloaded index ranks with the same definitions as the
+    // fresh one. Only the extracted definitions tell the defining chunk
+    // (no keyword) from the one that merely mentions `class Foo`.
+    let chunks = vec![
+        with_definitions(
+            make_chunk(
+                "tests/fixture.py",
+                1,
+                2,
+                Some("python"),
+                "SAMPLE = \"class Foo\"",
+            ),
+            Some(vec![]),
+        ),
+        with_definitions(
+            make_chunk(
+                "src/foo.ts",
+                1,
+                3,
+                Some("typescript"),
+                "export const Foo = () => 1",
+            ),
+            Some(vec![("Foo", "function", 1)]),
+        ),
+        make_chunk("src/other.ts", 1, 3, Some("typescript"), "unrelated"),
+    ];
+    let idx = build_index(chunks);
+    let opts = QueryOptions {
+        top_k: Some(3),
+        ..Default::default()
+    };
+    let summary = |results: Vec<crate::search::SearchResult>| -> Vec<(String, u32, String)> {
+        results
+            .into_iter()
+            .map(|r| {
+                (
+                    r.chunk.file_path,
+                    r.chunk.start_line,
+                    format!("{:.6}", r.score),
+                )
+            })
+            .collect()
+    };
+    let fresh = summary(idx.search("Foo", &opts));
+    assert_eq!(fresh[0].0, "src/foo.ts");
+    let dir = tempdir().unwrap();
+    idx.save(dir.path(), None).unwrap();
+    let loaded = CspIndex::load_from_disk(dir.path()).unwrap();
+    assert_eq!(summary(loaded.search("Foo", &opts)), fresh);
+}

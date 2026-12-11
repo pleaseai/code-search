@@ -46,7 +46,7 @@ Considered and not built:
 - [x] T003 Persist definitions in index schema 6 (file: crates/csp/src/indexing/index.rs) (depends on T002)
   Validation: save→load and incremental reuse return the same symbol-query results as a fresh build (AC-005); a schema-5 cache rebuilds on first use (AC-006) while an explicit schema-5 `--index` keeps today's error; CLI, MCP and SDK output bytes are unchanged.
   Method: `cargo test --workspace`
-- [ ] T004 Drive the definition boosts from extracted definitions with regex fallback (file: crates/csp/src/ranking/boosting.rs) (depends on T002)
+- [x] T004 Drive the definition boosts from extracted definitions with regex fallback (file: crates/csp/src/ranking/boosting.rs) (depends on T002)
   Validation: AC-001 to AC-004 each hold as a ranking test, a parsed chunk with no definitions gets no definition boost, and the multipliers are unchanged.
   Method: `cargo test -p code-search-please ranking`
 - [ ] T005 Add the `regex-defs` baseline variant and index cost reporting (file: benchmarks/src/variant.rs) (depends on T004)
@@ -94,6 +94,8 @@ Considered and not built:
   Evidence: `cargo test -p code-search-please --lib chunking -- --include-ignored` → 41 passed (string/comment `class Foo` yields none; TS/TSX arrow `fetchUser`; a class split over ≥3 chunks is attributed only to chunk 0 and each method to its own chunk; bash reports not extracted vs python `Some([])`; a non-compiling or definition-less query disables extraction; CRLF + multibyte text keeps line and chunk); `cargo test --workspace` → 470 + 86 passed.
 - [x] (2026-12-11 17:50 KST) T003 persist definitions in index schema 6
   Evidence: `cargo test --workspace` → 477 lib + 86 CLI passed. New: all three definition states round-trip through save→load and `chunks.json` keeps them outside the `ChunkDict` keys; malformed `definitions` is rejected; incremental rebuild carries an unchanged file's definitions (sentinel) and re-persists them; a schema-5 cache is not reused incrementally and is rebuilt to schema 6 (AC-006); an explicit schema-5 index keeps `Index schema version mismatch: expected 6, got 5`; `format_results`/`chunk_to_dict` output is identical with or without definitions; an SDK seed without definitions still excludes itself in `find_related`. Two existing assertions on the manifest's `schemaVersion` changed 5 → 6 (`save_writes_manifest_fields`, `shimmer_index_round_trips_through_disk`) because the schema bump is the point of this task. The symbol-query half of AC-005 is asserted in T004, where definitions start to affect ranking.
+- [x] (2026-12-11 18:15 KST) T004 drive the definition boosts from extracted definitions with regex fallback
+  Evidence: `cargo test -p code-search-please --lib ranking` → 48 passed: AC-001 (a parsed chunk with `"class Foo"` only in a string/comment gets no boost, while the keyword pattern alone would boost it), AC-002 (`const fetchUser = async …` with extracted `fetchUser` gets exactly ×3 of max; unextracted gets nothing), AC-003 (NL "where is SessionStore created" gives exactly ×3×0.5 from definitions; a mention-only chunk nothing), AC-004 (unextracted chunks get ×3 / ×4.5 as before, and extracted definitions yield identical tiers), a parsed chunk with no definitions is neither boosted nor promoted, every chunk defining the name is boosted. Existing multiplier tests unchanged and green. AC-005: `symbol_query_results_survive_save_and_load` (fresh vs reloaded `search("Foo")` identical, defining chunk first). `cargo test --workspace` → 485 + 86 passed.
 
 ## Decision Log
 
@@ -103,6 +105,7 @@ Considered and not built:
 - 2026-12-11: TypeScript/TSX use the JavaScript tags query plus tree-sitter-typescript's own `queries/tags.scm`, vendored verbatim (`chunking/queries/typescript-tags.scm`). That is how upstream tree-sitter-typescript composes its tags (`tree-sitter.json`), and the pack bundles neither, so it stays within "each grammar's tags.scm".
 - 2026-12-11: definition kinds kept: class, constructor, enum, extension, function, interface, macro, method, mixin, module, namespace, object, struct, trait, type, union. Constants, variables, fields, properties, parameters and labels are dropped; a variable binding a function is already `definition.function` in the JS query. Patterns without a kept kind are disabled before matching, and `@doc` is disabled.
 - 2026-12-11: `find_related` excluded its seed with `chunk == seed`; an SDK seed is rebuilt from a `ChunkDict` with no definitions, so the seed check now uses `Chunk::same_source` (identity fields only).
+- 2026-12-11: an extracted name matches the queried symbol exactly or as the last segment of a `.`/`::`-qualified name (Elixir `defmodule MyApp.Router`), mirroring the keyword pattern's namespace prefix.
 
 ## Surprises & Discoveries
 
