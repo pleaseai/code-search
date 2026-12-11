@@ -56,6 +56,7 @@ Considered and not built:
   Validation: `compare --fail-on-regression` passes, overall and symbol NDCG@10 are at least the baseline (SC-1), and the Decision Log holds per-category and per-language deltas plus index time and size ratios with time at most 2× (SC-2, SC-4); the baseline file is re-recorded only after this passes.
   Method: release-build runs, baseline and candidate back to back
   STOP: NDCG@10 stays below baseline after extraction defects are fixed, or index time exceeds 2×; report per-language deltas before retuning any multiplier.
+  Outcome: the STOP fired. `--fail-on-regression` failed by 0.000046 overall (0.857166 vs 0.857212); symbol rose to 0.9533. The user accepted the deficit (Decision Log, Option A), and the baseline was re-recorded on that decision, not on a passing gate.
 - [x] T007 Add symbol-level candidates as an opt-in chunking mode with a `symbols` variant (file: crates/csp/src/chunking/core.rs) (depends on T002)
   Validation: with the mode on, each definition of at most 80 lines becomes one candidate with its leading doc comment and larger ones chunk as today; with it off, chunk output is byte-identical to the default.
   Method: `cargo test -p code-search-please chunking` plus a one-repo `--variant symbols` smoke run

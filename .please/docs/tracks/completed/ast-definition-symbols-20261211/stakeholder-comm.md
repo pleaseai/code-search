@@ -6,7 +6,7 @@ Hello. The change requested in #131 is ready for review.
 
 **How it was solved**: csp now reads definitions from the same syntax tree it already builds when it splits files into chunks. Languages that csp cannot parse this way keep the old behaviour. Search output (CLI, MCP and SDK) looks exactly as before.
 
-**What to expect**: symbol searches rank the defining code slightly better than before. Overall search quality on the benchmark is effectively unchanged (0.8572 either way at four decimals). Your existing index cache rebuilds once the first time you search after upgrading.
+**What to expect**: symbol searches rank the defining code slightly better than before. Overall search quality on the benchmark is effectively unchanged (0.8572 either way at four decimals). Your automatic index cache rebuilds once the first time you search after upgrading. An index you saved yourself with `csp index --out` must be rebuilt with that command before `--index` can load it again.
 
 **Release status**: PR #265 is in review. The change ships in the next release after it is merged.
 

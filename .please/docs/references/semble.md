@@ -104,8 +104,13 @@ The full ranking in `ranking::{boosting,penalties}` is now **wired** into `searc
 
 ### 4.1 `types.rs` — domain model & two serde shapes
 
-- `Chunk { content, file_path, start_line: u32, end_line: u32, language: Option<String> }`
-  derives `PartialEq, Eq` (no `Hash` — score maps key by **index**, not by `Chunk`; see §4.10).
+- `Chunk { content, file_path, start_line: u32, end_line: u32, language: Option<String>,
+  definitions: Option<Vec<Definition>> }` derives `PartialEq, Eq` (no `Hash` — score maps key
+  by **index**, not by `Chunk`; see §4.10). `definitions` is csp-only (#131, ADR-0009): `None`
+  when the chunk's definitions were not extracted (keyword-pattern fallback), `Some([])` when it
+  was parsed and defines nothing, `Some([..])` otherwise; `Definition { name, kind, line }`. It is
+  not part of `ChunkDict`, so equality that should ignore it (an SDK seed rebuilt from a dict)
+  uses `Chunk::same_source`.
 - `ContentType { Code, Docs, Config }` and `CallType { Search, FindRelated }` are serde enums;
   `ContentType::as_str()` yields the wire value (`"code"`…).
 - **Two distinct dict representations** (the single most important port-time structural choice):

@@ -37,6 +37,7 @@ This track is Phase 1 of Epic #129 (issue #131). It records each chunk's definit
 ## Success Criteria
 
 - [ ] SC-1: the AST definition boost scores at least the regex boost's NDCG@10 on the benchmark, both overall (baseline 0.8572) and for the symbol query category (baseline 0.9499), or the re-recorded baseline values when the baseline is re-recorded (see Assumptions); per-category and per-language deltas are reported (issue #131)
+  - Outcome (accepted exception): symbol 0.9533 vs 0.9499, but overall 0.857166 vs 0.857212 (−0.000046, deterministic). The user accepted the overall deficit; see the plan's Decision Log and ADR-0009.
 - [ ] SC-2: total index time on the benchmark corpus is at most 2× the baseline (Epic #129, confirmed for this track)
 - [ ] SC-3: symbol-level candidates are measured and either adopted with an NDCG@10 gain and no increase in mean result tokens, or rejected with the numbers recorded (issue #131)
 - [ ] SC-4: the index-time increase is reported (issue #131)

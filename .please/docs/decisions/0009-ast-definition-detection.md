@@ -16,12 +16,14 @@ failure modes:
 
 - **False positives**: `class Foo` inside a string literal or comment counts as a definition.
 - **False negatives**: definitions without a listed keyword never count, for example
-  `const fetchUser = async () => …` in JavaScript/TypeScript or `fun <T> withTimeout` in
-  Kotlin.
+  `const fetchUser = async () => …` in JavaScript/TypeScript, and neither do forms where
+  something sits between the keyword and the name, such as Kotlin's generic
+  `fun <T> withTimeout`.
 
-csp already parses every supported file with tree-sitter to find chunk boundaries, and the
-language pack bundles each grammar's `tags.scm` query, which captures definitions as
-`@definition.<kind>` / `@name`.
+csp already parses a file with tree-sitter to find chunk boundaries whenever a usable grammar
+is available, and the language pack bundles a `tags.scm` query for many of those grammars,
+which captures definitions as `@definition.<kind>` / `@name`. Languages without a usable
+grammar or query keep the keyword pattern.
 
 ## Decision
 
@@ -35,8 +37,9 @@ language pack bundles each grammar's `tags.scm` query, which captures definition
    - csp appends small supplement queries (`chunking/queries/csp-<lang>.scm`) for definition
      forms the keyword pattern recognises but the bundled query misses: TypeScript
      `type`/`enum`/`namespace`, Java `enum`/`record`/`@interface`, Scala abstract `def`, C#
-     `struct`/`enum`/`record`/`namespace`, C++ `namespace`. Extraction should never know less
-     than the fallback it replaces.
+     `struct`/`enum`/`record`/`namespace`, C++ `namespace`. For code that parses cleanly,
+     extraction should never know less than the fallback it replaces; definitions inside a
+     parse error are the known exception (see Consequences).
 2. **Three states per chunk.** Not extracted (no tags query for the language, a query that
    fails to compile, or line-fallback chunking) → `None`, and the ranking uses upstream's
    keyword regex exactly as before. Parsed with no definitions → `Some([])`, no definition
