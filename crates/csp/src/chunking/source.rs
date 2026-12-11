@@ -51,7 +51,7 @@ pub fn chunk_source_detailed(
     }
 
     let mut boundaries: Option<Vec<ChunkBoundary>> = None;
-    let mut definitions = None;
+    let mut definitions = Vec::new();
     let mut missing_grammar = None;
     if let Some(lang) = language {
         if is_supported_language(lang) {
@@ -81,9 +81,9 @@ fn to_chunks(
     file_path: &str,
     language: Option<&str>,
     boundaries: Vec<ChunkBoundary>,
-    definitions: Option<Vec<Vec<Definition>>>,
+    definitions: Vec<Option<Vec<Definition>>>,
 ) -> Vec<Chunk> {
-    let mut definitions = definitions.map(Vec::into_iter);
+    let mut definitions = definitions.into_iter();
     // Resolve 1-indexed line numbers in a single forward pass over the source's
     // characters (boundaries are sorted by start offset).
     let chars: Vec<char> = source.chars().collect();
@@ -108,7 +108,7 @@ fn to_chunks(
             start_line,
             end_line,
             language: language.map(str::to_string),
-            definitions: definitions.as_mut().map(|d| d.next().unwrap_or_default()),
+            definitions: definitions.next().flatten(),
         });
     }
 
