@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import process from 'node:process'
 import { request, result } from '@githubnext/projections-sdk/extractor'
-import { identifiers, lineOf, modulePath, parseItems, squash } from '../lib/rust-source.mjs'
+import { identifiers, lineOf, matchBracket, modulePath, parseItems, squash } from '../lib/rust-source.mjs'
 
 const inputs = request.inputs ?? {}
 const entryFile = inputs.entryFile ?? 'crates/csp/src/search.rs'
@@ -51,14 +51,38 @@ function addEdge(from, to) {
   edges.set(`${from}->${to}`, { from, to })
 }
 
+function* knownCalls(text) {
+  for (const m of text.matchAll(/(?<=^|[^.:\w]|\w::)(\w+)(?=\s*\()/g)) {
+    if (fns.has(m[1]) && m[1] !== entryFn) {
+      yield m
+    }
+  }
+}
+
 function calledKnown(text) {
   const hits = []
-  for (const m of text.matchAll(/(?<=^|[^.:\w]|\w::)(\w+)(?=\s*\()/g)) {
-    if (fns.has(m[1]) && m[1] !== entryFn && !hits.includes(m[1])) {
+  for (const m of knownCalls(text)) {
+    if (!hits.includes(m[1])) {
       hits.push(m[1])
     }
   }
   return hits
+}
+
+function knownCallArgSpans(text) {
+  const spans = []
+  for (const m of knownCalls(text)) {
+    const open = text.indexOf('(', m.index + m[1].length)
+    let close
+    try {
+      close = matchBracket(text, open)
+    }
+    catch {
+      close = text.length
+    }
+    spans.push([open, close])
+  }
+  return spans
 }
 
 const bodyLine = lineOf(readFileSync(join(request.root, entryFile), 'utf8'), entry.bodyOffset)
@@ -203,11 +227,10 @@ for (const seg of segments) {
   const writes = new Set()
   const bound = closureBound(text)
   const plain = withoutClosureParams(text)
-  const hasCall = calledKnown(text).length > 0
+  const argSpans = knownCallArgSpans(plain)
   for (const m of plain.matchAll(mutators)) {
-    const before = plain.slice(0, m.index)
-    const inArgs = (before.match(/\(/g)?.length ?? 0) > (before.match(/\)/g)?.length ?? 0)
-    if (!bound.has(m[1]) && !(hasCall && inArgs)) {
+    const inArgs = argSpans.some(([open, close]) => m.index > open && m.index < close)
+    if (!bound.has(m[1]) && !inArgs) {
       writes.add(m[1])
     }
   }
