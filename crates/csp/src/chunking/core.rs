@@ -258,16 +258,13 @@ fn compile_tags_source(language: &str, source: &str, grammar: &Language) -> Opti
 
 /// Each byte-offset boundary's definitions: every match of `tags` whose
 /// `@name` starts inside the boundary, once per name node, ordered by line
-/// then name. A boundary that overlaps a parse error (an `ERROR` or `MISSING`
-/// node) is `None`: tree-sitter may have swallowed a definition there (a C++
-/// `struct` after an unexpanded macro line), so the chunk keeps the keyword
-/// fallback instead of claiming it defines nothing.
+/// then name.
 fn extract_definitions(
     tags: &TagsQuery,
     tree: &Tree,
     text: &str,
     byte_boundaries: &[ChunkBoundary],
-) -> Vec<Option<Vec<Definition>>> {
+) -> Vec<Vec<Definition>> {
     let mut per_chunk: Vec<Vec<Definition>> = vec![Vec::new(); byte_boundaries.len()];
     let mut seen: HashSet<usize> = HashSet::new();
     let mut cursor = QueryCursor::new();
@@ -307,34 +304,7 @@ fn extract_definitions(
     for definitions in &mut per_chunk {
         definitions.sort_by(|a, b| a.line.cmp(&b.line).then_with(|| a.name.cmp(&b.name)));
     }
-    let mut errors = Vec::new();
-    if tree.root_node().has_error() {
-        collect_parse_errors(tree.root_node(), &mut errors);
-    }
     per_chunk
-        .into_iter()
-        .zip(byte_boundaries)
-        .map(|(definitions, b)| {
-            let damaged = errors
-                .iter()
-                .any(|&(start, end)| start < b.end && end.max(start + 1) > b.start);
-            (!damaged).then_some(definitions)
-        })
-        .collect()
-}
-
-/// The byte ranges of every `ERROR` and `MISSING` node under `node`.
-fn collect_parse_errors(node: tree_sitter::Node, out: &mut Vec<(usize, usize)>) {
-    if node.is_error() || node.is_missing() {
-        out.push((node.start_byte(), node.end_byte()));
-        return;
-    }
-    let mut cursor = node.walk();
-    for child in node.children(&mut cursor) {
-        if child.has_error() {
-            collect_parse_errors(child, out);
-        }
-    }
 }
 
 /// A half-open `[start, end)` boundary in character offsets.
@@ -591,10 +561,9 @@ pub fn try_chunk(
 pub struct AstChunks {
     /// Character-offset boundaries, as [`try_chunk`] returns them.
     pub boundaries: Vec<ChunkBoundary>,
-    /// One entry per boundary: its definitions, or `None` when they were not
-    /// extracted (the language has no usable tags query, or the boundary
-    /// overlaps a parse error).
-    pub definitions: Vec<Option<Vec<Definition>>>,
+    /// One list per boundary, or `None` when the language has no usable tags
+    /// query (the definitions were not extracted).
+    pub definitions: Option<Vec<Vec<Definition>>>,
 }
 
 /// [`try_chunk`], also extracting each chunk's definitions from the same parse
@@ -630,7 +599,7 @@ fn chunk_tree_with(
     if text.trim().is_empty() {
         return Ok(AstChunks {
             boundaries: Vec::new(),
-            definitions: Vec::new(),
+            definitions: None,
         });
     }
     let grammar = grammar_for(language).ok_or(AstFailure::NoGrammar)?;
@@ -651,8 +620,8 @@ fn chunk_tree_with(
         byte_boundaries = super::symbols::symbol_boundaries(tags, &tree, text, &byte_boundaries);
     }
     let definitions = match (&grammar.tags, extract) {
-        (Some(tags), true) => extract_definitions(tags, &tree, text, &byte_boundaries),
-        _ => vec![None; byte_boundaries.len()],
+        (Some(tags), true) => Some(extract_definitions(tags, &tree, text, &byte_boundaries)),
+        _ => None,
     };
     let boundaries = byte_boundaries
         .iter()
@@ -1010,10 +979,13 @@ mod tests {
 
     fn defs_of(src: &str, language: &str, desired: usize) -> Vec<Option<Vec<(String, String)>>> {
         let ast = try_chunk_with_definitions(src, language, desired).expect("AST chunked");
-        ast.definitions
-            .into_iter()
-            .map(|d| d.map(|d| d.into_iter().map(|d| (d.kind, d.name)).collect()))
-            .collect()
+        match ast.definitions {
+            None => vec![None; ast.boundaries.len()],
+            Some(per_chunk) => per_chunk
+                .into_iter()
+                .map(|d| Some(d.into_iter().map(|d| (d.kind, d.name)).collect()))
+                .collect(),
+        }
     }
 
     fn pair(kind: &str, name: &str) -> (String, String) {
@@ -1109,37 +1081,6 @@ mod tests {
 
     #[test]
     #[ignore = "downloads tree-sitter grammars from GitHub releases"]
-    fn chunk_overlapping_a_parse_error_is_not_extracted() {
-        // An unexpanded macro line makes tree-sitter-cpp wrap the struct in
-        // an ERROR node, so the tags query cannot see `adl_serializer`: that
-        // chunk must keep the keyword fallback rather than claim no
-        // definitions. A clean chunk in the same file is still extracted.
-        let src = "int clean_one(int a) { return a + 1; }\n\n\
-                   JSON_NAMESPACE_BEGIN\n\n\
-                   template<typename T, typename>\nstruct adl_serializer\n{\n    \
-                   static void to_json(T& j) { j = 1; }\n};\n";
-        let ast = try_chunk_with_definitions(src, "cpp", 60).expect("AST chunked");
-        let text_of = |b: &ChunkBoundary| src[b.start..b.end].to_string();
-        let damaged = ast
-            .boundaries
-            .iter()
-            .position(|b| text_of(b).contains("struct adl_serializer"))
-            .expect("a chunk holds the struct");
-        assert_eq!(ast.definitions[damaged], None, "{:?}", ast.boundaries);
-        let clean = ast
-            .boundaries
-            .iter()
-            .position(|b| text_of(b).contains("clean_one"))
-            .expect("a chunk holds clean_one");
-        assert_ne!(clean, damaged);
-        let defs = ast.definitions[clean]
-            .as_ref()
-            .expect("clean chunk extracted");
-        assert!(defs.iter().any(|d| d.name == "clean_one"), "{defs:?}");
-    }
-
-    #[test]
-    #[ignore = "downloads tree-sitter grammars from GitHub releases"]
     fn class_spanning_chunks_belongs_to_the_chunk_with_its_name() {
         let methods: String = (0..12)
             .map(|i| format!("    def method_{i}(self):\n        return {i} + {i} + {i}\n\n"))
@@ -1151,15 +1092,11 @@ mod tests {
             "expected a split: {:?}",
             ast.boundaries
         );
-        let per_chunk = ast.definitions;
-        assert!(
-            per_chunk.iter().all(Option::is_some),
-            "python has a tags query"
-        );
+        let per_chunk = ast.definitions.expect("python has a tags query");
         let holding_foo: Vec<usize> = per_chunk
             .iter()
             .enumerate()
-            .filter(|(_, d)| d.iter().flatten().any(|d| d.name == "Foo"))
+            .filter(|(_, d)| d.iter().any(|d| d.name == "Foo"))
             .map(|(i, _)| i)
             .collect();
         assert_eq!(holding_foo, vec![0]);
@@ -1170,7 +1107,7 @@ mod tests {
             let holders: Vec<usize> = per_chunk
                 .iter()
                 .enumerate()
-                .filter(|(_, d)| d.iter().flatten().any(|d| d.name == name))
+                .filter(|(_, d)| d.iter().any(|d| d.name == name))
                 .map(|(i, _)| i)
                 .collect();
             assert_eq!(holders.len(), 1, "{name}: {holders:?}");
@@ -1190,9 +1127,9 @@ mod tests {
         // from a parsed chunk with no definitions.
         let ast = try_chunk_with_definitions("foo() { echo 1; }\n", "bash", 1500).unwrap();
         assert!(!ast.boundaries.is_empty());
-        assert_eq!(ast.definitions, vec![None; ast.boundaries.len()]);
+        assert_eq!(ast.definitions, None);
         let ast = try_chunk_with_definitions("x = 1\n", "python", 1500).unwrap();
-        assert_eq!(ast.definitions, vec![Some(vec![])]);
+        assert_eq!(ast.definitions, Some(vec![vec![]]));
         // `try_chunk` itself never runs the query.
         assert_eq!(
             try_chunk("x = 1\n", "python", 1500).unwrap(),
@@ -1283,10 +1220,10 @@ mod tests {
         assert!(!pieces
             .iter()
             .any(|p| p.starts_with("class Big") && p.contains("def small")));
+        let per_chunk = ast.definitions.unwrap();
         let add = pieces.iter().position(|p| p.contains("def add")).unwrap();
-        let defs = ast.definitions[add].as_ref().expect("extracted");
-        assert_eq!(defs.len(), 1);
-        assert_eq!(defs[0].name, "add");
+        assert_eq!(per_chunk[add].len(), 1);
+        assert_eq!(per_chunk[add][0].name, "add");
         // Candidates never overlap and stay in source order.
         for pair in ast.boundaries.windows(2) {
             assert!(pair[0].end <= pair[1].start, "{pair:?}");
