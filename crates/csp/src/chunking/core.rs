@@ -583,19 +583,6 @@ fn chunk_tree(
     desired_length: usize,
     extract: bool,
 ) -> Result<AstChunks, AstFailure> {
-    let symbols = super::symbols::symbol_candidates_enabled();
-    chunk_tree_with(text, language, desired_length, extract, symbols)
-}
-
-/// [`chunk_tree`] with the symbol-candidate mode passed explicitly (tests
-/// use it without touching the process-wide switch).
-fn chunk_tree_with(
-    text: &str,
-    language: &str,
-    desired_length: usize,
-    extract: bool,
-    symbols: bool,
-) -> Result<AstChunks, AstFailure> {
     if text.trim().is_empty() {
         return Ok(AstChunks {
             boundaries: Vec::new(),
@@ -615,10 +602,7 @@ fn chunk_tree_with(
             .parse(text.as_bytes(), None)
             .ok_or(AstFailure::Parse)?
     };
-    let mut byte_boundaries = merge_node(&TsNode(tree.root_node()), desired_length);
-    if let (Some(tags), true) = (&grammar.tags, symbols) {
-        byte_boundaries = super::symbols::symbol_boundaries(tags, &tree, text, &byte_boundaries);
-    }
+    let byte_boundaries = merge_node(&TsNode(tree.root_node()), desired_length);
     let definitions = match (&grammar.tags, extract) {
         (Some(tags), true) => Some(extract_definitions(tags, &tree, text, &byte_boundaries)),
         _ => None,
@@ -1184,61 +1168,5 @@ mod tests {
             }
         }
         assert_eq!(found, vec!["first", "second"]);
-    }
-
-    // --- symbol-level candidates (#131, experimental) ---
-
-    fn texts(src: &str, ast: &AstChunks) -> Vec<String> {
-        let chars: Vec<char> = src.chars().collect();
-        ast.boundaries
-            .iter()
-            .map(|b| chars[b.start..b.end].iter().collect())
-            .collect()
-    }
-
-    #[test]
-    #[ignore = "downloads tree-sitter grammars from GitHub releases"]
-    fn symbol_mode_makes_each_short_definition_one_candidate() {
-        let long_body: String = (0..90).map(|i| format!("        x{i} = {i}\n")).collect();
-        let src = format!(
-            "import os\n\n# Adds numbers.\n# Twice.\ndef add(a, b):\n    return a + b\n\n\
-             class Big:\n    def huge(self):\n{long_body}\n    # Short one.\n    def small(self):\n        return 1\n"
-        );
-        let ast = chunk_tree_with(&src, "python", 750, true, true).unwrap();
-        let pieces = texts(&src, &ast);
-        assert!(
-            pieces.contains(
-                &"# Adds numbers.\n# Twice.\ndef add(a, b):\n    return a + b".to_string()
-            ),
-            "{pieces:#?}"
-        );
-        assert!(
-            pieces.contains(&"# Short one.\n    def small(self):\n        return 1".to_string()),
-            "{pieces:#?}"
-        );
-        // `Big` (and `huge`) exceed 80 lines: no candidate spans them.
-        assert!(!pieces
-            .iter()
-            .any(|p| p.starts_with("class Big") && p.contains("def small")));
-        let per_chunk = ast.definitions.unwrap();
-        let add = pieces.iter().position(|p| p.contains("def add")).unwrap();
-        assert_eq!(per_chunk[add].len(), 1);
-        assert_eq!(per_chunk[add][0].name, "add");
-        // Candidates never overlap and stay in source order.
-        for pair in ast.boundaries.windows(2) {
-            assert!(pair[0].end <= pair[1].start, "{pair:?}");
-        }
-    }
-
-    #[test]
-    #[ignore = "downloads tree-sitter grammars from GitHub releases"]
-    fn symbol_mode_off_is_byte_identical_to_the_default() {
-        let src = "# c\ndef a():\n    return 1\n\nclass B:\n    def m(self):\n        return 2\n";
-        for language in ["python", "rust", "typescript"] {
-            let off = chunk_tree_with(src, language, 20, true, false).unwrap();
-            assert_eq!(off, try_chunk_with_definitions(src, language, 20).unwrap());
-            assert_eq!(off.boundaries, try_chunk(src, language, 20).unwrap());
-        }
-        assert!(!crate::chunking::symbols::symbol_candidates_enabled());
     }
 }

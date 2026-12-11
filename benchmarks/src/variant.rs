@@ -8,15 +8,13 @@
 //! semble's `baselines/ablations.py` modes, plus `bm25`, which swaps the
 //! Shimmer sparse leg for csp's offline BM25 fallback (#142), and `regex-defs`,
 //! which drops the extracted definitions so the definition boosts use the
-//! upstream keyword pattern for every chunk (#131), and `symbols`, which indexes
-//! with csp's experimental symbol-level candidates (#131). A variant with
+//! upstream keyword pattern for every chunk (#131). A variant with
 //! its own retriever implements [`Variant`] and registers in [`resolve`];
 //! nothing else in the harness changes.
 
 use std::path::Path;
 
 use anyhow::{bail, Result};
-use csp::chunking::symbols::set_symbol_candidates;
 use csp::indexing::index::{CspIndex, LoadOptions, QueryOptions};
 use csp::indexing::lexical::Retriever;
 use csp::search::{search, SearchOptions, SearchResult};
@@ -57,8 +55,6 @@ pub struct CspVariant {
     /// Drop the extracted definitions after indexing, so every chunk falls
     /// back to the keyword pattern: the ranking before #131.
     regex_defs: bool,
-    /// Chunk with symbol-level candidates (`csp::chunking::symbols`).
-    symbols: bool,
 }
 
 impl Variant for CspVariant {
@@ -76,7 +72,7 @@ impl Variant for CspVariant {
             Some(a) => format!("{a} (fixed)"),
         };
         format!(
-            "csp hybrid search, sparse = {}, alpha = {alpha}, rerank = {}, definitions = {}, chunks = {}",
+            "csp hybrid search, sparse = {}, alpha = {alpha}, rerank = {}, definitions = {}",
             if self.bm25 {
                 "BM25 fallback"
             } else {
@@ -87,23 +83,16 @@ impl Variant for CspVariant {
                 "keyword pattern"
             } else {
                 "extracted"
-            },
-            if self.symbols {
-                "symbol-level candidates"
-            } else {
-                "default"
             }
         )
     }
 
     fn build(&self, dir: &Path, options: &LoadOptions) -> Result<Box<dyn Searcher>> {
-        set_symbol_candidates(self.symbols);
         let built = if self.bm25 {
             CspIndex::from_path_with_retriever(dir, options, None, Retriever::Bm25)
         } else {
             CspIndex::from_path(dir, options)
         };
-        set_symbol_candidates(false);
         let mut index = built.map_err(anyhow::Error::msg)?;
         if self.regex_defs {
             for chunk in &mut index.chunks {
@@ -184,7 +173,6 @@ fn csp_variant(name: &str, alpha: Option<f64>, rerank: bool) -> Box<dyn Variant>
         rerank,
         bm25: false,
         regex_defs: false,
-        symbols: false,
     })
 }
 
@@ -203,7 +191,6 @@ pub fn builtin() -> Vec<Box<dyn Variant>> {
             rerank: true,
             bm25: true,
             regex_defs: false,
-            symbols: false,
         }),
         Box::new(CspVariant {
             name: "regex-defs".to_string(),
@@ -211,15 +198,6 @@ pub fn builtin() -> Vec<Box<dyn Variant>> {
             rerank: true,
             bm25: false,
             regex_defs: true,
-            symbols: false,
-        }),
-        Box::new(CspVariant {
-            name: "symbols".to_string(),
-            alpha: None,
-            rerank: true,
-            bm25: false,
-            regex_defs: false,
-            symbols: true,
         }),
     ]
 }
@@ -254,7 +232,6 @@ mod tests {
     fn resolves_builtins_and_alpha_overrides() {
         assert_eq!(resolve("default").unwrap().name(), "default");
         assert_eq!(resolve("regex-defs").unwrap().name(), "regex-defs");
-        assert_eq!(resolve("symbols").unwrap().name(), "symbols");
         assert_eq!(resolve("alpha=0.7").unwrap().name(), "alpha=0.7");
         assert!(resolve("alpha=1.5").is_err());
         assert!(resolve("alpha=x").is_err());
