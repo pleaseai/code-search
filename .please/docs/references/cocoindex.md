@@ -36,32 +36,34 @@ Two layers, easy to conflate:
 
 | Aspect | **CocoIndex Code** | **csp / semble** |
 |---|---|---|
-| Retrieval signal | **Dense-only** semantic vectors (no BM25) | **Hybrid** dense + BM25, fused via RRF (`k=60`) |
-| Embeddings | **Real** models: `Snowflake/snowflake-arctic-embed-xs` local (SentenceTransformers), or 100+ cloud providers via LiteLLM | Model2Vec static embeddings (`potion-code-16M`); the Rust port loads `model2vec-rs::StaticModel` with a deterministic **stub** fallback on load failure, the TS port is still a stub |
-| Chunking | tree-sitter AST via `SplitRecursively` (`chunk_size=1000`, `chunk_overlap=300` in the canonical example) | tree-sitter AST, **no overlap**, target 1500 chars, `_MIN_CHUNK_SIZE=50`, line-fallback |
+| Retrieval signal | **Dense-only** semantic vectors (no BM25) | **Hybrid** dense + learned sparse (Shimmer; BM25 only as the offline fallback, ADR-0006), fused via RRF (`k=60`) |
+| Embeddings | **Real** models: `Snowflake/snowflake-arctic-embed-xs` local (SentenceTransformers), or 100+ cloud providers via LiteLLM | Model2Vec static embeddings (`blink-code-16M-int8`, `DEFAULT_MODEL_NAME` in `indexing/dense.rs`), loaded through `model2vec-rs::StaticModel` with a deterministic **stub** fallback on load failure |
+| Chunking | tree-sitter AST via `SplitRecursively` (`chunk_size=1000`, `chunk_overlap=300` in the canonical example) | tree-sitter AST, **no overlap**, target 750 chars (`DESIRED_CHUNK_LENGTH_CHARS`, matching upstream `chunking/chunking.py`), `_MIN_CHUNK_SIZE=50`, line-fallback |
 | Indexing model | **Incremental delta** — diff vs. prior AST, re-embed only changed chunks, "80–90% cache hit"; optional **daemon** keeps index warm | Content-hash cache at `~/.csp/index/` (ADR-0002); rebuild on change, no long-running daemon |
 | Storage | **SQLite** (`cocoindex.db` + `target_sqlite.db`) under `<project>/.cocoindex_code/` | JSON/serde index files under global `~/.csp/index/` |
 | Ranking | Dense cosine kNN; no documented code-specific reranking | RRF → multi-chunk file boost → query-type boost → path penalties + file-saturation decay |
-| Symbol / lexical queries | Weak by construction (dense-only — exact identifier match relies on the embedding) | **Adaptive alpha** (`0.3` symbol / `0.5` NL) + identifier-aware BM25 tokenization explicitly handle symbol lookup |
-| Embedding benchmark[^bench] | `arctic-embed-xs`: 22M params, 384-dim — **50.15** MTEB *general-text* Retrieval (no public CoIR/code score) | `potion-code-16M`: 16M, 256-dim — **37.05** CoIR (code) avg NDCG@10; teacher `CodeRankEmbed` (137M) = 59.14 |
-| Tech stack | Rust engine, Python wrapper (~98% Python repo); `pipx install`, binary `ccc` | TS/Bun (`@pleaseai/csp`, binary `csp`) + Rust port (`crates/csp`, ADR-0003) |
+| Symbol / lexical queries | Weak by construction (dense-only — exact identifier match relies on the embedding) | **Adaptive alpha** (`0.3` symbol / `0.5` NL) leans symbol queries toward the sparse leg (Shimmer, or BM25 with identifier-aware tokenization offline), which handles exact-identifier lookup |
+| Embedding benchmark[^bench] | `arctic-embed-xs`: 22M params, 384-dim — **50.15** MTEB *general-text* Retrieval (no public CoIR/code score) | `blink-code-16M` (float32; csp ships the int8 build): 16M, 256-dim — **46.82** CoIR (code) mean nDCG@10 |
+| Tech stack | Rust engine, Python wrapper (~98% Python repo); `pipx install`, binary `ccc` | Rust (`crates/csp`, ADR-0003), shipped as a standalone binary (Homebrew + the `bunx @pleaseai/csp` npm launcher) plus the napi SDK `@pleaseai/csp-sdk` |
 | Deployment tiers | local / shared **daemon** / VPC enterprise (branch overlays, cross-repo, SSO) | single local tool; no daemon/enterprise tier |
 | License | Apache-2.0 | MIT |
 
 **One-line takeaway**: CocoIndex Code bets on *real embeddings + incremental delta indexing + a
 daemon*; csp/semble bet on *hybrid dense+sparse + code-specific reranking on a zero-dependency CPU
 stack*. The dense-only choice makes CocoIndex weaker on exact-symbol queries but lets it lean on
-stronger embedding models; csp's BM25 leg + adaptive alpha is precisely the hedge against that.
+stronger embedding models; csp's sparse leg (Shimmer, BM25 offline) + adaptive alpha is precisely the hedge against that.
 
 [^bench]: **Not a head-to-head — the two numbers are from different benchmarks.** `arctic-embed-xs`'s
     50.15 is **MTEB general-text Retrieval** (English prose), *not* code; arctic-embed is not a
     code-trained model and has no public CoIR score, so 50.15 must **not** be read as "code-search
-    quality." `potion-code-16M`'s 37.05 is **CoIR** (code-specific, NDCG@10 avg over CosQA /
-    CodeFeedback ST/MT). The genuinely load-bearing figure for csp: the model2vec card itself
-    reports **potion-code-16M + BM25 hybrid = 40.41** (vs. 37.05 dense-only, **+3.36**) — the model's
-    own authors measure that adding sparse retrieval beats static-dense alone, which directly
-    validates csp/semble's hybrid + adaptive-alpha design over CocoIndex's dense-only path.
-    Sources: [potion-code-16M card](https://huggingface.co/minishlab/potion-code-16M),
+    quality." `blink-code-16M`'s 46.82 is **CoIR** (code-specific, nDCG@10 mean over its 10
+    tasks, mteb 2.27.1); the card reports the float32 model and says the int8 build csp ships "scores
+    almost the same". The genuinely load-bearing figure for csp: the card itself reports
+    **blink-code-16M + BM25 hybrid = 49.36** CoIR (vs. 46.82 dense-only, **+2.54**) — the model's own
+    authors measure that adding sparse retrieval beats static-dense alone, which directly validates
+    csp/semble's hybrid + adaptive-alpha design over CocoIndex's dense-only path. (csp's default
+    sparse leg is now Shimmer; the card's BM25 hybrid matches csp's offline fallback.)
+    Sources: [blink-code-16M-int8 card](https://huggingface.co/minishlab/blink-code-16M-int8),
     [Snowflake-Labs/arctic-embed](https://github.com/Snowflake-Labs/arctic-embed),
     [CoIR benchmark (ACL 2025)](https://github.com/coir-team/coir).
 
@@ -112,7 +114,7 @@ Not endorsements — open questions surfaced by the comparison:
 5. **Branch overlays** (treat a PR/branch as a delta on a shared main index). Enterprise-tier idea,
    but the "index once, overlay per branch" model could inform csp's global `~/.csp/index/` layout.
 
-Where csp should **not** follow: dropping BM25. The dense-only path is CocoIndex's biggest
+Where csp should **not** follow: dropping the sparse leg (Shimmer, BM25 offline). The dense-only path is CocoIndex's biggest
 weakness for symbol/identifier queries, and csp's hybrid + adaptive-alpha design is the explicit
 counter-position (see [CLAUDE.md](../../../CLAUDE.md) "Conventions to preserve from semble").
 
