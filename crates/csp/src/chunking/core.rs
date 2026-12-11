@@ -72,14 +72,27 @@ const DEFINITION_KINDS: [&str; 16] = [
 /// JavaScript one; the language pack bundles neither for TypeScript.
 const TYPESCRIPT_TAGS: &str = include_str!("queries/typescript-tags.scm");
 
+/// csp's supplements (#131): definition forms the keyword pattern recognises
+/// (`type`, `enum`, `record`, `namespace`, an abstract `def`, ...) that the
+/// grammar's bundled tags query misses, so extraction never knows less than
+/// the fallback it replaces. Keyed by grammar name; appended to its query.
+const SUPPLEMENTS: [(&str, &str); 6] = [
+    ("typescript", include_str!("queries/csp-typescript.scm")),
+    ("tsx", include_str!("queries/csp-typescript.scm")),
+    ("java", include_str!("queries/csp-java.scm")),
+    ("scala", include_str!("queries/csp-scala.scm")),
+    ("csharp", include_str!("queries/csp-csharp.scm")),
+    ("cpp", include_str!("queries/csp-cpp.scm")),
+];
+
 /// A compiled tags query reduced to what definition extraction reads.
-struct TagsQuery {
-    query: Query,
+pub(super) struct TagsQuery {
+    pub(super) query: Query,
     /// Capture index of `@name`.
     name: u32,
     /// Per capture index, the definition kind when it is a
     /// `@definition.<kind>` capture for one of [`DEFINITION_KINDS`].
-    kinds: Vec<Option<&'static str>>,
+    pub(super) kinds: Vec<Option<&'static str>>,
 }
 
 /// Grammars resolved so far, keyed by the requested language name.
@@ -173,13 +186,20 @@ fn resolve_language(language: &str) -> Option<Language> {
 /// TypeScript and TSX the JavaScript query plus [`TYPESCRIPT_TAGS`], as
 /// tree-sitter-typescript composes them.
 fn tags_query_source(language: &str, grammar_name: &str) -> Option<Cow<'static, str>> {
-    if matches!(language, "typescript" | "tsx") || matches!(grammar_name, "typescript" | "tsx") {
+    let names = [language, grammar_name];
+    let base: Cow<'static, str> = if names.iter().any(|n| matches!(*n, "typescript" | "tsx")) {
         let javascript = tree_sitter_language_pack::get_tags_query("javascript")?;
-        return Some(Cow::Owned(format!("{javascript}\n{TYPESCRIPT_TAGS}")));
+        Cow::Owned(format!("{javascript}\n{TYPESCRIPT_TAGS}"))
+    } else {
+        Cow::Borrowed(
+            tree_sitter_language_pack::get_tags_query(language)
+                .or_else(|| tree_sitter_language_pack::get_tags_query(grammar_name))?,
+        )
+    };
+    match SUPPLEMENTS.iter().find(|(name, _)| names.contains(name)) {
+        Some((_, extra)) => Some(Cow::Owned(format!("{base}\n{extra}"))),
+        None => Some(base),
     }
-    tree_sitter_language_pack::get_tags_query(language)
-        .or_else(|| tree_sitter_language_pack::get_tags_query(grammar_name))
-        .map(Cow::Borrowed)
 }
 
 /// Compile the tags query for `language`, keeping only the patterns that
@@ -979,6 +999,67 @@ mod tests {
                 ])],
                 "{language}"
             );
+        }
+    }
+
+    #[test]
+    #[ignore = "downloads tree-sitter grammars from GitHub releases"]
+    fn supplements_compile_and_capture_keyword_forms() {
+        // A supplement that failed to compile would silently disable the whole
+        // language's extraction, so each one is checked against real code.
+        type Case<'a> = (&'a str, &'a str, &'a [(&'a str, &'a str)]);
+        let cases: [Case; 6] = [
+            (
+                "typescript",
+                "export type Input<T> = T[]\nenum Color { Red }\nnamespace Api.V1 { }\n",
+                &[
+                    ("type", "Input"),
+                    ("enum", "Color"),
+                    ("namespace", "Api.V1"),
+                ],
+            ),
+            ("tsx", "type Props = { a: number }\n", &[("type", "Props")]),
+            (
+                "java",
+                "enum Mode { A }\nrecord Point(int x) {}\n@interface Marker {}\n",
+                &[
+                    ("enum", "Mode"),
+                    ("class", "Point"),
+                    ("interface", "Marker"),
+                ],
+            ),
+            (
+                "scala",
+                "trait FlatMap[F[_]] {\n  def flatMap[A, B](fa: F[A]): F[B]\n}\n",
+                &[("interface", "FlatMap"), ("function", "flatMap")],
+            ),
+            (
+                "csharp",
+                "namespace Acme.Core;\nstruct P { }\nenum E { A }\nrecord R(int X);\n",
+                &[
+                    ("namespace", "Acme.Core"),
+                    ("struct", "P"),
+                    ("enum", "E"),
+                    ("class", "R"),
+                ],
+            ),
+            (
+                "cpp",
+                "namespace detail { int x; }\n",
+                &[("namespace", "detail")],
+            ),
+        ];
+        for (language, src, expected) in cases {
+            let defs: Vec<(String, String)> = defs_of(src, language, 4000)
+                .into_iter()
+                .flat_map(|d| d.expect("extracted"))
+                .collect();
+            for (kind, name) in expected {
+                assert!(
+                    defs.contains(&pair(kind, name)),
+                    "{language}: missing {kind} {name} in {defs:?}"
+                );
+            }
         }
     }
 
