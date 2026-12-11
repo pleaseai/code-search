@@ -127,3 +127,29 @@ Considered and not built:
 ## Surprises & Discoveries
 
 - Plan named `crates/csp/src/chunking/grammars.rs` for T001; grammar resolution lives in `chunking/core.rs` (the fingerprint module is `indexing/grammars.rs`). The spike was throwaway, so nothing depended on the path.
+
+## Outcomes & Retrospective
+
+### What Was Shipped
+
+- Per-chunk definition extraction from each grammar's `tags.scm` on the existing parse (TypeScript/TSX via the JS query plus tree-sitter-typescript's own; csp supplement queries for the keyword-pattern forms bundled queries miss), three-state per chunk.
+- Definition boosts driven by extracted definitions with the keyword regex as fallback; multipliers unchanged.
+- Definitions persisted outside `ChunkDict` in index schema 6; CLI/MCP/SDK output unchanged.
+- `regex-defs` benchmark variant and per-run index time/size reporting; baselines re-recorded.
+- ADR-0009 and semble.md divergence notes. Symbol-level candidates measured and rejected; the mode was removed.
+
+### What Went Well
+
+- The `regex-defs` variant reproduced the old baseline byte for byte on the new build, so every NDCG delta could be attributed to extraction alone, and per-query diffs against it found two real extraction gaps (TS type aliases, Scala abstract `def`).
+- Deterministic builds made the −0.000046 overall deficit unambiguous, which let the user decide on facts rather than on noise.
+
+### What Could Improve
+
+- Benchmark index-time numbers from the first batch were skewed by running `cargo test` concurrently; benchmark batches need an idle machine, and index time should be measured as a ratio within one batch.
+- The parse-error fallback was implemented and benchmarked before checking how often C++ chunks overlap `ERROR` nodes; a quick count of affected chunks per repo would have predicted the regression.
+- The acceptance item "≥ regex boost overall" left no room for a negligible deterministic deficit; future gates could state a tolerance or a per-category rule up front.
+
+### Tech Debt Created
+
+- Definitions behind tree-sitter parse errors (C++ after unexpanded macros) are invisible; the chunk counts as "parsed, no definitions" (ADR-0009, known limitation).
+- csp-owned supplement queries (`chunking/queries/csp-<lang>.scm`) must be kept compiling against grammar upgrades; the `supplements_compile_and_capture_keyword_forms` test (network-gated) is the guard.

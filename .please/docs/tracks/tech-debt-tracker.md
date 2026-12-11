@@ -7,6 +7,7 @@
 | ID | Source Track | Description | Priority | Created |
 |----|------------|-------------|----------|---------|
 | TD-003 | rust-rewrite-20260618 | MCP server lacks upstream `mcp.serve`'s model pre-warm (`_load_and_prewarm`) and per-source in-flight build dedup (`_IndexCache._tasks`): the session `IndexCache` sits behind one `tokio::sync::Mutex`, so concurrent tool calls serialize. Staleness is covered by fingerprint revalidation (semble#211), not a file watcher | Low | 2026-06-18 |
+| TD-005 | ast-definition-symbols-20261211 | A definition tree-sitter wraps in an `ERROR` node (C++ `struct` after an unexpanded macro line) is invisible to the tags query, so its chunk counts as parsed with no definitions and loses the definition boost. Whole-chunk regex fallback was measured and reverted (ADR-0009) | Low | 2026-12-11 |
 
 ## Resolved
 
