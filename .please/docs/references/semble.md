@@ -143,6 +143,16 @@ Same contract as semble `tokens.py`:
   single-binary ↔ runtime-cache trade-off.
 - `_merge_node_inner` (greedy pack), `_merge_adjacent_chunks`, `chunk_lines` fallback — same
   shape as semble. Byte offsets are converted to char offsets for multibyte safety.
+- **Divergence** (intentional, #259): `chunk_lines` splits with `split_lines_keep_ends`, which
+  breaks on `\n`, `\r\n` and bare `\r` only. Upstream `chunking/core.py` uses
+  `text.splitlines(keepends=True)`, which also breaks on `\v`, `\f`, `\x1c`–`\x1e`, `\x85`,
+  `\u2028` and `\u2029`, so for text with those characters line-fallback chunk boundaries (and
+  with them `start_line`/`end_line`) can differ. Both sides number lines by counting `\n`. csp
+  keeps those characters inside the line so a line-fallback chunk starts and ends on a line that
+  editors, `grep -n` and git count; upstream can cut a chunk at a `\f` in the middle of such a
+  line (a form feed is a page break in GNU C or Emacs Lisp, not a new line). A bare `\r` is the
+  exception: both sides split on it, although `grep -n` and git don't count it as a line break,
+  and since numbering counts only `\n` the chunks on either side of it can share a line number.
 
 **`source.rs`** (`chunk_source`):
 - `DESIRED_CHUNK_LENGTH_CHARS = 750` (matches upstream `_DESIRED_CHUNK_LENGTH_CHARS`).
@@ -439,11 +449,14 @@ Ported faithfully (`LazyLock<Regex>` for the static patterns, `RefCell<HashMap>`
   is code points (upstream `len()`), including the `max_snippet_lines`-capped count
   `len("\n".join(content.splitlines()[:n]))`. An index from an earlier dev build holds UTF-16
   sizes until rebuilt, and older `savings.jsonl` records keep UTF-16 counts.
-- **Divergence** (capped count): the cap splits lines with `split_lines_keep_ends`, which breaks
-  on `\n`, `\r\n` and bare `\r` only; Python `splitlines()` also breaks on `\v`, `\f`,
-  `\x1c`–`\x1e`, `\x85`, `\u2028` and `\u2029`, so for text with those the capped count (like the
-  capped snippet itself) can differ. A negative cap records 0 (csp clamps it to `Some(0)`), while
-  upstream's expression falls through to `len(content)` although it delivers no content.
+- **Divergence** (capped count, intentional, #259): the cap splits lines with
+  `split_lines_keep_ends`, which breaks on `\n`, `\r\n` and bare `\r` only; Python
+  `splitlines()` also breaks on `\v`, `\f`, `\x1c`–`\x1e`, `\x85`, `\u2028` and `\u2029`, so for
+  text with those the capped count (like the capped snippet itself) can differ. csp keeps this on
+  purpose so the cap counts the same lines editors, `grep -n` and git show, except that a bare
+  `\r` still ends a line (see §4.3). A negative
+  cap records 0 (csp clamps it to `Some(0)`), while upstream's expression falls through to
+  `len(content)` although it delivers no content.
 
 ### 4.16 MCP — `csp/src/mcp.rs` (core) + `csp/src/bin/csp/mcp_server.rs` (rmcp transport)
 
