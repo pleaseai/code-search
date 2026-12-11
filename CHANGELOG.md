@@ -1,5 +1,37 @@
 # Changelog
 
+## [0.1.16](https://github.com/pleaseai/code-search/compare/v0.1.15...v0.1.16) (2026-12-11)
+
+
+### Features
+
+* **index:** CspIndex::merge for multi-repo search (library) ([#196](https://github.com/pleaseai/code-search/issues/196)) ([a9c2361](https://github.com/pleaseai/code-search/commit/a9c2361e036cf0eebd3b364f9eb52ffe47bc92cf))
+* **index:** reuse unchanged files in csp index -o and the SDK fromPath ([#195](https://github.com/pleaseai/code-search/issues/195)) ([9efbb3a](https://github.com/pleaseai/code-search/commit/9efbb3a690e273a5b1f6bd501ce45ac64958870b))
+* multi-repo search in the CLI and MCP ([#203](https://github.com/pleaseai/code-search/issues/203)) ([05c141b](https://github.com/pleaseai/code-search/commit/05c141bf088e49984e0cbed8ee7de5e5a079ece3))
+* **projections:** add ranking-pipeline and agent-surface projections with CI step ([#261](https://github.com/pleaseai/code-search/issues/261)) ([76c94fa](https://github.com/pleaseai/code-search/commit/76c94fabe55c3cd80a838d87bd3e87ace4943f4a))
+* SDK merge binding and small fixes ([#210](https://github.com/pleaseai/code-search/issues/210), [#212](https://github.com/pleaseai/code-search/issues/212), [#202](https://github.com/pleaseai/code-search/issues/202)) ([#213](https://github.com/pleaseai/code-search/issues/213)) ([36046ad](https://github.com/pleaseai/code-search/commit/36046ad317fccb3430071f6768e5597885045b03))
+* token-file rotation and small fixes ([#206](https://github.com/pleaseai/code-search/issues/206), [#97](https://github.com/pleaseai/code-search/issues/97), [#154](https://github.com/pleaseai/code-search/issues/154), [#168](https://github.com/pleaseai/code-search/issues/168)) ([#208](https://github.com/pleaseai/code-search/issues/208)) ([1beffa2](https://github.com/pleaseai/code-search/commit/1beffa23645960cb37a0265baa9ae1ccf063696a))
+
+
+### Bug Fixes
+
+* **cache:** resolve symlinks and canonicalize git URLs in source keys ([#204](https://github.com/pleaseai/code-search/issues/204), [#205](https://github.com/pleaseai/code-search/issues/205)) ([#207](https://github.com/pleaseai/code-search/issues/207)) ([eab0294](https://github.com/pleaseai/code-search/commit/eab0294972f20d549c53cbf891fbc8fb24b08d07))
+* **cache:** sweep stale-key cache entries and persist per-file sizes ([#209](https://github.com/pleaseai/code-search/issues/209), [#93](https://github.com/pleaseai/code-search/issues/93)) ([#214](https://github.com/pleaseai/code-search/issues/214)) ([e80b33e](https://github.com/pleaseai/code-search/commit/e80b33ebf0dc795e4bf8a83d968f6013f8d2fd80))
+* **ci:** pass npm an explicit ./ local path in npm-publish-resumable.sh ([#193](https://github.com/pleaseai/code-search/issues/193)) ([d85ba45](https://github.com/pleaseai/code-search/commit/d85ba45494421496bac321407ff934985aeca5c5))
+* **stats:** count savings chars like upstream (code points for snippets, bytes for files) ([#243](https://github.com/pleaseai/code-search/issues/243)) ([#256](https://github.com/pleaseai/code-search/issues/256)) ([62fad5f](https://github.com/pleaseai/code-search/commit/62fad5f315e6cc99465e6e7a0670765fa8e764ee))
+
+
+### Documentation
+
+* **adr:** accept ADR-0003, supersede ADR-0001, and add ADR-0008 for the napi SDK ([#231](https://github.com/pleaseai/code-search/issues/231)) ([#244](https://github.com/pleaseai/code-search/issues/244)) ([28e2884](https://github.com/pleaseai/code-search/commit/28e2884d86c040cae1316d788054cb5d41054eeb))
+* drop remaining TS-era remarks from CLAUDE.md, semble.md and Cargo.toml ([#238](https://github.com/pleaseai/code-search/issues/238), [#239](https://github.com/pleaseai/code-search/issues/239), [#240](https://github.com/pleaseai/code-search/issues/240)) ([#241](https://github.com/pleaseai/code-search/issues/241)) ([62ed35b](https://github.com/pleaseai/code-search/commit/62ed35b7fd74a58740fcda642d4e514321afc24f))
+* drop stale "future SDK" and phase-plan comments ([#234](https://github.com/pleaseai/code-search/issues/234), [#235](https://github.com/pleaseai/code-search/issues/235)) ([#237](https://github.com/pleaseai/code-search/issues/237)) ([afcba10](https://github.com/pleaseai/code-search/commit/afcba10c0d074dd6c6bc58867b54a1fc519077db))
+* fix csp-node npm links and cocoindex storage cell; document csp's line splitting ([#257](https://github.com/pleaseai/code-search/issues/257), [#258](https://github.com/pleaseai/code-search/issues/258), [#259](https://github.com/pleaseai/code-search/issues/259)) ([#262](https://github.com/pleaseai/code-search/issues/262)) ([d72aa3c](https://github.com/pleaseai/code-search/commit/d72aa3cf74b86a69e1bb999dd90f92694369ef00))
+* fix stale CLAUDE.md, Cargo.toml and docs/package.json text ([#229](https://github.com/pleaseai/code-search/issues/229), [#230](https://github.com/pleaseai/code-search/issues/230), [#232](https://github.com/pleaseai/code-search/issues/232)) ([#233](https://github.com/pleaseai/code-search/issues/233)) ([3f6cffd](https://github.com/pleaseai/code-search/commit/3f6cffd7b81eebbf12e361c42ca30d31f33f6014))
+* **references:** record the bare-\r chunk line-number limitation ([#263](https://github.com/pleaseai/code-search/issues/263)) ([#264](https://github.com/pleaseai/code-search/issues/264)) ([83fc91c](https://github.com/pleaseai/code-search/commit/83fc91c8f5db75ff97ac167e97a7a2587f4ef072))
+* refresh model2vec.md, resolve TD-002 and fix stale doc references ([#246](https://github.com/pleaseai/code-search/issues/246), [#247](https://github.com/pleaseai/code-search/issues/247), [#248](https://github.com/pleaseai/code-search/issues/248), [#249](https://github.com/pleaseai/code-search/issues/249), [#250](https://github.com/pleaseai/code-search/issues/250), [#251](https://github.com/pleaseai/code-search/issues/251), [#252](https://github.com/pleaseai/code-search/issues/252), [#254](https://github.com/pleaseai/code-search/issues/254)) ([#255](https://github.com/pleaseai/code-search/issues/255)) ([260afc7](https://github.com/pleaseai/code-search/commit/260afc70911cb4a862c22d0b8d2e09785b3d8baf))
+* rewrite tech-stack.md and fix workflow.md for the Rust port ([#227](https://github.com/pleaseai/code-search/issues/227)) ([#228](https://github.com/pleaseai/code-search/issues/228)) ([8211889](https://github.com/pleaseai/code-search/commit/82118898d4693d10ff3f76e8ff69a8102a034d67))
+
 ## [0.1.15](https://github.com/pleaseai/code-search/compare/v0.1.14...v0.1.15) (2026-12-09)
 
 
