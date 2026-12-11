@@ -1,0 +1,96 @@
+# Plan: AST-based definition extraction and symbol-level candidates
+
+> Track: ast-definition-symbols-20261211
+> Spec: [spec.md](./spec.md)
+
+## Overview
+
+- **Source**: /please:plan
+- **Track**: ast-definition-symbols-20261211
+- **Issue**: #131
+- **Created**: 2026-12-11
+- **Approach**: run each grammar's `tags.scm` definition query on the tree chunking already builds, store definitions per chunk (index schema 6), drive the definition boosts from them with the regex as fallback, gated on NDCG@10
+- **Execution**: code
+- **Plan Depth**: standard
+- **Planned At**: 83fc91c
+
+## Context
+
+### Problem
+
+The parse tree exists only inside `try_chunk` (`crates/csp/src/chunking/core.rs`), so extracting anywhere else costs a second parse; the boosts in `ranking/boosting.rs` see only `&[Chunk]`.
+
+### Non-Goals
+
+Considered and not built:
+- Language-pack `process()`: re-parses every file and gives no name for `const f = async () => …` (fails AC-002). Revisit if T001 finds tags queries unusable.
+- A hand-written per-language node-kind table: duplicates `tags.scm` and needs upkeep per language. Revisit if tags coverage is poor for heavily weighted benchmark languages.
+
+## Architecture Decision
+
+**Extraction.** Compile each language's tags query (`tree_sitter_language_pack::get_tags_query`) once and cache it with the grammar. Run it on the existing tree next to `merge_node`, attributing each `@definition.*` capture to the chunk containing its `@name`. Definitions are three-state per chunk: *not extracted* (no usable query, or line fallback), *none*, or *some*; only *not extracted* falls back to the regex (FR-4). `chunk()`/`try_chunk` keep their signatures (tests and `benchmarks/src/strict.rs` use them).
+
+**Storage.** An optional definitions field on `Chunk`, persisted as an extra key in `PersistedChunk` (`chunks.json`), not in `ChunkDict`, so wire and SDK output do not change. `INDEX_SCHEMA_VERSION` 5→6 gives the cache rebuild (AC-006) and keeps the explicit `--index` error. Incremental reuse carries the field because `take_previous_rows` moves whole chunks.
+
+**Benchmark.** Index time and size go to stderr, never into the results JSON. Adopting symbol-level candidates bumps `CHUNKER_VERSION`.
+
+## Tasks
+
+- [ ] T001 [SPIKE] Measure tags-query coverage and the TypeScript arrow-function case (file: crates/csp/src/chunking/grammars.rs)
+  Validation: the Decision Log tabulates, for the 19 benchmark languages (plus a count over all compiled-in ones), whether a tags query exists, compiles and yields definitions, and whether `const fetchUser = async () => {…}` yields `fetchUser`.
+  Method: throwaway test printing the table, not committed.
+  STOP: fewer than 14 of the 19 benchmark languages yield definitions, or the arrow function cannot be captured even with the JavaScript query.
+- [ ] T002 Extract each chunk's definitions during chunking (file: crates/csp/src/chunking/core.rs) (depends on T001)
+  Validation: a `"class Foo"` string or comment yields no definition, the arrow function yields `fetchUser`, and a class spanning several chunks is attributed only to the chunk holding its name; line-fallback chunks and languages without a usable query report *not extracted*, distinct from empty; a query that fails to compile disables extraction for that language and indexing still succeeds.
+  Method: `cargo test -p code-search-please chunking`
+- [ ] T003 Persist definitions in index schema 6 (file: crates/csp/src/indexing/index.rs) (depends on T002)
+  Validation: save→load and incremental reuse return the same symbol-query results as a fresh build (AC-005); a schema-5 cache rebuilds on first use (AC-006) while an explicit schema-5 `--index` keeps today's error; CLI, MCP and SDK output bytes are unchanged.
+  Method: `cargo test --workspace`
+- [ ] T004 Drive the definition boosts from extracted definitions with regex fallback (file: crates/csp/src/ranking/boosting.rs) (depends on T002)
+  Validation: AC-001 to AC-004 each hold as a ranking test, a parsed chunk with no definitions gets no definition boost, and the multipliers are unchanged.
+  Method: `cargo test -p code-search-please ranking`
+- [ ] T005 Add the `regex-defs` baseline variant and index cost reporting (file: benchmarks/src/variant.rs) (depends on T004)
+  Validation: `regex-defs` produces a results file byte-identical to `csp-default.json` (or the baseline is re-recorded at 83fc91c with the reason logged); each run reports total index time and index size; two consecutive runs give identical results files (NFR-2).
+  Method: `mise run bench:quality -- --variant regex-defs` twice, then `cmp`
+- [ ] T006 Gate the AST boost against the baseline (file: benchmarks/results/csp-default.json) (depends on T003, T005)
+  Validation: `compare --fail-on-regression` passes, overall and symbol NDCG@10 are at least the baseline (SC-1), and the Decision Log holds per-category and per-language deltas plus index time and size ratios with time at most 2× (SC-2, SC-4); the baseline file is re-recorded only after this passes.
+  Method: release-build runs, baseline and candidate back to back
+  STOP: NDCG@10 stays below baseline after extraction defects are fixed, or index time exceeds 2×; report per-language deltas before retuning any multiplier.
+- [ ] T007 Add symbol-level candidates as an opt-in chunking mode with a `symbols` variant (file: crates/csp/src/chunking/core.rs) (depends on T002)
+  Validation: with the mode on, each definition of at most 80 lines becomes one candidate with its leading doc comment and larger ones chunk as today; with it off, chunk output is byte-identical to the default.
+  Method: `cargo test -p code-search-please chunking` plus a one-repo `--variant symbols` smoke run
+- [ ] T008 Adopt or reject symbol-level candidates on the numbers (file: benchmarks/README.md) (depends on T006, T007)
+  Validation: the Decision Log records the `symbols` NDCG@10 (overall and per category) and mean result tokens against T006; it is adopted only when NDCG@10 rises and tokens do not, otherwise removed with the numbers kept (SC-3).
+  Method: full `symbols` run, then `compare` against the T006 results
+- [ ] T009 Record the upstream divergence and the decision (file: .please/docs/references/semble.md) (depends on T008)
+  Validation: semble.md §4.3, §4.12 and §6.1 describe AST detection with regex fallback (and candidates if adopted), a new ADR records the decision with gate numbers, docs naming the schema version say 6, and the benchmarks README baseline table matches the committed results file (FR-6, FR-7).
+  Method: doc review against the Decision Log, plus `bun run lint`
+
+## Key Files
+
+- `crates/csp/src/chunking/core.rs`, `chunking/source.rs` (`SourceChunks`, `to_chunks`, `CHUNKER_VERSION`), `chunking/grammars.rs`
+- `crates/csp/src/types.rs` (`Chunk`), `indexing/index.rs`, `indexing/index/chunks_file.rs`
+- `crates/csp/src/ranking/boosting.rs` (`chunk_defines_symbol`, `definition_tier`)
+- `benchmarks/src/variant.rs`, `benchmarks/src/run.rs`
+- `.please/docs/references/semble.md`, `.please/docs/decisions/`, `benchmarks/README.md`
+
+## Verification
+
+- [ ] Quality gate on every commit: `cargo fmt --all && cargo clippy --all-targets --all-features -- -D warnings && cargo test --workspace` (rustup 1.94.1)
+- [ ] Benchmark: T005 reproduces the baseline, T006 passes `--fail-on-regression` within 2× index time
+- [ ] Runtime via `/verify`: index `crates/csp/src`, run a symbol query, reuse an auto-cache, and confirm a cache written by 0.1.16 is rebuilt
+
+## Review Focus
+
+- Non-ASCII text or CRLF line endings before a definition: the name is attributed to the chunk whose span contains it (T002).
+- A tags query that fails to compile, or a language without one: regex fallback, indexing does not fail (T002).
+- One name defined in several chunks or files: every defining chunk is boosted, as with the regex today (T004).
+
+## Progress
+
+## Decision Log
+
+- 2026-12-11: extraction uses `tags.scm` queries on the existing parse; `process()` and a node-kind table rejected (see Non-Goals).
+- 2026-12-11: definitions persist outside `ChunkDict` with schema 6, so wire and SDK output do not change.
+
+## Surprises & Discoveries
