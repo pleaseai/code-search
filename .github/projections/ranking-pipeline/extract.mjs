@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import process from 'node:process'
 import { request, result } from '@githubnext/projections-sdk/extractor'
-import { identifiers, modulePath, parseItems, squash } from '../lib/rust-source.mjs'
+import { identifiers, lineOf, modulePath, parseItems, squash } from '../lib/rust-source.mjs'
 
 const inputs = request.inputs ?? {}
 const entryFile = inputs.entryFile ?? 'crates/csp/src/search.rs'
@@ -11,7 +11,7 @@ const modulePrefixes = inputs.modules ?? ['crates/csp/src/search.rs', 'crates/cs
 const inputParams = inputs.inputParams ?? ['query', 'options']
 
 if (!request.subjectExists(entryFile)) {
-  result({ entities: {}, relationships: [], missingInputs: [entryFile] })
+  result({ schema: 'dag/v0', entities: {}, relationships: [], missingInputs: [entryFile] })
   process.exit(0)
 }
 
@@ -51,7 +51,7 @@ function addEdge(from, to) {
   edges.set(`${from}->${to}`, { from, to })
 }
 
-const callRe = name => new RegExp(`(^|[^.:\\w]|[a-z_]::)\\b${name}\\s*\\(`)
+const callRe = name => new RegExp(`(^|[^.:\\w]|\\w::)\\b${name}\\s*\\(`)
 function calledKnown(text) {
   const hits = []
   for (const name of fns.keys()) {
@@ -66,6 +66,12 @@ function calledKnown(text) {
   return hits.sort((a, b) => a.at - b.at).map(h => h.name)
 }
 
+const bodyLine = lineOf(readFileSync(join(request.root, entryFile), 'utf8'), entry.bodyOffset)
+function lineIn(offset, text = '') {
+  const at = offset + text.length - text.trimStart().length
+  return bodyLine + (entry.body.slice(0, at).match(/\n/g)?.length ?? 0)
+}
+
 const segments = []
 {
   let depth = 0
@@ -74,7 +80,7 @@ const segments = []
   for (let i = 0; i < body.length; i++) {
     const c = body[i]
     if (c === ';' || c === '{' || c === '}') {
-      segments.push({ text: body.slice(start, i), end: c, depth })
+      segments.push({ text: body.slice(start, i), start, end: c, depth })
       if (c === '{') {
         depth++
       }
@@ -84,7 +90,7 @@ const segments = []
       start = i + 1
     }
   }
-  segments.push({ text: body.slice(start), end: 'eof', depth: 0 })
+  segments.push({ text: body.slice(start), start, end: 'eof', depth: 0 })
 }
 
 const callCounts = new Map()
@@ -104,10 +110,11 @@ const pending = new Map()
 const inlineNames = new Map()
 const mutators = /\b([a-z_]\w*)\s*\.\s*(insert|retain|push|extend|truncate|sort_by|sort_unstable_by|clear|dedup)\b/g
 
+const closureParams = /((?:^|[(,=;{[!&]|=>|\bmove|\breturn)\s*)\|([^|]*)\|/g
 function closureBound(text) {
   const bound = new Set()
-  for (const m of text.matchAll(/\|([^|]*)\|/g)) {
-    for (const id of identifiers(m[1])) {
+  for (const m of text.matchAll(closureParams)) {
+    for (const id of identifiers(m[2])) {
       if (id !== 'mut' && id !== '_') {
         bound.add(id)
       }
@@ -115,7 +122,7 @@ function closureBound(text) {
   }
   return bound
 }
-const withoutClosureParams = text => text.replace(/\|[^|]*\|/g, ' ')
+const withoutClosureParams = text => text.replace(closureParams, '$1 ')
 
 function usesOf(text, exclude) {
   const used = new Set()
@@ -255,7 +262,7 @@ for (const seg of segments) {
           kind: 'step',
           label: w,
           data: { code: squash(text.trim()) },
-          evidence: [{ kind: 'file', source: entryFile, location: { line: entry.line } }],
+          evidence: [{ kind: 'file', source: entryFile, location: { line: lineIn(seg.start, text) } }],
         })
         for (const p of prod) {
           addEdge(p, id)
@@ -296,7 +303,7 @@ for (const seg of segments) {
     }
   }
   const tail = body.slice(lastTop + 1)
-  addNode('output:results', { kind: 'output', label: 'ranked results', data: { role: 'return value' }, evidence: [{ kind: 'file', source: entryFile, location: { line: entry.line } }] })
+  addNode('output:results', { kind: 'output', label: 'ranked results', data: { role: 'return value' }, evidence: [{ kind: 'file', source: entryFile, location: { line: lineIn(lastTop + 1, tail) } }] })
   for (const p of usesOf(tail, new Set())) {
     addEdge(p, 'output:results')
   }

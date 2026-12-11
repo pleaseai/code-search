@@ -13,7 +13,7 @@ const files = request.files()
 const read = file => readFileSync(join(request.root, file), 'utf8')
 const cliFiles = files.filter(f => f.startsWith(cliDir) && f.endsWith('.rs') && !/_tests?\.rs$|\/tests?\.rs$/.test(f)).sort()
 if (cliFiles.length === 0 && !request.subjectExists(sdkTypes)) {
-  result({ entities: {}, relationships: [], missingInputs: [cliDir, sdkTypes] })
+  result({ schema: 'dag/v0', entities: {}, relationships: [], missingInputs: [cliDir, sdkTypes] })
   process.exit(0)
 }
 
@@ -148,9 +148,17 @@ if (command) {
       if (!tpl) {
         continue
       }
-      const paths = [...s.code.matchAll(/const\s+\w*SKILL_PATH\s*:\s*&str\s*=\s*"([^"]+)"/g)].map(m => m[1]).sort()
+      const writes = [...s.code.matchAll(/const\s+(\w*SKILL_PATH)\s*:\s*&str\s*=\s*"([^"]+)"/g)].map((m) => {
+        for (const only of s.masked.matchAll(/if\s+agent\s*==\s*Some\(Agent::(\w+)\)\s*\{/g)) {
+          const open = only.index + only[0].length - 1
+          if (new RegExp(`\\b${m[1]}\\b`).test(s.masked.slice(open, matchBracket(s.masked, open)))) {
+            return `${m[2]} (--agent ${kebab(only[1])})`
+          }
+        }
+        return m[2]
+      }).sort()
       const source = `${s.file.replace(/[^/]+$/, '')}${tpl[1]}`
-      entities['skill:csp-search'] = { kind: 'skill', label: 'csp-search skill', data: { template: source, writes: paths }, evidence: [{ kind: 'file', source }] }
+      entities['skill:csp-search'] = { kind: 'skill', label: 'csp-search skill', data: { template: source, writes }, evidence: [{ kind: 'file', source }] }
       relate('installs', 'command:init', 'skill:csp-search')
     }
   }
@@ -195,17 +203,37 @@ if (request.subjectExists(sdkTypes)) {
   const dts = read(sdkTypes).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')
   const pkg = request.subjectExists(sdkPackage) ? JSON.parse(read(sdkPackage)).name : 'SDK'
   entities['surface:sdk'] = { kind: 'surface', label: pkg, data: { framework: 'napi-rs' }, evidence: [{ kind: 'file', source: sdkTypes }] }
-  for (const cls of dts.matchAll(/export\s+(?:declare\s+)?class\s+(\w+)\s*\{([^}]*)\}/g)) {
-    for (const line of cls[2].split('\n').map(l => l.trim()).filter(Boolean)) {
+  const types = new Map()
+  for (const t of dts.matchAll(/export\s+(?:declare\s+)?(?:const\s+)?(interface|enum)\s+(\w+)(?:<[^{]*>)?(?:\s+extends\b[^{]*|\s*)\{/g)) {
+    const open = t.index + t[0].length - 1
+    const fields = dts.slice(open + 1, matchBracket(dts, open)).split('\n').map(l => l.trim().replace(/[,;]$/, '')).filter(Boolean)
+    types.set(t[2], `type:${t[2]}`)
+    entities[`type:${t[2]}`] = { kind: t[1] === 'enum' ? 'enum' : 'type', label: t[2], data: { fields }, evidence: [{ kind: 'file', source: sdkTypes }] }
+  }
+  const usesTypes = (from, text) => {
+    for (const [name, id] of types) {
+      if (id !== from && !relationships.some(r => r.kind === 'uses' && r.from === id && r.to === from) && new RegExp(`\\b${name}\\b`).test(text)) {
+        relate('uses', from, id)
+      }
+    }
+  }
+  for (const id of types.values()) {
+    usesTypes(id, entities[id].data.fields.join('\n'))
+  }
+  for (const cls of dts.matchAll(/export\s+(?:declare\s+)?class\s+(\w+)\s*\{/g)) {
+    const open = cls.index + cls[0].length - 1
+    const body = dts.slice(open + 1, matchBracket(dts, open))
+    for (const line of body.split('\n').map(l => l.trim()).filter(Boolean)) {
       const m = /^(static\s+)?(get\s+)?(\w+)\s*\(/.exec(line)
       if (!m) {
         continue
       }
       const member = m[3]
       const id = `method:${cls[1]}.${member}`
-      const signature = line.replace(/\s*\|\s*undefined\s*\|\s*null/g, '').replace(/;$/, '')
+      const signature = line.replace(/;$/, '')
       entities[id] = { kind: m[2] ? 'property' : 'method', label: `${cls[1]}.${member}`, data: { signature, static: Boolean(m[1]) }, evidence: [{ kind: 'file', source: sdkTypes }] }
       relate('exposes', 'surface:sdk', id)
+      usesTypes(id, signature)
       offer(id, member)
     }
   }

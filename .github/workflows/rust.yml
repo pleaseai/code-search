@@ -72,6 +72,7 @@ jobs:
 
       - name: Projections
         if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'push') }}
+        continue-on-error: true
         uses: githubnext/projections@b51f670997b375db50d1e1253d02aa03e5f72b9f # v0.4.0
         with:
           version: v0.4.0
