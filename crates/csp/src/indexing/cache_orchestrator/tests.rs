@@ -607,3 +607,93 @@ fn cache_write_records_its_key_ref_and_survives_the_orphan_sweep() {
     };
     assert!(clear_orphan_indexes(&location).unwrap().is_empty());
 }
+
+#[test]
+fn incremental_rebuild_reuses_definitions_of_unchanged_files() {
+    let home = tempdir().unwrap();
+    let (src, cache_dir) = build_valid_cache(home.path());
+    let src_str = src.path().to_string_lossy().into_owned();
+    let opts = LoadOrBuildOptions {
+        base_dir: Some(home.path().join(".csp")),
+        ..Default::default()
+    };
+    // A sentinel definition on the unchanged file's chunk can only reach the
+    // rebuilt index by being carried over from the previous index.
+    let chunks_path = cache_dir.join("chunks.json");
+    let mut chunks = read_json(&chunks_path);
+    let a_chunk = chunks
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|c| c["filePath"] == "a.ts")
+        .unwrap();
+    a_chunk["definitions"] =
+        serde_json::json!([{ "name": "reusedSentinel", "kind": "function", "line": 1 }]);
+    write_json(&chunks_path, &chunks);
+
+    std::fs::write(src.path().join("b.ts"), "function beta() { return 22 }\n").unwrap();
+    let rebuilt = load_or_build_index(&src_str, &opts).unwrap();
+    let a_chunk = rebuilt
+        .chunks
+        .iter()
+        .find(|c| c.file_path == "a.ts")
+        .unwrap();
+    let names: Vec<&str> = a_chunk
+        .definitions
+        .iter()
+        .flatten()
+        .map(|d| d.name.as_str())
+        .collect();
+    assert_eq!(names, ["reusedSentinel"]);
+    // And it is persisted again for the next reuse.
+    let persisted = read_json(&chunks_path);
+    let a_entry = persisted
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["filePath"] == "a.ts")
+        .unwrap();
+    assert_eq!(a_entry["definitions"][0]["name"], "reusedSentinel");
+}
+
+#[test]
+fn load_or_build_rebuilds_a_schema_5_cache() {
+    // A cache written by csp 0.1.16 (schema 5) records no definitions: it is
+    // rebuilt, not searched or reused incrementally with them missing.
+    let home = tempdir().unwrap();
+    let (src, cache_dir) = build_valid_cache(home.path());
+    let src_str = src.path().to_string_lossy().into_owned();
+    let manifest_path = cache_dir.join("manifest.json");
+    let mut manifest = read_json(&manifest_path);
+    manifest["schemaVersion"] = serde_json::json!(5);
+    write_json(&manifest_path, &manifest);
+    let chunks_path = cache_dir.join("chunks.json");
+    let mut chunks = read_json(&chunks_path);
+    for chunk in chunks.as_array_mut().unwrap() {
+        chunk.as_object_mut().unwrap().remove("definitions");
+        chunk["content"] = serde_json::json!("stale schema-5 chunk");
+    }
+    write_json(&chunks_path, &chunks);
+
+    assert!(load_previous_for_incremental(
+        &cache_dir,
+        DEFAULT_MODEL_NAME,
+        &load_retriever(),
+        &query_model(DEFAULT_MODEL_NAME),
+        DEFAULT_CONTENT
+    )
+    .is_none());
+    let opts = LoadOrBuildOptions {
+        base_dir: Some(home.path().join(".csp")),
+        ..Default::default()
+    };
+    let rebuilt = load_or_build_index(&src_str, &opts).unwrap();
+    assert!(rebuilt
+        .chunks
+        .iter()
+        .all(|c| c.content != "stale schema-5 chunk"));
+    assert_eq!(
+        read_json(&manifest_path)["schemaVersion"],
+        serde_json::json!(crate::indexing::index::INDEX_SCHEMA_VERSION)
+    );
+}

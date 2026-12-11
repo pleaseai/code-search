@@ -25,8 +25,9 @@ use crate::types::{Chunk, ContentType, IndexStats};
 /// the BM25 fallback, recorded as `retriever` / `sparseModelId` (upstream #341).
 /// v4: `chunkerFingerprint` and per-file `missingGrammar` (#94). v5: a per-file
 /// `slot` on every `chunks.json` entry, so a load detects swapped chunks that
-/// share a `startLine` (#168).
-pub const INDEX_SCHEMA_VERSION: u32 = 5;
+/// share a `startLine` (#168). v6: each chunk's extracted `definitions` in
+/// `chunks.json`, read by the definition boosts (#131).
+pub const INDEX_SCHEMA_VERSION: u32 = 6;
 
 /// Default content selection (code-only).
 pub const DEFAULT_CONTENT: &[ContentType] = &[ContentType::Code];

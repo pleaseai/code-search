@@ -5,19 +5,26 @@
 //! chunker split from one long line (minified JS): they share `startLine` and
 //! `endLine`. The slot can, so a load rejects a `chunks.json` whose same-line
 //! chunks were swapped.
+//!
+//! Schema v6 (#131) adds `definitions`, the chunk's extracted definitions, as
+//! an extra key next to the [`ChunkDict`] fields: absent when they were not
+//! extracted, `[]` when the chunk defines nothing. [`ChunkDict`] itself, and so
+//! every CLI, MCP and SDK output, stays unchanged.
 
 use std::collections::HashMap;
 use std::path::Path;
 
 use serde::Serialize;
 
-use crate::types::{chunk_from_dict, chunk_to_dict, Chunk, ChunkDict};
+use crate::types::{chunk_from_dict, chunk_to_dict, Chunk, ChunkDict, Definition};
 
 #[derive(Serialize)]
-struct PersistedChunk {
+struct PersistedChunk<'a> {
     #[serde(flatten)]
     chunk: ChunkDict,
     slot: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    definitions: Option<&'a [Definition]>,
 }
 
 /// Serialize `chunks` as the `chunks.json` text, numbering each file's chunks
@@ -31,6 +38,7 @@ pub(crate) fn to_json(chunks: &[Chunk]) -> Result<String, String> {
             let entry = PersistedChunk {
                 chunk: chunk_to_dict(chunk),
                 slot: *slot,
+                definitions: chunk.definitions.as_deref(),
             };
             *slot += 1;
             entry
@@ -46,7 +54,15 @@ pub(crate) fn read(dir: &Path) -> Result<(Vec<Chunk>, Vec<u64>), String> {
     let mut chunks = Vec::with_capacity(values.len());
     let mut slots = Vec::with_capacity(values.len());
     for value in &values {
-        chunks.push(chunk_from_dict(value).map_err(|e| e.to_string())?);
+        let mut chunk = chunk_from_dict(value).map_err(|e| e.to_string())?;
+        chunk.definitions = match value.get("definitions") {
+            None => None,
+            Some(defs) => Some(
+                serde_json::from_value::<Vec<Definition>>(defs.clone())
+                    .map_err(|e| format!("`definitions` is malformed: {e}"))?,
+            ),
+        };
+        chunks.push(chunk);
         slots.push(
             value
                 .get("slot")

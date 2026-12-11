@@ -376,4 +376,26 @@ mod tests {
         assert_eq!(resolve_chunk(&chunks, "src/lib/a.ts", 5), Some(&chunks[0]));
         assert_eq!(resolve_chunk(&chunks, "src/lib/b.ts", 3), None);
     }
+
+    #[test]
+    fn output_is_unchanged_by_extracted_definitions() {
+        // Definitions live only in the index (#131); CLI/MCP output and the
+        // `ChunkDict` the SDK mirrors stay byte-identical.
+        let plain = result("def foo():\n    pass\n");
+        let mut with_defs = plain.clone();
+        with_defs.chunk.definitions = Some(vec![crate::types::Definition {
+            name: "foo".into(),
+            kind: "function".into(),
+            line: 1,
+        }]);
+        let repos = IndexMap::new();
+        assert_eq!(
+            format_results("foo", std::slice::from_ref(&with_defs), None, &repos).to_string(),
+            format_results("foo", std::slice::from_ref(&plain), None, &repos).to_string()
+        );
+        assert_eq!(
+            crate::types::chunk_to_dict(&with_defs.chunk),
+            crate::types::chunk_to_dict(&plain.chunk)
+        );
+    }
 }

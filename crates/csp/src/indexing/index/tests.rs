@@ -285,7 +285,7 @@ fn save_writes_manifest_fields() {
     idx.save(dir.path(), None).unwrap();
     let raw = std::fs::read_to_string(dir.path().join("manifest.json")).unwrap();
     let value: serde_json::Value = serde_json::from_str(&raw).unwrap();
-    assert_eq!(value["schemaVersion"], 5);
+    assert_eq!(value["schemaVersion"], 6);
     assert_eq!(value["modelId"], "test-model");
     assert_eq!(value["retriever"], "bm25");
     assert!(value["sparseModelId"].is_null());
@@ -618,4 +618,109 @@ fn git_index_reloaded_from_cache_keeps_file_sizes() {
     let reloaded = load_or_build_index(&url, &opts).unwrap();
     assert_eq!(reloaded.root.as_deref(), Some(url.as_str()));
     assert_eq!(reloaded.file_sizes.get("a.ts"), Some(19));
+}
+
+fn with_definitions(mut chunk: Chunk, definitions: Option<Vec<(&str, &str, u32)>>) -> Chunk {
+    chunk.definitions = definitions.map(|defs| {
+        defs.into_iter()
+            .map(|(name, kind, line)| crate::types::Definition {
+                name: name.to_string(),
+                kind: kind.to_string(),
+                line,
+            })
+            .collect()
+    });
+    chunk
+}
+
+#[test]
+fn save_load_roundtrip_preserves_definitions() {
+    // All three states survive: not extracted, extracted but empty, and some.
+    let chunks = vec![
+        with_definitions(make_chunk("a.ts", 1, 10, Some("typescript"), "A"), None),
+        with_definitions(make_chunk("b.py", 1, 5, Some("python"), "B"), Some(vec![])),
+        with_definitions(
+            make_chunk("c.py", 1, 5, Some("python"), "class Foo: pass"),
+            Some(vec![("Foo", "class", 1), ("bar", "function", 3)]),
+        ),
+    ];
+    let idx = build_index(chunks.clone());
+    let dir = tempdir().unwrap();
+    idx.save(dir.path(), None).unwrap();
+    let loaded = CspIndex::load_from_disk(dir.path()).unwrap();
+    let definitions: Vec<_> = loaded
+        .chunks
+        .iter()
+        .map(|c| c.definitions.clone())
+        .collect();
+    let expected: Vec<_> = chunks.iter().map(|c| c.definitions.clone()).collect();
+    assert_eq!(definitions, expected);
+    assert_eq!(loaded.chunks, chunks);
+
+    // `definitions` is an extra key in chunks.json, never part of the
+    // `ChunkDict` fields: the entry without definitions has no such key.
+    let raw: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.path().join("chunks.json")).unwrap())
+            .unwrap();
+    assert!(raw[0].get("definitions").is_none());
+    assert_eq!(raw[1]["definitions"], serde_json::json!([]));
+    assert_eq!(
+        raw[2]["definitions"][0],
+        serde_json::json!({ "name": "Foo", "kind": "class", "line": 1 })
+    );
+}
+
+#[test]
+fn load_rejects_malformed_definitions() {
+    let idx = build_index(vec![make_chunk("a.ts", 1, 10, Some("typescript"), "A")]);
+    let dir = tempdir().unwrap();
+    idx.save(dir.path(), None).unwrap();
+    let path = dir.path().join("chunks.json");
+    let mut raw: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    raw[0]["definitions"] = serde_json::json!([{ "name": 1 }]);
+    std::fs::write(&path, raw.to_string()).unwrap();
+    let err = CspIndex::load_from_disk(dir.path()).unwrap_err();
+    assert!(err.contains("definitions"), "{err}");
+}
+
+#[test]
+fn load_rejects_a_schema_5_index() {
+    // An explicit index written by csp 0.1.16 (schema 5) keeps today's error.
+    let idx = build_index(vec![make_chunk("a.ts", 1, 10, Some("typescript"), "A")]);
+    let dir = tempdir().unwrap();
+    idx.save(dir.path(), None).unwrap();
+    let manifest_path = dir.path().join("manifest.json");
+    let mut value: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&manifest_path).unwrap()).unwrap();
+    value["schemaVersion"] = serde_json::json!(5);
+    std::fs::write(&manifest_path, value.to_string()).unwrap();
+    let err = CspIndex::load_from_disk(dir.path()).unwrap_err();
+    assert_eq!(err, "Index schema version mismatch: expected 6, got 5");
+}
+
+#[test]
+fn find_related_excludes_a_seed_rebuilt_without_definitions() {
+    // An SDK or MCP seed comes back through `ChunkDict`, which carries no
+    // definitions; it must still match (and so exclude) its indexed copy.
+    let chunks = vec![
+        with_definitions(
+            make_chunk("a.ts", 1, 10, Some("typescript"), "seed chunk"),
+            Some(vec![("seed", "function", 1)]),
+        ),
+        make_chunk("a.ts", 11, 20, Some("typescript"), "companion 1"),
+    ];
+    let idx = build_index(chunks.clone());
+    let seed = crate::types::chunk_from_dict(
+        &serde_json::to_value(crate::types::chunk_to_dict(&chunks[0])).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(seed.definitions, None);
+    let opts = QueryOptions {
+        top_k: Some(5),
+        ..Default::default()
+    };
+    let results = idx.find_related(&seed, &opts);
+    assert!(!results.is_empty());
+    assert!(!results.iter().any(|r| r.chunk.same_source(&chunks[0])));
 }

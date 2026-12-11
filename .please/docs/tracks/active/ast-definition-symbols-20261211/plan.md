@@ -43,7 +43,7 @@ Considered and not built:
 - [x] T002 Extract each chunk's definitions during chunking (file: crates/csp/src/chunking/core.rs) (depends on T001)
   Validation: a `"class Foo"` string or comment yields no definition, the arrow function yields `fetchUser`, and a class spanning several chunks is attributed only to the chunk holding its name; line-fallback chunks and languages without a usable query report *not extracted*, distinct from empty; a query that fails to compile disables extraction for that language and indexing still succeeds.
   Method: `cargo test -p code-search-please chunking`
-- [ ] T003 Persist definitions in index schema 6 (file: crates/csp/src/indexing/index.rs) (depends on T002)
+- [x] T003 Persist definitions in index schema 6 (file: crates/csp/src/indexing/index.rs) (depends on T002)
   Validation: save→load and incremental reuse return the same symbol-query results as a fresh build (AC-005); a schema-5 cache rebuilds on first use (AC-006) while an explicit schema-5 `--index` keeps today's error; CLI, MCP and SDK output bytes are unchanged.
   Method: `cargo test --workspace`
 - [ ] T004 Drive the definition boosts from extracted definitions with regex fallback (file: crates/csp/src/ranking/boosting.rs) (depends on T002)
@@ -92,6 +92,8 @@ Considered and not built:
   Evidence: 14/19 benchmark languages yield definitions from the pack's `tags.scm` (python, javascript, go, java, ruby, rust, csharp, kotlin, scala, swift, cpp, elixir, c, lua); no query for typescript, php, bash, haskell, zig. The pack bundles 49 tags queries in all. The JavaScript query compiles on the `typescript` and `tsx` grammars and yields `fetchUser` for `const fetchUser = async () => {…}` → STOP not triggered (14 ≥ 14, arrow function captured).
 - [x] (2026-12-11 17:20 KST) T002 extract each chunk's definitions during chunking
   Evidence: `cargo test -p code-search-please --lib chunking -- --include-ignored` → 41 passed (string/comment `class Foo` yields none; TS/TSX arrow `fetchUser`; a class split over ≥3 chunks is attributed only to chunk 0 and each method to its own chunk; bash reports not extracted vs python `Some([])`; a non-compiling or definition-less query disables extraction; CRLF + multibyte text keeps line and chunk); `cargo test --workspace` → 470 + 86 passed.
+- [x] (2026-12-11 17:50 KST) T003 persist definitions in index schema 6
+  Evidence: `cargo test --workspace` → 477 lib + 86 CLI passed. New: all three definition states round-trip through save→load and `chunks.json` keeps them outside the `ChunkDict` keys; malformed `definitions` is rejected; incremental rebuild carries an unchanged file's definitions (sentinel) and re-persists them; a schema-5 cache is not reused incrementally and is rebuilt to schema 6 (AC-006); an explicit schema-5 index keeps `Index schema version mismatch: expected 6, got 5`; `format_results`/`chunk_to_dict` output is identical with or without definitions; an SDK seed without definitions still excludes itself in `find_related`. Two existing assertions on the manifest's `schemaVersion` changed 5 → 6 (`save_writes_manifest_fields`, `shimmer_index_round_trips_through_disk`) because the schema bump is the point of this task. The symbol-query half of AC-005 is asserted in T004, where definitions start to affect ranking.
 
 ## Decision Log
 
