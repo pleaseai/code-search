@@ -270,10 +270,18 @@ pub fn merge_node<N: AstNode>(node: &N, desired_length: usize) -> Vec<ChunkBound
     merge_adjacent_chunks(&raw, desired_length)
 }
 
-/// Split `text` into lines preserving the trailing newline on each line —
-/// equivalent to Python's `str.splitlines(keepends=True)` for `\n`, `\r\n`,
-/// and bare `\r`. Shared with `utils::result_to_dict` so a snippet cap counts
-/// lines exactly the way chunk `start_line`/`end_line` do.
+/// Split `text` into lines, keeping each line's terminator. Lines break only
+/// on `\n`, `\r\n` and bare `\r`.
+///
+/// This differs on purpose from upstream's Python `str.splitlines(keepends=True)`,
+/// which also breaks on `\v`, `\f`, `\x1c`-`\x1e`, `\x85`, `\u2028` and
+/// `\u2029`. csp keeps those characters inside the line, so for them a line
+/// is what editors, `grep -n` and git count: line-fallback chunks start and
+/// end on those lines, and a snippet cap counts them (this function is shared
+/// with `utils::result_to_dict`). A bare `\r` is the exception: it splits
+/// here, as it does upstream, although `grep -n` and git don't count it as a
+/// line break. Chunk `start_line`/`end_line` count `\n` only, both here and
+/// upstream.
 pub fn split_lines_keep_ends(text: &str) -> Vec<&str> {
     if text.is_empty() {
         return Vec::new();
@@ -534,6 +542,25 @@ mod tests {
     fn chunk_lines_preserves_crlf() {
         let src = "a\r\nb\r\nc\r\n";
         assert_eq!(chunk_lines(src, 1500), vec![b(0, src.chars().count())]);
+    }
+
+    #[test]
+    fn lines_break_only_on_newline_and_carriage_return() {
+        // Intentional divergence from Python `str.splitlines` (#259): `\f`,
+        // `\v`, `\x1c`, `\x85` and `\u2028` stay inside the line.
+        let src = "a\x0cb\nc\x0bd\u{2028}e\r\nf\u{85}g\x1ch\ri";
+        assert_eq!(
+            split_lines_keep_ends(src),
+            vec!["a\x0cb\n", "c\x0bd\u{2028}e\r\n", "f\u{85}g\x1ch\r", "i"]
+        );
+        assert_eq!(
+            chunk_lines(src, 1),
+            vec![b(0, 4), b(4, 11), b(11, 17), b(17, 18)]
+        );
+        // Chunk line numbers count `\n` only, so none of those characters
+        // shift `end_line`.
+        let chunks = crate::chunking::source::chunk_source(src, "foo.txt", None);
+        assert_eq!((chunks[0].start_line, chunks[0].end_line), (1, 3));
     }
 
     // --- merge_node / merge_node_inner ---
