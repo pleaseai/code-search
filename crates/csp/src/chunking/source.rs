@@ -235,6 +235,34 @@ mod tests {
     }
 
     #[test]
+    fn extracted_definitions_attach_to_their_chunks_in_order() {
+        let source = "def a():\n    pass\ndef b():\n    pass\n";
+        let cut = source.find("def b").unwrap();
+        let boundaries = vec![
+            ChunkBoundary { start: 0, end: cut },
+            ChunkBoundary {
+                start: cut,
+                end: source.len(),
+            },
+        ];
+        let def = |name: &str, line| Definition {
+            name: name.to_string(),
+            kind: "function".to_string(),
+            line,
+        };
+        let chunks = to_chunks(
+            source,
+            "a.py",
+            Some("python"),
+            boundaries,
+            Some(vec![vec![def("a", 1)], vec![]]),
+        );
+        assert_eq!(chunks[0].definitions, Some(vec![def("a", 1)]));
+        assert_eq!(chunks[1].definitions, Some(vec![]));
+        assert_eq!((chunks[1].start_line, chunks[1].end_line), (3, 4));
+    }
+
+    #[test]
     #[ignore = "downloads a tree-sitter grammar from GitHub releases"]
     fn ast_chunks_carry_their_definitions() {
         let chunks = chunk_source("class Foo:\n    pass\n", "foo.py", Some("python"));

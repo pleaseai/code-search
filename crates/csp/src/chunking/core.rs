@@ -972,6 +972,120 @@ mod tests {
         }
     }
 
+    // --- offline extraction tests (#131): a grammar linked into the test
+    // binary drives the tags-query code without a download. The bundled tags
+    // queries are compiled into the pack crate, so reading them is offline too.
+
+    fn offline_python() -> Language {
+        tree_sitter_python::LANGUAGE.into()
+    }
+
+    fn offline_python_tags() -> TagsQuery {
+        let source = tags_query_source("python", "python").expect("bundled python tags query");
+        compile_tags_source("python", &source, &offline_python()).expect("compiles")
+    }
+
+    fn offline_parse(src: &str) -> Tree {
+        let mut parser = Parser::new();
+        parser.set_language(&offline_python()).unwrap();
+        parser.parse(src, None).unwrap()
+    }
+
+    fn offline_extract(src: &str, cuts: &[usize]) -> Vec<Vec<(String, String, u32)>> {
+        let tree = offline_parse(src);
+        let mut starts = vec![0];
+        starts.extend_from_slice(cuts);
+        let mut ends = cuts.to_vec();
+        ends.push(src.len());
+        let boundaries: Vec<ChunkBoundary> = starts
+            .into_iter()
+            .zip(ends)
+            .map(|(start, end)| ChunkBoundary { start, end })
+            .collect();
+        extract_definitions(&offline_python_tags(), &tree, src, &boundaries)
+            .into_iter()
+            .map(|defs| defs.into_iter().map(|d| (d.kind, d.name, d.line)).collect())
+            .collect()
+    }
+
+    fn triple(kind: &str, name: &str, line: u32) -> (String, String, u32) {
+        (kind.to_string(), name.to_string(), line)
+    }
+
+    #[test]
+    fn offline_extraction_attributes_definitions_to_the_chunk_holding_the_name() {
+        let src =
+            "class Foo:\n    def bar(self):\n        return 'class Nope'\n\ndef baz():\n    pass\n";
+        let cut = src.find("def baz").unwrap();
+        assert_eq!(
+            offline_extract(src, &[cut]),
+            vec![
+                vec![triple("class", "Foo", 1), triple("function", "bar", 2)],
+                vec![triple("function", "baz", 5)],
+            ]
+        );
+    }
+
+    #[test]
+    fn offline_extraction_reports_parsed_chunks_without_definitions() {
+        let src = "# def nope(): pass\nVALUE = \"class Nope\"\n";
+        assert_eq!(offline_extract(src, &[]), vec![vec![]]);
+    }
+
+    #[test]
+    fn offline_extraction_sorts_by_line_and_skips_names_outside_every_chunk() {
+        // The only boundary ends before `late`, so that name falls outside
+        // every boundary and is dropped rather than attributed to a neighbour.
+        let src = "def b():\n    pass\ndef a():\n    pass\ndef late():\n    pass\n";
+        let end = src.find("def late").unwrap();
+        let tree = offline_parse(src);
+        let boundaries = [ChunkBoundary { start: 0, end }];
+        let per_chunk = extract_definitions(&offline_python_tags(), &tree, src, &boundaries);
+        let names: Vec<_> = per_chunk[0].iter().map(|d| d.name.as_str()).collect();
+        assert_eq!(names, ["b", "a"]);
+    }
+
+    #[test]
+    fn offline_tags_query_keeps_only_definition_patterns() {
+        let tags = offline_python_tags();
+        let kinds: Vec<_> = tags.kinds.iter().flatten().copied().collect();
+        assert!(
+            kinds.contains(&"class") && kinds.contains(&"function"),
+            "{kinds:?}"
+        );
+        // The `@reference.call` pattern is disabled, so calls yield nothing.
+        assert_eq!(offline_extract("print(len(x))\n", &[]), vec![vec![]]);
+    }
+
+    #[test]
+    fn offline_tags_query_rejects_unusable_sources() {
+        let python = offline_python();
+        // Does not compile.
+        assert!(compile_tags_source("python", "(not_a_node) @name", &python).is_none());
+        // Compiles but has no `@name` capture.
+        let no_name = "(function_definition) @definition.function";
+        assert!(compile_tags_source("python", no_name, &python).is_none());
+        // Has `@name` but only kinds csp does not keep.
+        let only_refs = "(call function: (identifier) @name) @reference.call";
+        assert!(compile_tags_source("python", only_refs, &python).is_none());
+    }
+
+    #[test]
+    fn offline_tags_query_sources_compose_supplements() {
+        let ts = tags_query_source("typescript", "typescript").expect("typescript");
+        assert!(ts.contains(TYPESCRIPT_TAGS), "vendored TypeScript tags");
+        assert!(ts.contains("type_alias_declaration"), "csp supplement");
+        assert_eq!(ts, tags_query_source("tsx", "tsx").expect("tsx"));
+        let java = tags_query_source("java", "java").expect("java");
+        assert!(java.contains("record_declaration"), "csp supplement");
+        let python = tags_query_source("python", "python").expect("python");
+        assert_eq!(
+            python.as_ref(),
+            tree_sitter_language_pack::get_tags_query("python").unwrap()
+        );
+        assert!(tags_query_source("bash", "bash").is_none());
+    }
+
     fn pair(kind: &str, name: &str) -> (String, String) {
         (kind.to_string(), name.to_string())
     }
@@ -1008,7 +1122,7 @@ mod tests {
         // A supplement that failed to compile would silently disable the whole
         // language's extraction, so each one is checked against real code.
         type Case<'a> = (&'a str, &'a str, &'a [(&'a str, &'a str)]);
-        let cases: [Case; 6] = [
+        let cases: [Case; 7] = [
             (
                 "typescript",
                 "export type Input<T> = T[]\nenum Color { Red }\nnamespace Api.V1 { }\n",
@@ -1047,6 +1161,13 @@ mod tests {
                 "cpp",
                 "namespace detail { int x; }\n",
                 &[("namespace", "detail")],
+            ),
+            (
+                // A simple block namespace comes from the bundled query
+                // (`definition.module`); the supplement adds the qualified form.
+                "csharp",
+                "namespace Plain { }\nnamespace Acme.Core { }\n",
+                &[("module", "Plain"), ("namespace", "Acme.Core")],
             ),
         ];
         for (language, src, expected) in cases {

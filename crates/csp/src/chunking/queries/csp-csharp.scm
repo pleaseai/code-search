@@ -11,6 +11,8 @@
 (record_declaration
   name: (identifier) @name) @definition.class
 
+; Only the qualified form: the bundled query already captures
+; `namespace_declaration name: (identifier)` as `definition.module`.
 (namespace_declaration
   name: (qualified_name) @name) @definition.namespace
 
