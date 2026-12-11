@@ -60,9 +60,10 @@ stronger embedding models; csp's sparse leg (Shimmer, BM25 offline) + adaptive a
     tasks, mteb 2.27.1); the card reports the float32 model and says the int8 build csp ships "scores
     almost the same". The genuinely load-bearing figure for csp: the card itself reports
     **blink-code-16M + BM25 hybrid = 49.36** CoIR (vs. 46.82 dense-only, **+2.54**) — the model's own
-    authors measure that adding sparse retrieval beats static-dense alone, which directly validates
-    csp/semble's hybrid + adaptive-alpha design over CocoIndex's dense-only path. (csp's default
-    sparse leg is now Shimmer; the card's BM25 hybrid matches csp's offline fallback.)
+    authors measure that adding sparse retrieval beats static-dense alone. That supports csp/semble's
+    choice of a sparse leg over CocoIndex's dense-only path, but it does not benchmark csp's own
+    pipeline: the card fuses BM25 with min-max, equal-weight averaging, while csp defaults to Shimmer
+    and fuses with RRF plus adaptive alpha (BM25 only as the offline fallback).
     Sources: [blink-code-16M-int8 card](https://huggingface.co/minishlab/blink-code-16M-int8),
     [Snowflake-Labs/arctic-embed](https://github.com/Snowflake-Labs/arctic-embed),
     [CoIR benchmark (ACL 2025)](https://github.com/coir-team/coir).

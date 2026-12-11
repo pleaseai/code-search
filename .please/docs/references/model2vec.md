@@ -68,7 +68,7 @@ Earlier Model2Vec pre-trained models, kept for context. None of them is csp's or
 | `potion-retrieval-32M` | 32.3M | 512 | retrieval | retrieval-tuned `potion-base-32M` |
 | `potion-multilingual-128M` | 128M | — | 101 langs | multilingual |
 | `potion-code-16M` | 16M | 256 | code | vocab ≈ 62.5k |
-| `potion-code-16M-v2` | 16M | — | code | semble's default from semble#219 until semble#332/#333; superseded by `blink-code-16M` |
+| `potion-code-16M-v2` | 16M | 256 | code | semble's default from semble#219 until semble#332/#333; superseded by `blink-code-16M` |
 
 `potion-code-16M` is distilled from **`CodeRankEmbed`** (137M teacher), then **tokenlearn on
 CornStack pairs**, **contrastive fine-tune (MultipleNegativesRankingLoss)**, and **post-SIF
@@ -114,10 +114,11 @@ mix them with this table.
 
 > **The load-bearing line for csp**: the model's own card reports **dense-only 46.82 → +BM25 hybrid
 > 49.36 CoIR (+2.54)**, and +1.33 on RTEB(Code) and +5.13 on CodeEditSearch. The Model2Vec authors
-> themselves measure that pairing the static dense model with a sparse leg beats dense alone, which
-> is csp/semble's hybrid + adaptive-alpha design and the direct counter-argument to a dense-only
-> engine like [cocoindex-code](cocoindex.md). Two caveats: the card fuses with min-max averaging,
-> not csp's RRF, and csp's default sparse leg is now Shimmer, with BM25 only as the offline fallback
+> themselves measure that pairing the static dense model with a sparse leg beats dense alone. That
+> supports csp/semble's choice of a sparse leg and is the direct counter-argument to a dense-only
+> engine like [cocoindex-code](cocoindex.md), but it does not benchmark csp's own pipeline: the card
+> fuses BM25 with min-max averaging, while csp fuses with RRF plus adaptive alpha and defaults to
+> Shimmer, with BM25 only as the offline fallback
 > ([ADR-0006](../decisions/0006-shimmer-sparse-retriever.md)).
 
 ---
