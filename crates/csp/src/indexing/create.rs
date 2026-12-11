@@ -173,7 +173,7 @@ struct PreparedFile {
     indexed_path: String,
     language: Option<&'static str>,
     hash: String,
-    /// UTF-16 length of the file's text, recorded in its manifest entry.
+    /// The file's size in bytes, recorded in its manifest entry.
     chars: u64,
     payload: Payload,
 }
@@ -216,10 +216,10 @@ fn prepare_file(
         return Prepared::Unreadable;
     };
     let hash = sha256_hex(&bytes);
-    // Sized like the chunker decodes it (lossy), so a non-UTF-8 file that gets
-    // indexed still gets a size. Every file, reused or not, so a partial
-    // reindex refreshes sizes an older index never recorded.
-    let chars = String::from_utf8_lossy(&bytes).encode_utf16().count() as u64;
+    // Raw byte length, like upstream `_compute_file_sizes` (`st_size`). Every
+    // file, reused or not, so a partial reindex refreshes sizes an older index
+    // never recorded.
+    let chars = bytes.len() as u64;
     let indexed_path = display_path(file_path, display_root);
     let language = detect_language(&file_path.to_string_lossy());
     let unchanged = !previous.rechunk.contains(&indexed_path)

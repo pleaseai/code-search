@@ -424,15 +424,18 @@ Ported faithfully (`LazyLock<Regex>` for the static patterns, `RefCell<HashMap>`
 - **Divergence**: fixed `~/.csp/savings.jsonl` (not the OS cache dir); no `flock` (sub-4KB
   appends are atomic on POSIX); header is "Csp".
 - **Divergence** (#90, #93): `file_chars` sizes come from `indexing::file_sizes::FileSizes`,
-  built from the per-file manifest: the indexer records each file's UTF-16 length
+  built from the per-file manifest: the indexer records each file's size in bytes
   (`FileManifestEntry::chars`, persisted as `files.<path>.chars` in `manifest.json`) while it reads
   the file to hash it, for reused files too, so a partial reindex refreshes every entry and drops
   removed files. Upstream `_compute_file_sizes` re-reads every indexed file eagerly in
   `SembleIndex.__init__`, so its sizes describe the tree as it is now. csp's describe the indexed
   content, need no search-time I/O, and also work for a git index reloaded from cache and for a
-  moved local source. Decoding matches upstream `read_file_text` (`errors="replace"`) and the csp
-  indexer (`String::from_utf8_lossy`). An index written before `chars` existed (a schema-5 dev
-  build) loads with no sizes, so its `file_chars` is 0 until it is rebuilt.
+  moved local source. An index written before `chars` existed (a schema-5 dev build) loads with
+  no sizes, so its `file_chars` is 0 until it is rebuilt.
+- **Units match upstream** (#243): `file_chars` is bytes (upstream `st_size`), `snippet_chars`
+  is code points (upstream `len()`), including the `max_snippet_lines`-capped count
+  `len("\n".join(content.splitlines()[:n]))`. An index from an earlier dev build holds UTF-16
+  sizes until rebuilt, and older `savings.jsonl` records keep UTF-16 counts.
 
 ### 4.16 MCP — `csp/src/mcp.rs` (core) + `csp/src/bin/csp/mcp_server.rs` (rmcp transport)
 

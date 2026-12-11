@@ -85,7 +85,7 @@ pub struct CspIndex {
     pub content: Vec<ContentType>,
     /// Per-file content hash + chunk range, used for incremental reindexing.
     pub files: FileManifest,
-    /// Per-file character counts (repo-relative path → UTF-16 length) for
+    /// Per-file sizes (repo-relative path → bytes) for
     /// token-savings telemetry, as `files` recorded them at build time.
     /// Derived metadata, not part of [`CspIndexState`].
     pub file_sizes: FileSizes,
