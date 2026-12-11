@@ -1,0 +1,24 @@
+{
+  "id": "ranking-pipeline",
+  "title": "Search ranking pipeline",
+  "extractor": {
+    "command": ["node", ".github/projections/ranking-pipeline/extract.mjs"],
+    "sources": [
+      ".github/projections/ranking-pipeline/extract.mjs",
+      ".github/projections/lib/rust-source.mjs"
+    ],
+    "access": "files"
+  },
+  "inputs": {
+    "entryFile": "crates/csp/src/search.rs",
+    "entryFn": "search",
+    "modules": ["crates/csp/src/search.rs", "crates/csp/src/ranking/"],
+    "inputParams": ["query", "options"]
+  },
+  "execution": {
+    "determinism": "pure",
+    "scope": ["crates/csp/src/search.rs", "crates/csp/src/ranking"]
+  },
+  "relevance": ["crates/csp/src/search.rs", "crates/csp/src/ranking/**"],
+  "renderer": "dag"
+}
