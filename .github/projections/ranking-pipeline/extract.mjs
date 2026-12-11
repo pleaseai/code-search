@@ -51,19 +51,14 @@ function addEdge(from, to) {
   edges.set(`${from}->${to}`, { from, to })
 }
 
-const callRe = name => new RegExp(`(^|[^.:\\w]|\\w::)\\b${name}\\s*\\(`)
 function calledKnown(text) {
   const hits = []
-  for (const name of fns.keys()) {
-    if (name === entryFn) {
-      continue
-    }
-    const m = callRe(name).exec(text)
-    if (m) {
-      hits.push({ name, at: m.index })
+  for (const m of text.matchAll(/(?<=^|[^.:\w]|\w::)(\w+)(?=\s*\()/g)) {
+    if (fns.has(m[1]) && m[1] !== entryFn && !hits.includes(m[1])) {
+      hits.push(m[1])
     }
   }
-  return hits.sort((a, b) => a.at - b.at).map(h => h.name)
+  return hits
 }
 
 const bodyLine = lineOf(readFileSync(join(request.root, entryFile), 'utf8'), entry.bodyOffset)
@@ -108,9 +103,9 @@ for (const p of inputParams) {
 
 const pending = new Map()
 const inlineNames = new Map()
-const mutators = /\b([a-z_]\w*)\s*\.\s*(insert|retain|push|extend|truncate|sort_by|sort_unstable_by|clear|dedup)\b/g
+const mutators = /\b([a-z_]\w*)\s*\.\s*(insert|retain|push|pop|remove|extend|truncate|sort|sort_by|sort_unstable|sort_unstable_by|clear|dedup|dedup_by|reverse)\b/g
 
-const closureParams = /((?:^|[(,=;{[!&]|=>|\bmove|\breturn)\s*)\|([^|]*)\|/g
+const closureParams = /((?:^|[(,=;{[!&]|=>|\bmove|\breturn)\s*)\|([^|;{}]*)\|/g
 function closureBound(text) {
   const bound = new Set()
   for (const m of text.matchAll(closureParams)) {
@@ -207,8 +202,12 @@ for (const seg of segments) {
   const defs = defsOf(text)
   const writes = new Set()
   const bound = closureBound(text)
-  for (const m of withoutClosureParams(text).matchAll(mutators)) {
-    if (!bound.has(m[1])) {
+  const plain = withoutClosureParams(text)
+  const hasCall = calledKnown(text).length > 0
+  for (const m of plain.matchAll(mutators)) {
+    const before = plain.slice(0, m.index)
+    const inArgs = (before.match(/\(/g)?.length ?? 0) > (before.match(/\)/g)?.length ?? 0)
+    if (!bound.has(m[1]) && !(hasCall && inArgs)) {
       writes.add(m[1])
     }
   }

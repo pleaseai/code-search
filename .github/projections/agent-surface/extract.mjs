@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import process from 'node:process'
 import { request, result } from '@githubnext/projections-sdk/extractor'
-import { mask, matchBracket, stripTestModules } from '../lib/rust-source.mjs'
+import { identifiers, mask, matchBracket, stripTestModules } from '../lib/rust-source.mjs'
 
 const inputs = request.inputs ?? {}
 const cliDir = inputs.cliDir ?? 'crates/csp/src/bin/csp/'
@@ -40,7 +40,7 @@ const lineAt = (text, offset) => text.slice(0, offset).split('\n').length
 
 function findEnum(name) {
   for (const s of sources) {
-    const m = new RegExp(`\\benum\\s+${name}\\s*\\{`).exec(s.masked)
+    const m = [...s.masked.matchAll(/\benum\s+(\w+)\s*\{/g)].find(e => e[1] === name)
     if (!m) {
       continue
     }
@@ -151,7 +151,7 @@ if (command) {
       const writes = [...s.code.matchAll(/const\s+(\w*SKILL_PATH)\s*:\s*&str\s*=\s*"([^"]+)"/g)].map((m) => {
         for (const only of s.masked.matchAll(/if\s+agent\s*==\s*Some\(Agent::(\w+)\)\s*\{/g)) {
           const open = only.index + only[0].length - 1
-          if (new RegExp(`\\b${m[1]}\\b`).test(s.masked.slice(open, matchBracket(s.masked, open)))) {
+          if (identifiers(s.masked.slice(open, matchBracket(s.masked, open))).includes(m[1])) {
             return `${m[2]} (--agent ${kebab(only[1])})`
           }
         }
@@ -179,7 +179,7 @@ for (const s of sources) {
     const params = []
     if (paramsType) {
       for (const p of sources) {
-        const sm = new RegExp(`struct\\s+${paramsType}\\s*\\{`).exec(p.masked)
+        const sm = [...p.masked.matchAll(/struct\s+(\w+)\s*\{/g)].find(e => e[1] === paramsType)
         if (!sm) {
           continue
         }
@@ -200,19 +200,23 @@ for (const s of sources) {
 }
 
 if (request.subjectExists(sdkTypes)) {
-  const dts = read(sdkTypes).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')
+  const raw = read(sdkTypes)
+  const tsMask = keepStrings => raw.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*|'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`/g, t => keepStrings && t[0] !== '/' ? t : t.replace(/[^\n]/g, ' '))
+  const dts = tsMask(true)
+  const maskedDts = tsMask(false)
   const pkg = request.subjectExists(sdkPackage) ? JSON.parse(read(sdkPackage)).name : 'SDK'
   entities['surface:sdk'] = { kind: 'surface', label: pkg, data: { framework: 'napi-rs' }, evidence: [{ kind: 'file', source: sdkTypes }] }
   const types = new Map()
-  for (const t of dts.matchAll(/export\s+(?:declare\s+)?(?:const\s+)?(interface|enum)\s+(\w+)(?:<[^{]*>)?(?:\s+extends\b[^{]*|\s*)\{/g)) {
+  for (const t of maskedDts.matchAll(/export\s+(?:declare\s+)?(?:const\s+)?(interface|enum)\s+(\w+)(?:<[^{]*>)?(?:\s+extends\b[^{]*|\s*)\{/g)) {
     const open = t.index + t[0].length - 1
-    const fields = dts.slice(open + 1, matchBracket(dts, open)).split('\n').map(l => l.trim().replace(/[,;]$/, '')).filter(Boolean)
+    const fields = dts.slice(open + 1, matchBracket(maskedDts, open)).split('\n').map(l => l.trim().replace(/[,;]$/, '')).filter(Boolean)
     types.set(t[2], `type:${t[2]}`)
     entities[`type:${t[2]}`] = { kind: t[1] === 'enum' ? 'enum' : 'type', label: t[2], data: { fields }, evidence: [{ kind: 'file', source: sdkTypes }] }
   }
   const usesTypes = (from, text) => {
+    const ids = new Set(identifiers(text))
     for (const [name, id] of types) {
-      if (id !== from && !relationships.some(r => r.kind === 'uses' && r.from === id && r.to === from) && new RegExp(`\\b${name}\\b`).test(text)) {
+      if (id !== from && !relationships.some(r => r.kind === 'uses' && r.from === id && r.to === from) && ids.has(name)) {
         relate('uses', from, id)
       }
     }
@@ -220,9 +224,9 @@ if (request.subjectExists(sdkTypes)) {
   for (const id of types.values()) {
     usesTypes(id, entities[id].data.fields.join('\n'))
   }
-  for (const cls of dts.matchAll(/export\s+(?:declare\s+)?class\s+(\w+)\s*\{/g)) {
+  for (const cls of maskedDts.matchAll(/export\s+(?:declare\s+)?class\s+(\w+)\s*\{/g)) {
     const open = cls.index + cls[0].length - 1
-    const body = dts.slice(open + 1, matchBracket(dts, open))
+    const body = dts.slice(open + 1, matchBracket(maskedDts, open))
     for (const line of body.split('\n').map(l => l.trim()).filter(Boolean)) {
       const m = /^(static\s+)?(get\s+)?(\w+)\s*\(/.exec(line)
       if (!m) {
