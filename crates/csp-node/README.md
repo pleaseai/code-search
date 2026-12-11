@@ -44,7 +44,7 @@ both.sources // { api: '/abs/path/api', web: '/abs/path/web' }
 
 `indexDir` is only read: when the index there was built with other settings (model, retriever, chunker, or `content`), `fromPath` ignores it and builds in full, and nothing is written until you call `save`. `fromGit` rejects `indexDir`.
 
-The full type surface is in [`index.d.ts`](./index.d.ts).
+The full type surface is in [`index.d.ts`](https://github.com/pleaseai/code-search/blob/main/crates/csp-node/index.d.ts).
 
 ## Develop
 
@@ -73,11 +73,11 @@ Cross-compilation targets mirror the binary release (`release-rust.yml`): darwin
 
 ## CI / release
 
-Cross-compilation and publishing run in [`release-sdk.yml`](../../.github/workflows/release-sdk.yml). It runs when `release-please.yml` creates a release (`workflow_call`), or by manual dispatch with `publish: true`.
+Cross-compilation and publishing run in [`release-sdk.yml`](https://github.com/pleaseai/code-search/blob/main/.github/workflows/release-sdk.yml). It runs when `release-please.yml` creates a release (`workflow_call`), or by manual dispatch with `publish: true`.
 
 1. A per-target build matrix produces the `csp-sdk.<triple>.node` artifacts. Each leg also uploads the generated JS loader (`index.js`), which is gitignored and identical for every target. The publish job takes it from any leg that built, after checking that the copies match.
 2. The publish job runs `napi create-npm-dir -t .` and `napi artifacts` to place each addon in its `npm/<platform>/` package.
-3. It publishes each platform package that has an addon with [`scripts/npm-publish-resumable.sh`](../../scripts/npm-publish-resumable.sh) (`npm publish --access public`). The script skips a version that is already on npm and retries transient failures, so re-running a partly failed publish only publishes what is missing.
+3. It publishes each platform package that has an addon with [`scripts/npm-publish-resumable.sh`](https://github.com/pleaseai/code-search/blob/main/scripts/npm-publish-resumable.sh) (`npm publish --access public`). The script skips a version that is already on npm and retries transient failures, so re-running a partly failed publish only publishes what is missing.
 4. It sets the wrapper's `optionalDependencies` to exactly those packages at the release version. The committed `0.0.0` values are placeholders.
 5. It publishes the wrapper `@pleaseai/csp-sdk` the same way, once every platform package is on npm.
 
