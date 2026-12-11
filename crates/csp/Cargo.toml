@@ -96,6 +96,9 @@ rmcp = { workspace = true, features = ["client", "transport-streamable-http-clie
 criterion = { version = "5.0.1", package = "codspeed-criterion-compat" }
 # Parses the `csp init --skill` template's frontmatter in a test (upstream #322).
 serde_norway = "0.9.42"
+# A grammar linked into the test binary, so the definition extraction (#131)
+# runs in the offline suite and its coverage (the pack downloads its grammars).
+tree-sitter-python = "0.25"
 
 [[bin]]
 name = "csp"

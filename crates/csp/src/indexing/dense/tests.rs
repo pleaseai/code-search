@@ -8,6 +8,7 @@ fn chunk(content: &str) -> Chunk {
         start_line: 1,
         end_line: 1,
         language: None,
+        definitions: None,
     }
 }
 

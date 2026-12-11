@@ -5,8 +5,10 @@
 //! is supported and the line fallback otherwise. Only `\n` counts as a newline
 //! for line numbering (semble parity).
 
-use super::core::{chunk_lines, is_supported_language, try_chunk, AstFailure, ChunkBoundary};
-use crate::types::Chunk;
+use super::core::{
+    chunk_lines, is_supported_language, try_chunk_with_definitions, AstFailure, ChunkBoundary,
+};
+use crate::types::{Chunk, Definition};
 
 /// The desired length of chunks in characters (semble `_DESIRED_CHUNK_LENGTH_CHARS`).
 pub const DESIRED_CHUNK_LENGTH_CHARS: usize = 750;
@@ -14,8 +16,9 @@ pub const DESIRED_CHUNK_LENGTH_CHARS: usize = 750;
 /// Version of csp's own chunking logic, recorded (hashed with the grammar set)
 /// in each cached index's `chunkerFingerprint`. **Bump it whenever unchanged
 /// input can chunk differently**: the AST merge in `core.rs`, the line
-/// fallback, the line numbering below, or the extension → language map in
-/// `indexing/files.rs`. A bump makes every cached index rebuild in full
+/// fallback, the line numbering below, the extension → language map in
+/// `indexing/files.rs`, or which definitions are extracted (the tags queries,
+/// `DEFINITION_KINDS`, the attribution to chunks). A bump makes every cached index rebuild in full
 /// (ADR-0005). `DESIRED_CHUNK_LENGTH_CHARS` is recorded separately.
 pub const CHUNKER_VERSION: u32 = 1;
 
@@ -48,31 +51,39 @@ pub fn chunk_source_detailed(
     }
 
     let mut boundaries: Option<Vec<ChunkBoundary>> = None;
+    let mut definitions = None;
     let mut missing_grammar = None;
     if let Some(lang) = language {
         if is_supported_language(lang) {
-            match try_chunk(source, lang, DESIRED_CHUNK_LENGTH_CHARS) {
-                Ok(found) => boundaries = Some(found),
+            match try_chunk_with_definitions(source, lang, DESIRED_CHUNK_LENGTH_CHARS) {
+                Ok(found) => {
+                    boundaries = Some(found.boundaries);
+                    definitions = found.definitions;
+                }
                 Err(AstFailure::NoGrammar) => missing_grammar = Some(lang.to_string()),
                 Err(AstFailure::Parse) => {}
             }
         }
     }
-    // A failed AST chunk leaves `None` — fall through to the line chunker.
+    // A failed AST chunk leaves `None` — fall through to the line chunker,
+    // whose chunks carry no extracted definitions.
     let boundaries = boundaries.unwrap_or_else(|| chunk_lines(source, DESIRED_CHUNK_LENGTH_CHARS));
     SourceChunks {
-        chunks: to_chunks(source, file_path, language, boundaries),
+        chunks: to_chunks(source, file_path, language, boundaries, definitions),
         missing_grammar,
     }
 }
 
-/// Turn character-offset boundaries into [`Chunk`]s with 1-indexed lines.
+/// Turn character-offset boundaries into [`Chunk`]s with 1-indexed lines,
+/// attaching each boundary's definitions when they were extracted.
 fn to_chunks(
     source: &str,
     file_path: &str,
     language: Option<&str>,
     boundaries: Vec<ChunkBoundary>,
+    definitions: Option<Vec<Vec<Definition>>>,
 ) -> Vec<Chunk> {
+    let mut definitions = definitions.map(Vec::into_iter);
     // Resolve 1-indexed line numbers in a single forward pass over the source's
     // characters (boundaries are sorted by start offset).
     let chars: Vec<char> = source.chars().collect();
@@ -97,6 +108,7 @@ fn to_chunks(
             start_line,
             end_line,
             language: language.map(str::to_string),
+            definitions: definitions.as_mut().map(|d| d.next().unwrap_or_default()),
         });
     }
 
@@ -212,5 +224,56 @@ mod tests {
         assert_eq!(crlf[0].start_line, 1);
         assert_eq!(crlf[1].start_line, crlf[0].end_line + 1);
         assert_eq!(crlf.last().unwrap().end_line, 100);
+    }
+
+    #[test]
+    fn line_fallback_chunks_carry_no_definitions() {
+        let chunks = chunk_source("a\nb\nc\n", "foo.xyz", Some("not-a-real-language"));
+        assert_eq!(chunks[0].definitions, None);
+        let chunks = chunk_source("hello\n", "foo.txt", None);
+        assert_eq!(chunks[0].definitions, None);
+    }
+
+    #[test]
+    fn extracted_definitions_attach_to_their_chunks_in_order() {
+        let source = "def a():\n    pass\ndef b():\n    pass\n";
+        let cut = source.find("def b").unwrap();
+        let boundaries = vec![
+            ChunkBoundary { start: 0, end: cut },
+            ChunkBoundary {
+                start: cut,
+                end: source.len(),
+            },
+        ];
+        let def = |name: &str, line| Definition {
+            name: name.to_string(),
+            kind: "function".to_string(),
+            line,
+        };
+        let chunks = to_chunks(
+            source,
+            "a.py",
+            Some("python"),
+            boundaries,
+            Some(vec![vec![def("a", 1)], vec![]]),
+        );
+        assert_eq!(chunks[0].definitions, Some(vec![def("a", 1)]));
+        assert_eq!(chunks[1].definitions, Some(vec![]));
+        assert_eq!((chunks[1].start_line, chunks[1].end_line), (3, 4));
+    }
+
+    #[test]
+    #[ignore = "downloads a tree-sitter grammar from GitHub releases"]
+    fn ast_chunks_carry_their_definitions() {
+        let chunks = chunk_source("class Foo:\n    pass\n", "foo.py", Some("python"));
+        let defs = chunks[0].definitions.as_ref().expect("extracted");
+        assert_eq!(
+            defs,
+            &vec![Definition {
+                name: "Foo".into(),
+                kind: "class".into(),
+                line: 1
+            }]
+        );
     }
 }

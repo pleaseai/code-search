@@ -96,6 +96,7 @@ fn make_chunks(n: usize) -> Vec<Chunk> {
             start_line: i as u32,
             end_line: (i + 5) as u32,
             language: None,
+            definitions: None,
         })
         .collect()
 }

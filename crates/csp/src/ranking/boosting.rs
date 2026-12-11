@@ -1,6 +1,11 @@
 //! Query-type boosting. Port of semble `ranking/boosting.py`.
 //!
-//! Definition detection uses `fancy-regex` because the upstream patterns rely
+//! Deliberate divergence (#131): whether a chunk defines a symbol is read from
+//! the definitions extracted while chunking ([`Chunk::definitions`]); the
+//! keyword pattern below runs only for a chunk whose definitions were not
+//! extracted. Upstream semble uses the pattern for every chunk.
+//!
+//! The keyword-pattern fallback uses `fancy-regex` because the upstream patterns rely
 //! on a lookbehind (`(?<=\s)`) that the `regex` crate does not support; the
 //! patterns are otherwise transcribed verbatim. Other patterns
 //! (`SYMBOL_QUERY_RE`, `EMBEDDED_SYMBOL_RE`, `QUERY_WORD_RE`) use the `regex`
@@ -170,8 +175,36 @@ fn definition_pattern(symbol_name: &str) -> Rc<DefPatterns> {
 }
 
 /// Return true if the chunk contains a definition of `symbol_name`.
-/// Case-sensitive for general keywords, case-insensitive for SQL DDL.
+///
+/// A chunk with extracted definitions defines it when one of them is named
+/// `symbol_name`, or is a qualified name ending in `.symbol_name` or
+/// `::symbol_name` (the namespace prefix the keyword pattern also accepts).
+/// A chunk without extracted definitions (`None`) falls back to the keyword
+/// pattern: case-sensitive for general keywords, case-insensitive for SQL DDL.
 pub fn chunk_defines_symbol(chunk: &Chunk, symbol_name: &str) -> bool {
+    match &chunk.definitions {
+        Some(definitions) => definitions
+            .iter()
+            .any(|d| definition_name_matches(&d.name, symbol_name)),
+        None => keyword_pattern_defines_symbol(chunk, symbol_name),
+    }
+}
+
+/// True if an extracted definition `name` names `symbol_name`, either
+/// exactly or as the last segment of a `.`/`::`-qualified name.
+fn definition_name_matches(name: &str, symbol_name: &str) -> bool {
+    if symbol_name.is_empty() {
+        return false;
+    }
+    name == symbol_name
+        || name
+            .strip_suffix(symbol_name)
+            .is_some_and(|prefix| prefix.ends_with('.') || prefix.ends_with("::"))
+}
+
+/// The upstream keyword-pattern detection, used when no definitions were
+/// extracted for the chunk.
+fn keyword_pattern_defines_symbol(chunk: &Chunk, symbol_name: &str) -> bool {
     let patterns = definition_pattern(symbol_name);
     patterns.0.is_match(&chunk.content).unwrap_or(false)
         || patterns.1.is_match(&chunk.content).unwrap_or(false)
@@ -504,6 +537,7 @@ mod tests {
             start_line: 1,
             end_line: 10,
             language: None,
+            definitions: None,
         }
     }
 
@@ -768,5 +802,132 @@ mod tests {
         let scores = scores_of(&[(0, 1.0)]);
         let boosted = apply_query_boost(&scores, "find the cache layer", &chunks);
         assert!(close(boosted[&0], 1.0 + 2.0 / 3.0));
+    }
+
+    // --- extracted definitions (#131) ---
+
+    fn with_defs(mut chunk: Chunk, names: &[&str]) -> Chunk {
+        chunk.definitions = Some(
+            names
+                .iter()
+                .map(|n| crate::types::Definition {
+                    name: (*n).to_string(),
+                    kind: "class".to_string(),
+                    line: 1,
+                })
+                .collect(),
+        );
+        chunk
+    }
+
+    #[test]
+    fn keyword_in_a_string_gets_no_boost_once_definitions_are_extracted() {
+        // AC-001: a fixture string `"class Foo"` is not a definition of Foo.
+        let content = "FIXTURE = \"class Foo\"\n# class Foo\n";
+        let parsed = with_defs(mk_chunk(content, "test_fixture.py"), &[]);
+        let unparsed = mk_chunk(content, "test_fixture.py");
+        let scores = scores_of(&[(0, 1.0)]);
+        assert_eq!(apply_query_boost(&scores, "Foo", &[parsed])[&0], 1.0);
+        // The keyword pattern alone (no extraction) is fooled by it.
+        assert!(apply_query_boost(&scores, "Foo", &[unparsed])[&0] > 1.0);
+    }
+
+    #[test]
+    fn definition_outside_the_keyword_list_is_boosted() {
+        // AC-002: `const fetchUser = async () => ...` has no definition keyword.
+        let content = "export const fetchUser = async (id) => {\n  return api.get(id)\n}\n";
+        let extracted = with_defs(mk_chunk(content, "src/api.ts"), &["fetchUser"]);
+        let scores = scores_of(&[(0, 0.5), (1, 1.0)]);
+        let other = mk_chunk("print(\"hi\")", "b.py");
+        let boosted = apply_query_boost(&scores, "fetchUser", &[extracted, other.clone()]);
+        assert!(close(boosted[&0], 0.5 + DEFINITION_BOOST_MULTIPLIER));
+        assert_eq!(boosted[&1], 1.0);
+        let unextracted = mk_chunk(content, "src/api.ts");
+        let boosted = apply_query_boost(&scores, "fetchUser", &[unextracted, other]);
+        assert_eq!(boosted[&0], 0.5);
+    }
+
+    #[test]
+    fn nl_query_embedded_symbol_uses_extracted_definitions() {
+        // AC-003: half-strength boost from the definitions, not the keyword.
+        let content = "export const SessionStore = createStore({})\n";
+        let chunk = with_defs(mk_chunk(content, "src/state.ts"), &["SessionStore"]);
+        let scores = scores_of(&[(0, 1.0)]);
+        let boosted = apply_query_boost(&scores, "where is SessionStore created", &[chunk]);
+        let expected = DEFINITION_BOOST_MULTIPLIER * EMBEDDED_SYMBOL_BOOST_SCALE;
+        assert!(close(boosted[&0], 1.0 + expected), "{}", boosted[&0]);
+        // A chunk that only mentions it gets nothing.
+        let mention = with_defs(mk_chunk(content, "src/state.ts"), &["other"]);
+        let boosted = apply_query_boost(&scores, "where is SessionStore created", &[mention]);
+        assert_eq!(boosted[&0], 1.0);
+    }
+
+    #[test]
+    fn unextracted_chunk_falls_back_to_the_keyword_pattern() {
+        // AC-004: no extraction → the same boost as before, multipliers intact.
+        let chunks = [
+            mk_chunk("class HandlerStack:\n    pass\n", "handler_stack.py"),
+            mk_chunk("class HandlerStack:\n    pass\n", "other.py"),
+        ];
+        let scores = scores_of(&[(0, 0.5), (1, 0.5)]);
+        let boosted = apply_query_boost(&scores, "HandlerStack", &chunks);
+        // Boost unit = max score (0.5) × 3; ×1.5 more on a stem match.
+        assert!(close(
+            boosted[&0],
+            0.5 + 0.5 * DEFINITION_BOOST_MULTIPLIER * 1.5
+        ));
+        assert!(close(boosted[&1], 0.5 + 0.5 * DEFINITION_BOOST_MULTIPLIER));
+        // Extracted definitions give exactly the same tiers.
+        let extracted = [
+            with_defs(chunks[0].clone(), &["HandlerStack"]),
+            with_defs(chunks[1].clone(), &["HandlerStack"]),
+        ];
+        let boosted_ast = apply_query_boost(&scores, "HandlerStack", &extracted);
+        assert_eq!(boosted_ast, boosted);
+    }
+
+    #[test]
+    fn parsed_chunk_without_definitions_is_not_boosted_or_promoted() {
+        let chunks = [
+            mk_chunk("print(\"hi\")", "b.py"),
+            with_defs(
+                mk_chunk("class HandlerStack:\n    pass\n", "handler_stack.py"),
+                &[],
+            ),
+        ];
+        // A candidate keeps its score; the keyword pattern is not consulted.
+        let scores = scores_of(&[(0, 1.0), (1, 0.5)]);
+        let boosted = apply_query_boost(&scores, "HandlerStack", &chunks);
+        assert_eq!(boosted, scores);
+        // A non-candidate with a matching stem is not promoted either.
+        let scores = scores_of(&[(0, 1.0)]);
+        let boosted = apply_query_boost(&scores, "HandlerStack", &chunks);
+        assert_eq!(boosted, scores);
+    }
+
+    #[test]
+    fn qualified_definition_names_match_their_last_segment() {
+        assert!(definition_name_matches("Foo", "Foo"));
+        assert!(definition_name_matches("MyApp.Router", "Router"));
+        assert!(definition_name_matches("Phoenix::Router", "Router"));
+        assert!(definition_name_matches("MyApp.Router", "MyApp.Router"));
+        assert!(!definition_name_matches("MyRouter", "Router"));
+        assert!(!definition_name_matches("Router", "router"));
+        assert!(!definition_name_matches("Router", ""));
+    }
+
+    #[test]
+    fn every_chunk_defining_the_name_is_boosted() {
+        // One name defined in several chunks or files: all of them, as before.
+        let chunks = [
+            with_defs(mk_chunk("a", "x/handler_stack.py"), &["HandlerStack"]),
+            with_defs(mk_chunk("b", "y/handler_stack.rb"), &["HandlerStack"]),
+            with_defs(mk_chunk("c", "z/handler_stack.go"), &["Other"]),
+        ];
+        let scores = scores_of(&[(0, 1.0)]);
+        let boosted = apply_query_boost(&scores, "HandlerStack", &chunks);
+        assert!(boosted[&0] > 1.0);
+        assert!(boosted.get(&1).is_some_and(|v| *v > 0.0));
+        assert!(boosted.get(&2).is_none());
     }
 }

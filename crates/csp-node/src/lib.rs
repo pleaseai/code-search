@@ -366,6 +366,7 @@ fn to_core_chunk(chunk: Chunk) -> CoreChunk {
         start_line: chunk.start_line,
         end_line: chunk.end_line,
         language: chunk.language,
+        definitions: None,
     }
 }
 
