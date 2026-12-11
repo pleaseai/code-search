@@ -1,6 +1,6 @@
 # napi-rs native Node bindings — the in-process JS SDK for csp.
 #
-# This crate is the SDK distribution channel (decision A): an in-process native
+# This crate is the SDK distribution channel (ADR-0008): an in-process native
 # addon over `crates/csp`, shipped as the `@pleaseai/csp-sdk` npm package. It is
 # DISTINCT from the CLI/MCP launcher under `npm/`, which execs the standalone
 # `csp` binary (and preserves the no-runtime Homebrew story). Not published to

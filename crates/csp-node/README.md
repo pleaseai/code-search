@@ -4,7 +4,7 @@ In-process native (napi-rs) SDK for [csp](https://github.com/pleaseai/code-searc
 
 This package binds the Rust `csp` core (`crates/csp`) **directly** through a Node-API addon, so JS callers run search in-process: no subprocess, no JSON round-trip, native objects back.
 
-> **This is the library channel.** The `csp` **CLI + MCP server** ship separately as [`@pleaseai/csp`](../../npm) — a thin launcher that execs the standalone Rust binary (and the Homebrew formula, which needs no Node runtime). Use this SDK when you want to embed search in a Node/Bun program; use `@pleaseai/csp` to run the CLI or an MCP server. Both are built from the same `crates/csp` core (decision A in the repo `CLAUDE.md`).
+> **This is the library channel.** The `csp` **CLI + MCP server** ship separately as [`@pleaseai/csp`](../../npm) — a thin launcher that execs the standalone Rust binary (and the Homebrew formula, which needs no Node runtime). Use this SDK when you want to embed search in a Node/Bun program; use `@pleaseai/csp` to run the CLI or an MCP server. Both are built from the same `crates/csp` core ([ADR-0008](https://github.com/pleaseai/code-search/blob/main/.please/docs/decisions/0008-napi-sdk-separate-package.md)).
 
 ## Usage
 
