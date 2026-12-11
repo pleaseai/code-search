@@ -7,7 +7,7 @@ export function mask(src, { literals = true } = {}) {
   const out = src.split('')
   const n = src.length
   const blank = (from, to) => {
-    for (let k = from; k < to; k++) {
+    for (let k = from; k < Math.min(to, n); k++) {
       if (out[k] !== '\n') {
         out[k] = ' '
       }

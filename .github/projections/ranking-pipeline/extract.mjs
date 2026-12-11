@@ -308,6 +308,7 @@ for (const seg of segments) {
     varMap.set(v, new Set([...(varMap.get(v) ?? []), ...tail]))
   }
 }
+mergeBranches(0)
 
 {
   const body = entry.body

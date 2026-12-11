@@ -96,9 +96,14 @@ if (command) {
     const name = (nameAttr && /\bname\s*=\s*"([^"]+)"/.exec(nameAttr[2])?.[1]) ?? kebab(variant)
     const args = []
     const flags = []
-    const fieldsOpen = item.indexOf('{')
+    let shape = mask(item)
+    for (let at = shape.indexOf('#['); at !== -1; at = shape.indexOf('#[', at + 1)) {
+      const end = matchBracket(shape, at + 1)
+      shape = shape.slice(0, at) + ' '.repeat(end + 1 - at) + shape.slice(end + 1)
+    }
+    const fieldsOpen = shape.indexOf('{')
     if (fieldsOpen !== -1) {
-      const fieldsText = item.slice(fieldsOpen + 1, item.lastIndexOf('}'))
+      const fieldsText = item.slice(fieldsOpen + 1, matchBracket(shape, fieldsOpen))
       for (const field of topLevelItems(fieldsText, mask(fieldsText))) {
         const fm = /([a-z_]\w*)\s*:\s*([^,\s][^,]*)$/.exec(field.replace(/#\[[^\]]*\]/g, '').trim())
         if (!fm) {
