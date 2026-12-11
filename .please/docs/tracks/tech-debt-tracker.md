@@ -6,7 +6,6 @@
 
 | ID | Source Track | Description | Priority | Created |
 |----|------------|-------------|----------|---------|
-| TD-002 | rust-rewrite-20260618 | `ranking::{apply_query_boost, rerank_top_k}` ported but unwired; search pipeline uses inline stubs (mirrors TS) | Low | 2026-06-18 |
 | TD-003 | rust-rewrite-20260618 | MCP server lacks upstream `mcp.serve`'s model pre-warm (`_load_and_prewarm`) and per-source in-flight build dedup (`_IndexCache._tasks`): the session `IndexCache` sits behind one `tokio::sync::Mutex`, so concurrent tool calls serialize. Staleness is covered by fingerprint revalidation (semble#211), not a file watcher | Low | 2026-06-18 |
 
 ## Resolved
@@ -14,4 +13,5 @@
 | ID | Source Track | Description | Resolved In | Date |
 |----|------------|-------------|-------------|------|
 | TD-001 | rust-rewrite-20260618 | Real Model2Vec embeddings (model2vec-rs) + tree-sitter AST chunking wired (was: TS stubs only) | tracks/rust-rewrite-20260618 (post-finalize) | 2026-06-18 |
+| TD-002 | rust-rewrite-20260618 | Ranking pipeline wired: `search::search` runs `boost_multi_chunk_files`, `apply_query_boost` and `rerank_top_k` on the live path, with no inline stubs left (was: `ranking::{apply_query_boost, rerank_top_k}` ported but unwired) | PR #37 | 2026-06-20 |
 | TD-004 | rust-rewrite-20260618 | Distribution cutover: npm and Homebrew now ship the Rust binary (`release-please.yml` runs `release-rust.yml`, then `publish-npm` and `update-homebrew-formula`; v0.1.15 released through all three) | PR #42 | 2026-12-10 |

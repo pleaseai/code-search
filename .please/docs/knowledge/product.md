@@ -35,7 +35,7 @@
 
 ## Constraints
 
-- **Derivative work**: `csp` is MIT, derived from MIT-licensed `MinishLab/semble`. Algorithmic decisions, default parameters (`alpha=0.3/0.5`, RRF `k=60`, chunk length 1500, file-saturation decay 0.5, etc.) follow the upstream unless there is a clear reason to diverge — divergence must be recorded as an ADR.
+- **Derivative work**: `csp` is MIT, derived from MIT-licensed `MinishLab/semble`. Algorithmic decisions and default parameters follow the upstream unless there is a clear reason to diverge — divergence must be recorded as an ADR. The current defaults are tracked in [CLAUDE.md](../../../CLAUDE.md) "Conventions to preserve from semble" and the constants table in [semble.md §5](../references/semble.md#5-load-bearing-constants-semble-vs-rust-port); they are not repeated here.
 - **README is the public contract**: `README.md` and `README.ko.md` document the intended MCP commands, CLI flags, library symbols, and stats path (`~/.csp/savings.jsonl`). Renames or signature changes require updating both READMEs in the same change.
 - **Bilingual documentation**: every user-facing doc that exists in English must exist in Korean (or vice versa). README pair is the canonical example.
 - **Algorithmic ports must read the original Python source**, not summaries or memory. Use `ask src github:MinishLab/semble@main` to fetch the upstream and read it before writing the Rust port.
