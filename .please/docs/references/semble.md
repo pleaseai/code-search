@@ -436,6 +436,11 @@ Ported faithfully (`LazyLock<Regex>` for the static patterns, `RefCell<HashMap>`
   is code points (upstream `len()`), including the `max_snippet_lines`-capped count
   `len("\n".join(content.splitlines()[:n]))`. An index from an earlier dev build holds UTF-16
   sizes until rebuilt, and older `savings.jsonl` records keep UTF-16 counts.
+- **Divergence** (capped count): the cap splits lines with `split_lines_keep_ends`, which breaks
+  on `\n`, `\r\n` and bare `\r` only; Python `splitlines()` also breaks on `\v`, `\f`,
+  `\x1c`–`\x1e`, `\x85`, ` ` and ` `, so for text with those the capped count (like the
+  capped snippet itself) can differ. A negative cap records 0 (csp clamps it to `Some(0)`), while
+  upstream's expression falls through to `len(content)` although it delivers no content.
 
 ### 4.16 MCP — `csp/src/mcp.rs` (core) + `csp/src/bin/csp/mcp_server.rs` (rmcp transport)
 
