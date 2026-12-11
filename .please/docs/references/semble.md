@@ -438,7 +438,7 @@ Ported faithfully (`LazyLock<Regex>` for the static patterns, `RefCell<HashMap>`
   sizes until rebuilt, and older `savings.jsonl` records keep UTF-16 counts.
 - **Divergence** (capped count): the cap splits lines with `split_lines_keep_ends`, which breaks
   on `\n`, `\r\n` and bare `\r` only; Python `splitlines()` also breaks on `\v`, `\f`,
-  `\x1c`–`\x1e`, `\x85`, ` ` and ` `, so for text with those the capped count (like the
+  `\x1c`–`\x1e`, `\x85`, `\u2028` and `\u2029`, so for text with those the capped count (like the
   capped snippet itself) can differ. A negative cap records 0 (csp clamps it to `Some(0)`), while
   upstream's expression falls through to `len(content)` although it delivers no content.
 
