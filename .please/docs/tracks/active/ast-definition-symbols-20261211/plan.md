@@ -49,20 +49,20 @@ Considered and not built:
 - [x] T004 Drive the definition boosts from extracted definitions with regex fallback (file: crates/csp/src/ranking/boosting.rs) (depends on T002)
   Validation: AC-001 to AC-004 each hold as a ranking test, a parsed chunk with no definitions gets no definition boost, and the multipliers are unchanged.
   Method: `cargo test -p code-search-please ranking`
-- [ ] T005 Add the `regex-defs` baseline variant and index cost reporting (file: benchmarks/src/variant.rs) (depends on T004)
+- [x] T005 Add the `regex-defs` baseline variant and index cost reporting (file: benchmarks/src/variant.rs) (depends on T004)
   Validation: `regex-defs` produces a results file byte-identical to `csp-default.json` (or the baseline is re-recorded at 83fc91c with the reason logged); each run reports total index time and index size; two consecutive runs give identical results files (NFR-2).
   Method: `mise run bench:quality -- --variant regex-defs` twice, then `cmp`
-- [ ] T006 Gate the AST boost against the baseline (file: benchmarks/results/csp-default.json) (depends on T003, T005)
+- [x] T006 Gate the AST boost against the baseline (file: benchmarks/results/csp-default.json) (depends on T003, T005)
   Validation: `compare --fail-on-regression` passes, overall and symbol NDCG@10 are at least the baseline (SC-1), and the Decision Log holds per-category and per-language deltas plus index time and size ratios with time at most 2× (SC-2, SC-4); the baseline file is re-recorded only after this passes.
   Method: release-build runs, baseline and candidate back to back
   STOP: NDCG@10 stays below baseline after extraction defects are fixed, or index time exceeds 2×; report per-language deltas before retuning any multiplier.
-- [ ] T007 Add symbol-level candidates as an opt-in chunking mode with a `symbols` variant (file: crates/csp/src/chunking/core.rs) (depends on T002)
+- [x] T007 Add symbol-level candidates as an opt-in chunking mode with a `symbols` variant (file: crates/csp/src/chunking/core.rs) (depends on T002)
   Validation: with the mode on, each definition of at most 80 lines becomes one candidate with its leading doc comment and larger ones chunk as today; with it off, chunk output is byte-identical to the default.
   Method: `cargo test -p code-search-please chunking` plus a one-repo `--variant symbols` smoke run
-- [ ] T008 Adopt or reject symbol-level candidates on the numbers (file: benchmarks/README.md) (depends on T006, T007)
+- [x] T008 Adopt or reject symbol-level candidates on the numbers (file: benchmarks/README.md) (depends on T006, T007)
   Validation: the Decision Log records the `symbols` NDCG@10 (overall and per category) and mean result tokens against T006; it is adopted only when NDCG@10 rises and tokens do not, otherwise removed with the numbers kept (SC-3).
   Method: full `symbols` run, then `compare` against the T006 results
-- [ ] T009 Record the upstream divergence and the decision (file: .please/docs/references/semble.md) (depends on T008)
+- [x] T009 Record the upstream divergence and the decision (file: .please/docs/references/semble.md) (depends on T008)
   Validation: semble.md §4.3, §4.12 and §6.1 describe AST detection with regex fallback (and candidates if adopted), a new ADR records the decision with gate numbers, docs naming the schema version say 6, and the benchmarks README baseline table matches the committed results file (FR-6, FR-7).
   Method: doc review against the Decision Log, plus `bun run lint`
 
@@ -97,6 +97,17 @@ Considered and not built:
 - [x] (2026-12-11 18:15 KST) T004 drive the definition boosts from extracted definitions with regex fallback
   Evidence: `cargo test -p code-search-please --lib ranking` → 48 passed: AC-001 (a parsed chunk with `"class Foo"` only in a string/comment gets no boost, while the keyword pattern alone would boost it), AC-002 (`const fetchUser = async …` with extracted `fetchUser` gets exactly ×3 of max; unextracted gets nothing), AC-003 (NL "where is SessionStore created" gives exactly ×3×0.5 from definitions; a mention-only chunk nothing), AC-004 (unextracted chunks get ×3 / ×4.5 as before, and extracted definitions yield identical tiers), a parsed chunk with no definitions is neither boosted nor promoted, every chunk defining the name is boosted. Existing multiplier tests unchanged and green. AC-005: `symbol_query_results_survive_save_and_load` (fresh vs reloaded `search("Foo")` identical, defining chunk first). `cargo test --workspace` → 485 + 86 passed.
 
+- [x] (2026-12-11 19:10 KST) T005 `regex-defs` variant and index cost reporting
+  Evidence: `csp-bench run --variant regex-defs` twice → byte-identical; equal to the pre-#131 `csp-default.json` except the variant name (the 83fc91c base build also reproduces it exactly). Each run prints total index time and saved index size to stderr.
+- [x] (2026-12-11 20:30 KST) T006 gate the AST boost against the baseline
+  Evidence: overall 0.857166 vs 0.857212 (−0.000046, `compare --fail-on-regression` exits 1), symbol 0.9533 (+0.0034), architecture 0.8036 (−0.0010), semantic 0.8552 (−0.0003), tokens 1964 vs 1973; index time 24–33 s vs 30.9 s, size 509.6 vs 502.1 MiB. STOP reported to the lead; the user accepted the deficit (Option A). `csp-default.json` re-recorded from the AST run; `csp-regex-defs.json` keeps the old baseline reproducible; `csp-bm25.json` re-recorded (0.8563 → 0.8579).
+- [x] (2026-12-11 19:00 KST) T007 symbol-level candidates as an opt-in mode with a `symbols` variant
+  Evidence: `cargo test -p code-search-please --lib chunking -- --include-ignored` (mode on: each short definition one candidate with its leading comment, `Big` > 80 lines chunked as today; mode off byte-identical to the default) plus a full-corpus `--variant symbols` run.
+- [x] (2026-12-11 21:00 KST) T008 adopt or reject symbol-level candidates
+  Evidence: `symbols` overall 0.8549 (−0.0023), symbol 0.9670, architecture 0.7971, semantic 0.8515, mean tokens 2176 (+11%), index 619 MiB (+22%) → rejected and removed. After removal `--variant default` and `--variant regex-defs` reproduce the committed results byte for byte.
+- [x] (2026-12-11 21:20 KST) T009 record the divergence and the decision
+  Evidence: ADR-0009 (+ index row); semble.md §4.3, §4.9 (schema 6), §4.12, §6.1 item 13; `benchmarks/README.md` variant list (`regex-defs`), baseline table, semble comparison recomputed against `semble-hybrid-570abf22479d.json` (43/63 repos identical, was 47), BM25 row.
+
 ## Decision Log
 
 - 2026-12-11: extraction uses `tags.scm` queries on the existing parse; `process()` and a node-kind table rejected (see Non-Goals).
@@ -109,6 +120,9 @@ Considered and not built:
 - 2026-12-11: first T006 run (AST default vs baseline): overall 0.857167 vs 0.857212, `compare --fail-on-regression` fails. Per-query diffs against `regex-defs` traced java/typescript/scala losses partly to extraction gaps: bundled tags queries miss forms the keyword pattern recognises (TS `type` aliases, `enum`, `namespace`; Java `enum`, `record`, `@interface`; Scala abstract `def`; C# `struct`, `enum`, `record`, `namespace`; C++ `namespace`). csp appends small supplement queries (`chunking/queries/csp-<lang>.scm`) for exactly those forms, so extraction never knows less than the fallback it replaces; a test compiles each one and checks its captures. Other per-query moves (an embedded `toString` now matching every Java `toString` method, Kotlin `fun <T> withTimeout` now captured) are the intended semantics, not defects.
 - 2026-12-11: second T006 run (with supplements): overall 0.857166 vs 0.857212, still failing; scala now even, typescript −0.0045 (was −0.0106). One remaining move was an extraction defect: nlohmann-json `adl_serializer` (rank 1→2) — the macro line `NLOHMANN_JSON_NAMESPACE_BEGIN` makes tree-sitter-cpp wrap `struct adl_serializer` in an `ERROR` node, so the chunk claimed "parsed, no definitions" and lost the keyword boost. A chunk that overlaps an `ERROR`/`MISSING` node is now *not extracted* (`None`, keyword fallback); `AstChunks::definitions` becomes one `Option` per boundary.
 - 2026-12-11: third T006 run (parse-error fallback): overall 0.856455 (−0.000757), worse than without it (0.857166, −0.000046). `adl_serializer` recovered, but macro-heavy C++ lost more: abseil `StrCat` 1→3 / `Status` 1→2, fmtlib `basic_format_args` 1→2 (cpp +0.0211 → +0.0061). Whole-chunk regex fallback in ERROR-bearing chunks gives back the false positives AST extraction removed. Reverted; the C++-after-macro miss stays a known limitation. Gate still fails by 0.000046 overall (symbol +0.0034, architecture −0.0010, semantic −0.0003); the remaining per-query losses are intended semantics (embedded `toString` matching every Java `toString`, Kotlin `withTimeout` captured, ecto/zod ordering among two defining files). Per the T006 STOP rule this goes to the lead before any further change. Index time: AST 24.0–33.2 s vs base 30.9 s (≤1.1×, noisy); saved index size 509.6 vs 502.1 MiB (+1.5%). Two runs of each build are byte-identical; `regex-defs` reproduces the committed baseline byte for byte except the variant name.
+
+- 2026-12-11: user decision (via lead, Option A): accept the −0.000046 overall NDCG@10 deficit. Builds are deterministic, so it is a real but negligible deficit (0.857166 vs 0.857212), traded for symbol +0.0034 (architecture −0.0010, semantic −0.0003). Re-record `csp-default.json` from the AST run and keep `regex-defs` as the reproducible old baseline. The reverted ERROR-node fallback stays a known limitation.
+- 2026-12-11: T008 — symbol-level candidates rejected (overall 0.8549, symbol 0.9670, architecture 0.7971, semantic 0.8515, mean tokens 2176 (+11%), index 619 MiB (+22%)): NDCG@10 fell and tokens rose. The mode, its `symbols` variant and `chunking/symbols.rs` are removed; `CHUNKER_VERSION` stays 1.
 
 ## Surprises & Discoveries
 

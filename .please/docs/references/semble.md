@@ -141,6 +141,23 @@ Same contract as semble `tokens.py`:
   chunking before paying for a fetch. 264/265 `EXTENSION_TO_LANGUAGE` names resolve (`wolfram` is
   the sole gap). See [ADR-0004](../decisions/0004-rust-grammar-coverage-language-pack.md) for the
   single-binary ↔ runtime-cache trade-off.
+- **Divergence** (intentional, #131, [ADR-0009](../decisions/0009-ast-definition-detection.md)):
+  on the tree it already parsed for boundaries, `try_chunk_with_definitions` runs the grammar's
+  `tags.scm` query (`tree_sitter_language_pack::get_tags_query`) and records each chunk's
+  definitions (`Definition { name, kind, line }`, attributed to the chunk holding the name).
+  TypeScript/TSX run the JavaScript query plus tree-sitter-typescript's own `tags.scm`
+  (vendored in `chunking/queries/`), and csp appends small supplements (`csp-<lang>.scm`) for
+  definition forms the keyword pattern knows but the bundled query misses (TS `type`/`enum`/
+  `namespace`, Java `enum`/`record`/`@interface`, Scala abstract `def`, C# `struct`/`enum`/
+  `record`/`namespace`, C++ `namespace`). Kinds kept: class, constructor, enum, extension,
+  function, interface, macro, method, mixin, module, namespace, object, struct, trait, type,
+  union. A chunk's definitions are three-state: not extracted (no tags query, a query that fails
+  to compile, or line fallback → `None`), parsed with none (`Some([])`), or some. Upstream does
+  not extract definitions; chunk boundaries are unchanged, so `CHUNKER_VERSION` stays 1.
+  Known limitation: a definition tree-sitter wraps in an `ERROR` node (a C++ `struct` after an
+  unexpanded macro line) is invisible to the query, so its chunk counts as parsed with none;
+  falling back to the regex for such chunks was measured and reverted (ADR-0009). Symbol-level
+  candidates (one chunk per definition ≤ 80 lines) were measured and rejected.
 - `_merge_node_inner` (greedy pack), `_merge_adjacent_chunks`, `chunk_lines` fallback — same
   shape as semble. Byte offsets are converted to char offsets for multibyte safety.
 - **Divergence** (intentional, #259): `chunk_lines` splits with `split_lines_keep_ends`, which
@@ -285,8 +302,10 @@ The public façade (parallels `SembleIndex`):
   manifest and `retriever` / `sparseModelId`, plus csp-only `chunkerFingerprint` and per-file
   `missingGrammar` (#94, ADR-0005 amendment), and a csp-only per-file `slot` on every
   `chunks.json` entry (#168: orders chunks the chunker split from one long line, which share
-  `startLine`); `INDEX_SCHEMA_VERSION = 5`; load rejects other versions, chunk/vector/sparse-order
-  count mismatches, and a chunk whose `slot` is not its position among its file's chunks, and
+  `startLine`) and, since #131, an optional csp-only `definitions` list per entry (the chunk's
+  extracted definitions, kept outside `ChunkDict`); `INDEX_SCHEMA_VERSION = 6`; load rejects other
+  versions, chunk/vector/sparse-order count mismatches, a malformed `definitions` value, and a
+  chunk whose `slot` is not its position among its file's chunks, and
   loads the model the manifest
   names, failing when its kind differs from the manifest's `modelKind` — csp-only, #166). `from_path_with_retriever` is the seam tests use to pin a retriever.
 - `merge(Vec<(source, CspIndex)>)` (`index/merge.rs`, upstream #263) — one in-memory index over
@@ -358,6 +377,14 @@ Ported faithfully (`LazyLock<Regex>` for the static patterns, `RefCell<HashMap>`
   case-insensitive; `DEFINITION_BOOST_MULTIPLIER = 3.0`, ×1.5 on stem match); NL →
   `_boost_stem_matches` (`STEM_BOOST_MULTIPLIER = 1.0`, ≥0.10 ratio, prefix-match morphology) +
   `_boost_embedded_symbols` (`EMBEDDED_SYMBOL_BOOST_SCALE = 0.5`, `EMBEDDED_STEM_MIN_LEN = 4`).
+- **Divergence** (intentional, #131, [ADR-0009](../decisions/0009-ast-definition-detection.md)):
+  "does this chunk define the symbol" (`chunk_defines_symbol`, used by the symbol-definition
+  boost and the embedded-symbol boost) reads the chunk's extracted definitions when it has them —
+  an exact name, or the last segment of a `.`/`::`-qualified one — and falls back to upstream's
+  keyword regex only when the chunk was not extracted (`definitions: None`). A parsed chunk with
+  no definitions gets no definition boost, so `class Foo` inside a string or comment no longer
+  counts, and definitions the keyword list never covered (`const fetchUser = () => …`) now do.
+  Multipliers (×3, ×1.5 stem, ×0.5 embedded) are unchanged.
 - `boost_multi_chunk_files` (**wired** into search): top chunk per file boosted by
   `max_score * FILE_COHERENCE_BOOST_FRAC` (=0.3 since #341; was 0.2) × (file score sum / max file sum).
 
@@ -598,6 +625,11 @@ Clean two-layer split:
 12. **Sparse index persistence** — upstream writes `index.npz` (NumPy); csp writes
     `sparse_index.bin`, a little-endian binary layout (magic `CSPSPIX\0`, version, vocab size,
     doc ids, offsets, docs, weights) validated on load (ADR-0006).
+13. **Definitions from the parse tree** (#131, ADR-0009) — the definition boosts read each
+    chunk's tags-query definitions and use upstream's keyword regex only for chunks that were
+    not extracted. Multipliers are unchanged. Full corpus: overall NDCG@10 0.857166 vs 0.857212
+    with the regex (−0.000046, accepted), symbol +0.0034. Definitions persist in `chunks.json`
+    outside `ChunkDict` (schema 6), so wire output is unchanged.
 
 ### 6.2 Open stubs & gaps (verify before claiming runtime parity)
 
