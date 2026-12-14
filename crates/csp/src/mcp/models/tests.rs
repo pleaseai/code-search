@@ -31,6 +31,7 @@ fn index_with(model: Model, retriever: &Retriever) -> CspIndex {
         root: None,
         content: CODE.to_vec(),
         files: Default::default(),
+        graph: Default::default(),
     })
 }
 

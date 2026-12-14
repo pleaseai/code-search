@@ -1,0 +1,385 @@
+//! Index-wide call resolution (#132).
+//!
+//! A call's name is matched against every symbol of the same partition (one
+//! repo of a merged index; the whole index otherwise):
+//! - a call whose name matches no symbol yields no edge;
+//! - a call never resolves to the symbol it is made from (a self-call is not
+//!   a caller);
+//! - one match scores `1.0`;
+//! - among several, the only one in the caller's own file — or failing that,
+//!   the only one in a file the caller's file imports — scores
+//!   [`AMBIGUOUS_LOCAL_CONFIDENCE`] and the others get no edge;
+//! - otherwise each of the `k` matches scores `1/k`.
+//!
+//! Edges are deduplicated per (caller, callee), keeping the highest
+//! confidence. A call made from a test file is a [`EdgeKind::Tests`] edge.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ops::Range;
+
+use super::imports::{resolve_imports, ModuleIndex};
+use super::{FileGraph, FileGraphs, GraphSymbol};
+use crate::types::Chunk;
+
+/// Confidence of a call resolved to the one candidate in the caller's file
+/// or in a file it imports, among several same-named symbols.
+pub const AMBIGUOUS_LOCAL_CONFIDENCE: f64 = 0.8;
+
+/// A symbol: its file's position in [`CallGraph::files`] and its index in that
+/// file's [`FileGraph::symbols`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct SymbolId {
+    pub file: u32,
+    pub symbol: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum EdgeKind {
+    /// A call from a non-test file.
+    Calls,
+    /// A call from a test file.
+    Tests,
+}
+
+/// A resolved call edge.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Edge {
+    /// The calling file.
+    pub caller_file: u32,
+    /// The calling symbol, or `None` for a call at file level.
+    pub caller: Option<u32>,
+    /// The first line of the deduplicated calls (where a file-level call is).
+    pub line: u32,
+    pub callee: SymbolId,
+    pub kind: EdgeKind,
+    pub confidence: f64,
+}
+
+impl Edge {
+    /// The calling symbol, when the call is inside one.
+    pub fn caller_symbol(&self) -> Option<SymbolId> {
+        self.caller.map(|symbol| SymbolId {
+            file: self.caller_file,
+            symbol,
+        })
+    }
+}
+
+/// Per-language extraction and resolution counts (FR-9).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LanguageGraphStats {
+    pub files: usize,
+    pub symbols: usize,
+    pub calls: usize,
+    /// Calls whose name matched no symbol (or only the caller itself).
+    pub unresolved_calls: usize,
+    /// Edges after deduplication, and how many of them are ambiguous
+    /// (confidence below 1).
+    pub edges: usize,
+    pub ambiguous_edges: usize,
+    pub imports: usize,
+    pub unresolved_imports: usize,
+}
+
+/// The resolved call graph of one index, with its symbols mapped to chunks.
+#[derive(Debug, Default)]
+pub struct CallGraph {
+    /// Indexed paths with graph facts, sorted.
+    pub files: Vec<String>,
+    test: Vec<bool>,
+    symbols: Vec<Vec<GraphSymbol>>,
+    edges: Vec<Edge>,
+    /// Edge indices by callee.
+    incoming: HashMap<SymbolId, Vec<usize>>,
+    /// Edge indices by calling symbol.
+    outgoing: HashMap<SymbolId, Vec<usize>>,
+    /// The chunk holding each symbol's name, per file.
+    symbol_chunk: Vec<Vec<Option<usize>>>,
+    /// Symbols whose name each chunk holds (empty for most chunks).
+    chunk_symbols: HashMap<usize, Vec<SymbolId>>,
+    /// Each file's chunk range.
+    file_chunks: Vec<Range<usize>>,
+    pub stats: BTreeMap<String, LanguageGraphStats>,
+}
+
+impl CallGraph {
+    pub fn is_empty(&self) -> bool {
+        self.edges.is_empty()
+    }
+
+    pub fn edges(&self) -> &[Edge] {
+        &self.edges
+    }
+
+    pub fn is_test_file(&self, file: u32) -> bool {
+        self.test.get(file as usize).copied().unwrap_or(false)
+    }
+
+    pub fn symbol(&self, id: SymbolId) -> Option<&GraphSymbol> {
+        self.symbols.get(id.file as usize)?.get(id.symbol as usize)
+    }
+
+    /// Edges into `id`.
+    pub fn callers(&self, id: SymbolId) -> impl Iterator<Item = &Edge> {
+        self.incoming
+            .get(&id)
+            .into_iter()
+            .flatten()
+            .map(|&e| &self.edges[e])
+    }
+
+    /// Edges out of `id`.
+    pub fn callees(&self, id: SymbolId) -> impl Iterator<Item = &Edge> {
+        self.outgoing
+            .get(&id)
+            .into_iter()
+            .flatten()
+            .map(|&e| &self.edges[e])
+    }
+
+    /// Symbols whose name lies in chunk `chunk`.
+    pub fn chunk_symbols(&self, chunk: usize) -> &[SymbolId] {
+        self.chunk_symbols.get(&chunk).map_or(&[], Vec::as_slice)
+    }
+
+    /// The chunk holding `id`'s name.
+    pub fn symbol_chunk(&self, id: SymbolId) -> Option<usize> {
+        *self
+            .symbol_chunk
+            .get(id.file as usize)?
+            .get(id.symbol as usize)?
+    }
+
+    /// The chunk an edge's call comes from: its calling symbol's chunk, or
+    /// for a file-level call the chunk holding the call's line.
+    pub fn caller_chunk(&self, edge: &Edge, chunks: &[Chunk]) -> Option<usize> {
+        if let Some(id) = edge.caller_symbol() {
+            return self.symbol_chunk(id);
+        }
+        let range = self.file_chunks.get(edge.caller_file as usize)?.clone();
+        range.into_iter().find(|&i| {
+            chunks
+                .get(i)
+                .is_some_and(|c| c.start_line <= edge.line && edge.line <= c.end_line)
+        })
+    }
+}
+
+/// Each indexed file's chunk range, from the contiguous runs in `chunks`.
+fn chunk_ranges(chunks: &[Chunk]) -> HashMap<&str, Range<usize>> {
+    let mut ranges: HashMap<&str, Range<usize>> = HashMap::new();
+    for (i, chunk) in chunks.iter().enumerate() {
+        ranges
+            .entry(chunk.file_path.as_str())
+            .and_modify(|r| r.end = i + 1)
+            .or_insert(i..i + 1);
+    }
+    ranges
+}
+
+/// The chunk of `range` holding `symbol`'s name: the one listing it among
+/// its extracted definitions, else the first whose lines include its line.
+fn locate(symbol: &GraphSymbol, range: &Range<usize>, chunks: &[Chunk]) -> Option<usize> {
+    let defines = |c: &Chunk| {
+        c.definitions.as_ref().is_some_and(|defs| {
+            defs.iter()
+                .any(|d| d.name == symbol.name && d.line == symbol.line)
+        })
+    };
+    let covers = |c: &Chunk| c.start_line <= symbol.line && symbol.line <= c.end_line;
+    range
+        .clone()
+        .find(|&i| defines(&chunks[i]))
+        .or_else(|| range.clone().find(|&i| covers(&chunks[i])))
+}
+
+/// The partition a path belongs to: its first segment in a merged index
+/// (`"{label}/{path}"`), the whole index otherwise.
+fn partition(path: &str, merged: bool) -> &str {
+    if merged {
+        path.split('/').next().unwrap_or("")
+    } else {
+        ""
+    }
+}
+
+/// Pick the edges one call resolves to, as (callee, confidence) pairs.
+fn pick(
+    candidates: &[SymbolId],
+    caller: Option<SymbolId>,
+    caller_file: u32,
+    imported: &HashSet<u32>,
+) -> Vec<(SymbolId, f64)> {
+    let rest: Vec<SymbolId> = candidates
+        .iter()
+        .copied()
+        .filter(|&c| Some(c) != caller)
+        .collect();
+    match rest.len() {
+        0 => Vec::new(),
+        1 => vec![(rest[0], 1.0)],
+        k => {
+            let only = |keep: &dyn Fn(&SymbolId) -> bool| {
+                let mut kept = rest.iter().copied().filter(|c| keep(c));
+                match (kept.next(), kept.next()) {
+                    (Some(one), None) => Some(one),
+                    _ => None,
+                }
+            };
+            if let Some(local) =
+                only(&|c| c.file == caller_file).or_else(|| only(&|c| imported.contains(&c.file)))
+            {
+                return vec![(local, AMBIGUOUS_LOCAL_CONFIDENCE)];
+            }
+            let share = 1.0 / k as f64;
+            rest.into_iter().map(|c| (c, share)).collect()
+        }
+    }
+}
+
+/// Resolve the call graph of an index from its per-file facts. `merged` marks
+/// a merged index, whose repos resolve separately.
+pub fn resolve(graphs: &FileGraphs, chunks: &[Chunk], merged: bool) -> CallGraph {
+    let files: Vec<String> = graphs.keys().cloned().collect();
+    let facts: Vec<&FileGraph> = graphs.values().collect();
+    let ranges = chunk_ranges(chunks);
+    let file_chunks: Vec<Range<usize>> = files
+        .iter()
+        .map(|path| ranges.get(path.as_str()).cloned().unwrap_or(0..0))
+        .collect();
+
+    // Symbol names, per partition.
+    let mut by_name: HashMap<(&str, &str), Vec<SymbolId>> = HashMap::new();
+    let mut symbol_chunk: Vec<Vec<Option<usize>>> = Vec::with_capacity(files.len());
+    let mut chunk_symbols: HashMap<usize, Vec<SymbolId>> = HashMap::new();
+    for (file, (path, graph)) in files.iter().zip(&facts).enumerate() {
+        let file = file as u32;
+        let mut located = Vec::with_capacity(graph.symbols.len());
+        for (index, symbol) in graph.symbols.iter().enumerate() {
+            let id = SymbolId {
+                file,
+                symbol: index as u32,
+            };
+            by_name
+                .entry((partition(path, merged), symbol.name.as_str()))
+                .or_default()
+                .push(id);
+            let chunk = locate(symbol, &file_chunks[file as usize], chunks);
+            if let Some(chunk) = chunk {
+                chunk_symbols.entry(chunk).or_default().push(id);
+            }
+            located.push(chunk);
+        }
+        symbol_chunk.push(located);
+    }
+
+    // Imports, per partition.
+    let mut modules: HashMap<&str, ModuleIndex> = HashMap::new();
+    let mut members: HashMap<&str, Vec<(u32, &str)>> = HashMap::new();
+    for (file, path) in files.iter().enumerate() {
+        members
+            .entry(partition(path, merged))
+            .or_default()
+            .push((file as u32, path.as_str()));
+    }
+    for (part, list) in members {
+        modules.insert(part, ModuleIndex::new(list.into_iter()));
+    }
+
+    let language_of = |path: &str| -> String {
+        ranges
+            .get(path)
+            .and_then(|r| chunks[r.start].language.clone())
+            .unwrap_or_default()
+    };
+    let mut stats: BTreeMap<String, LanguageGraphStats> = BTreeMap::new();
+    let mut best: HashMap<(u32, Option<u32>, SymbolId), (f64, u32)> = HashMap::new();
+    let mut order: Vec<(u32, Option<u32>, SymbolId)> = Vec::new();
+    for (file, (path, graph)) in files.iter().zip(&facts).enumerate() {
+        let file = file as u32;
+        let part = partition(path, merged);
+        let (imported, unresolved_imports) =
+            resolve_imports(&modules[part], (file, path), &graph.imports);
+        let entry = stats.entry(language_of(path)).or_default();
+        entry.files += 1;
+        entry.symbols += graph.symbols.len();
+        entry.calls += graph.calls.len();
+        entry.imports += graph.imports.len();
+        entry.unresolved_imports += unresolved_imports;
+        for call in &graph.calls {
+            let caller = call.caller.map(|symbol| SymbolId { file, symbol });
+            let candidates = by_name
+                .get(&(part, call.name.as_str()))
+                .map_or(&[][..], Vec::as_slice);
+            let picked = pick(candidates, caller, file, &imported);
+            if picked.is_empty() {
+                entry.unresolved_calls += 1;
+            }
+            for (callee, confidence) in picked {
+                let key = (file, call.caller, callee);
+                match best.get_mut(&key) {
+                    Some(slot) => slot.0 = slot.0.max(confidence),
+                    None => {
+                        best.insert(key, (confidence, call.line));
+                        order.push(key);
+                    }
+                }
+            }
+        }
+    }
+
+    let mut edges = Vec::with_capacity(order.len());
+    let mut incoming: HashMap<SymbolId, Vec<usize>> = HashMap::new();
+    let mut outgoing: HashMap<SymbolId, Vec<usize>> = HashMap::new();
+    for key in order {
+        let (caller_file, caller, callee) = key;
+        let (confidence, line) = best[&key];
+        let test = facts[caller_file as usize].test;
+        let entry = stats
+            .entry(language_of(&files[caller_file as usize]))
+            .or_default();
+        entry.edges += 1;
+        if confidence < 1.0 {
+            entry.ambiguous_edges += 1;
+        }
+        let index = edges.len();
+        edges.push(Edge {
+            caller_file,
+            caller,
+            line,
+            callee,
+            kind: if test {
+                EdgeKind::Tests
+            } else {
+                EdgeKind::Calls
+            },
+            confidence,
+        });
+        incoming.entry(callee).or_default().push(index);
+        if let Some(symbol) = caller {
+            outgoing
+                .entry(SymbolId {
+                    file: caller_file,
+                    symbol,
+                })
+                .or_default()
+                .push(index);
+        }
+    }
+
+    CallGraph {
+        test: facts.iter().map(|g| g.test).collect(),
+        symbols: facts.iter().map(|g| g.symbols.clone()).collect(),
+        files,
+        edges,
+        incoming,
+        outgoing,
+        symbol_chunk,
+        chunk_symbols,
+        file_chunks,
+        stats,
+    }
+}
+
+#[cfg(test)]
+mod tests;

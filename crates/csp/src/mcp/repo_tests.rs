@@ -42,6 +42,7 @@ fn repo_index(source: &str) -> CspIndex {
         root: None,
         content: vec![ContentType::Code],
         files: Default::default(),
+        graph: Default::default(),
     })
 }
 

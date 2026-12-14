@@ -27,6 +27,7 @@ fn index_with_chunk() -> CspIndex {
         root: None,
         content: vec![ContentType::Code],
         files: Default::default(),
+        graph: Default::default(),
     })
 }
 

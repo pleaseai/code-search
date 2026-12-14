@@ -40,6 +40,7 @@ fn build_index(chunks: Vec<Chunk>) -> CspIndex {
         root: None,
         content: DEFAULT_CONTENT.to_vec(),
         files: Default::default(),
+        graph: Default::default(),
     })
 }
 
@@ -654,6 +655,39 @@ fn incremental_rebuild_reuses_definitions_of_unchanged_files() {
         .find(|c| c["filePath"] == "a.ts")
         .unwrap();
     assert_eq!(a_entry["definitions"][0]["name"], "reusedSentinel");
+}
+
+#[test]
+fn load_or_build_rebuilds_a_schema_6_cache() {
+    // AC-007 (#132): a cache written before call-graph facts (schema 6, no
+    // `graph.json`) is rebuilt, not searched or reused with its edges missing.
+    let home = tempdir().unwrap();
+    let (src, cache_dir) = build_valid_cache(home.path());
+    let src_str = src.path().to_string_lossy().into_owned();
+    let manifest_path = cache_dir.join("manifest.json");
+    let mut manifest = read_json(&manifest_path);
+    manifest["schemaVersion"] = serde_json::json!(6);
+    write_json(&manifest_path, &manifest);
+    std::fs::remove_file(cache_dir.join("graph.json")).unwrap();
+
+    assert!(load_previous_for_incremental(
+        &cache_dir,
+        DEFAULT_MODEL_NAME,
+        &load_retriever(),
+        &query_model(DEFAULT_MODEL_NAME),
+        DEFAULT_CONTENT
+    )
+    .is_none());
+    let opts = LoadOrBuildOptions {
+        base_dir: Some(home.path().join(".csp")),
+        ..Default::default()
+    };
+    load_or_build_index(&src_str, &opts).unwrap();
+    assert_eq!(
+        read_json(&manifest_path)["schemaVersion"],
+        serde_json::json!(crate::indexing::index::INDEX_SCHEMA_VERSION)
+    );
+    assert!(cache_dir.join("graph.json").exists());
 }
 
 #[test]

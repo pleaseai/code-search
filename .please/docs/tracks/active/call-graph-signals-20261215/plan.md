@@ -48,17 +48,17 @@ _No ADR in force is contradicted: ADR-0009 keeps the #131 definition boosts unch
 
 ## Tasks
 
-- [ ] T001 [SPIKE] Measure call-site and import extraction coverage on the 19 benchmark languages, and add csp supplement queries for the gaps (file: crates/csp/src/chunking/queries/)
+- [x] T001 [SPIKE] Measure call-site and import extraction coverage on the 19 benchmark languages, and add csp supplement queries for the gaps (file: crates/csp/src/chunking/queries/)
   Validation: a per-language table (bundled call captures, supplement call captures, import captures, sample counts from one benchmark repo per language) recorded in the Decision Log; every supplement compiles.
   Method: the `#[ignore]` network tests for supplement compilation, plus a scratch count over `mise run bench:quality`'s synced repos.
   STOP: fewer than 14 of 19 languages yield call sites.
 - [ ] T002 Add gold-file recall@10, a per-query side file and recall plus symbol-floor checks to csp-bench, then re-record the baseline (file: benchmarks/src/run.rs)
   Validation: the re-recorded `csp-default.json`, `csp-regex-defs.json` and `csp-bm25.json` differ from the committed files only by the added recall fields (AC-011). `compare --fail-on-regression` fails on a candidate that lowers recall@10 or symbol NDCG@10, and older results files still parse.
   Method: `cargo test -p csp-bench`, plus a `git diff` of the re-recorded files filtered to non-recall lines.
-- [ ] T003 Extract per-file graph facts while chunking, without changing chunks or definitions (file: crates/csp/src/chunking/core.rs) (depends on T001)
+- [x] T003 Extract per-file graph facts while chunking, without changing chunks or definitions (file: crates/csp/src/chunking/core.rs) (depends on T001)
   Validation: for an offline Python fixture, facts list each symbol's line range, each call with its enclosing symbol, the imports and the test flag. A file that fails to parse yields no facts, and chunks and definitions are byte-identical to before.
   Method: offline `tree-sitter-python` unit tests in `core.rs` and `cargo test --workspace`.
-- [ ] T004 Persist graph facts per file and resolve the call graph index-wide on build, incremental rebuild, load and merge (file: crates/csp/src/indexing/create.rs) (depends on T003)
+- [x] T004 Persist graph facts per file and resolve the call graph index-wide on build, incremental rebuild, load and merge (file: crates/csp/src/indexing/create.rs) (depends on T003)
   Validation: incremental rebuilds after an edit, a delete and a rename yield the same resolved edges as a full rebuild, including an unchanged file whose call target was deleted (AC-006); a schema-6 cache rebuilds (AC-007) while an explicit schema-6 `--index` keeps the mismatch error; confidence follows the Architecture Decision rule (AC-001); save/load and merge round-trip the graph.
   Method: new tests beside `incremental_reindex_reuses_updates_and_prunes` and `load_or_build_rebuilds_a_schema_5_cache`, plus `cargo test --workspace`.
 - [ ] T005 Return each result's covering test in the library result and in CLI and MCP output (file: crates/csp/src/utils.rs) (depends on T004)
@@ -111,9 +111,40 @@ _No ADR in force is contradicted: ADR-0009 keeps the #131 definition boosts unch
 
 ## Progress
 
+- [x] (2026-12-15) T001 spike: 15/19 languages yield call sites (threshold 14), no STOP. Supplements `csp-graph-{lang}.scm` add calls for c/cpp/csharp/swift and imports for all 15.
+  Evidence: ignored test `graph_supplements_compile_and_capture_calls_and_imports` passes for 16 grammars (tsx included); per-language counts in the Decision Log.
+- [x] (2026-12-15) T003 graph facts extracted during chunking (`chunking/graph.rs`, `FileGraph` in `graph/mod.rs`), `CHUNKER_VERSION` 1→2, test flag from `ranking::penalties::is_test_path`.
+  Evidence: `cargo test -p code-search-please --lib graph::` 19 passed; chunking `--ignored` 13 passed; existing chunk/definition tests unchanged and green; line-fallback files carry no graph.
+- [x] (2026-12-15) T004 `graph.json` persisted per file, `INDEX_SCHEMA_VERSION` 6→7, `CallGraph` resolved on build/load/merge (merge re-keys by repo label), incremental reuse carries facts only for unchanged files.
+  Evidence: `cargo test --workspace` 519 lib passed; ignored `incremental_graph_matches_a_full_rebuild` (AC-006) passes; `load_or_build_rebuilds_a_schema_6_cache` (AC-007) and `load_rejects_a_schema_6_index` pass; `/verify`: fresh index writes schema 7 + graph.json (94 files, 10,728 calls on crates/csp/src), a downgraded schema-6 cache rebuilds to 7, explicit schema-6 `--index` exits 1 with `Index schema version mismatch: expected 7, got 6`.
+  Test changes: three schema assertions moved 6→7 (`save_writes_manifest_fields`, `load_rejects_a_schema_5_index` message, `shimmer_index_round_trips_through_disk`) — the version bump itself, not a weakening.
+
 ## Decision Log
 
 - 2026-12-15: Resolve edges at build and load, not persisted, so AC-006 holds by construction.
 - 2026-12-15: Per-query benchmark data goes to a side file, keeping results JSON reproducible.
+- 2026-12-15: T001 coverage (one benchmark repo per language; calls / imports with supplements). Bundled `@reference.call` exists for 11/19 (elixir, go, java, javascript, kotlin, lua, python, ruby, rust, scala, typescript); csharp bundled tags only have `@reference.send/class/interface`; c, cpp, swift have tags but no references; bash, haskell, php, zig have no tags query (no definitions, so no edges).
+
+  | Language | Repo (files) | Calls | Imports |
+  |---|---|---|---|
+  | c | redis (750) | 80591 | 1787 |
+  | cpp | fmtlib (46) | 11235 | 131 |
+  | csharp | newtonsoft-json (945) | 45264 | 4985 |
+  | elixir | plug (78) | 11662 | 171 |
+  | go | gin (99) | 9016 | 516 |
+  | java | gson (259) | 18308 | 2554 |
+  | javascript | express (141) | 11002 | 399 |
+  | kotlin | ktor (2353) | 85174 | 12754 |
+  | lua | telescope.nvim (75) | 5798 | 278 |
+  | python | flask (83) | 3912 | 649 |
+  | ruby | sinatra (147) | 41008 | 219 |
+  | rust | axum (291) | 9260 | 1596 |
+  | scala | circe (230) | 4487 | 1108 |
+  | swift | alamofire (97) | 11020 | 181 |
+  | typescript | zod (364) | 31593 | 986 |
+  | bash / haskell / php / zig | — | 0 | 0 |
+
+  15/19 ≥ 14: no STOP.
+- 2026-12-15: `graph.json` stores per-file facts keyed by indexed path; the test flag is fixed at extraction from the original indexed path, so merged indexes (re-keyed `{label}/{path}`) keep it. A merged index resolves per repo (first path segment), never across repos.
 
 ## Surprises & Discoveries

@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
+use crate::graph::FileGraphs;
 use crate::indexing::lexical::LexicalIndex;
 use crate::types::Chunk;
 
@@ -64,6 +65,8 @@ pub struct PreviousIndex {
     pub vectors: Vec<Vec<f32>>,
     pub files: FileManifest,
     pub sparse_index: LexicalIndex,
+    /// Per-file call-graph facts (#132), reused for unchanged files.
+    pub graph: FileGraphs,
 }
 
 impl PreviousIndex {
@@ -75,6 +78,7 @@ impl PreviousIndex {
         vectors: Vec<Vec<f32>>,
         files: FileManifest,
         sparse_index: LexicalIndex,
+        graph: FileGraphs,
     ) -> Result<Self, String> {
         let chunk_count = chunks.len();
         if chunk_count != vectors.len() || chunk_count != sparse_index.doc_order().len() {
@@ -84,12 +88,14 @@ impl PreviousIndex {
             return Err("Persisted index has no file manifest".into());
         }
         validate_layout(&chunks, &files, sparse_index.doc_order())?;
+        validate_graph_keys(&files, &graph)?;
 
         Ok(Self {
             chunks,
             vectors,
             files,
             sparse_index,
+            graph,
         })
     }
 }
@@ -153,6 +159,20 @@ fn validate_manifest(
         return Err("Sparse document order does not match the file manifest".into());
     }
     Ok(())
+}
+
+/// Every file with graph facts must be in a non-empty file manifest: facts
+/// for a file the index does not hold would resolve edges to nothing.
+pub(crate) fn validate_graph_keys(files: &FileManifest, graph: &FileGraphs) -> Result<(), String> {
+    if files.is_empty() {
+        return Ok(());
+    }
+    match graph.keys().find(|path| !files.contains_key(*path)) {
+        Some(path) => Err(format!(
+            "Graph facts recorded for {path}, which is not indexed"
+        )),
+        None => Ok(()),
+    }
 }
 
 /// Each file's chunks are one contiguous run with non-decreasing `start_line`,

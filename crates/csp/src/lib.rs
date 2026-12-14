@@ -5,6 +5,7 @@
 //! (`crates/csp-node`, published as `@pleaseai/csp-sdk`) bind.
 
 pub mod chunking;
+pub mod graph;
 pub mod indexing;
 pub mod mcp;
 pub mod ranking;
