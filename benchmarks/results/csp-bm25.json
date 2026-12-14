@@ -10,7 +10,13 @@
   "summary": {
     "ndcg10": 0.8579,
     "ndcg5": 0.844,
+    "recall10": 0.9655,
     "tokens": 1790.0,
+    "by_category_recall": {
+      "architecture": 0.9435,
+      "semantic": 0.9675,
+      "symbol": 0.9933
+    },
     "by_category": {
       "architecture": 0.8021,
       "semantic": 0.8528,
@@ -22,114 +28,133 @@
       "repos": 3,
       "ndcg10": 0.877,
       "ndcg5": 0.8738,
+      "recall10": 0.95,
       "tokens": 1511.0
     },
     "c": {
       "repos": 3,
       "ndcg10": 0.7606,
       "ndcg5": 0.7255,
+      "recall10": 0.9333,
       "tokens": 1634.0
     },
     "cpp": {
       "repos": 3,
       "ndcg10": 0.8843,
       "ndcg5": 0.8706,
+      "recall10": 1.0,
       "tokens": 1482.0
     },
     "csharp": {
       "repos": 3,
       "ndcg10": 0.8716,
       "ndcg5": 0.8512,
+      "recall10": 0.9833,
       "tokens": 1419.0
     },
     "elixir": {
       "repos": 3,
       "ndcg10": 0.8986,
       "ndcg5": 0.8986,
+      "recall10": 1.0,
       "tokens": 4058.0
     },
     "go": {
       "repos": 3,
       "ndcg10": 0.9046,
       "ndcg5": 0.8966,
+      "recall10": 0.975,
       "tokens": 2137.0
     },
     "haskell": {
       "repos": 3,
       "ndcg10": 0.7765,
       "ndcg5": 0.7604,
+      "recall10": 0.9833,
       "tokens": 1664.0
     },
     "java": {
       "repos": 3,
       "ndcg10": 0.8387,
       "ndcg5": 0.8226,
+      "recall10": 0.9421,
       "tokens": 1798.0
     },
     "javascript": {
       "repos": 3,
       "ndcg10": 0.8982,
       "ndcg5": 0.8764,
+      "recall10": 0.975,
       "tokens": 1536.0
     },
     "kotlin": {
       "repos": 3,
       "ndcg10": 0.8112,
       "ndcg5": 0.7866,
+      "recall10": 0.95,
       "tokens": 2899.0
     },
     "lua": {
       "repos": 3,
       "ndcg10": 0.8334,
       "ndcg5": 0.8334,
+      "recall10": 0.9667,
       "tokens": 1650.0
     },
     "php": {
       "repos": 3,
       "ndcg10": 0.8653,
       "ndcg5": 0.8538,
+      "recall10": 0.9583,
       "tokens": 1433.0
     },
     "python": {
       "repos": 9,
       "ndcg10": 0.8725,
       "ndcg5": 0.8559,
+      "recall10": 0.9663,
       "tokens": 1681.0
     },
     "ruby": {
       "repos": 3,
       "ndcg10": 0.9168,
       "ndcg5": 0.9089,
+      "recall10": 0.975,
       "tokens": 1633.0
     },
     "rust": {
       "repos": 3,
       "ndcg10": 0.8491,
       "ndcg5": 0.8374,
+      "recall10": 0.9667,
       "tokens": 1645.0
     },
     "scala": {
       "repos": 3,
       "ndcg10": 0.9198,
       "ndcg5": 0.9198,
+      "recall10": 0.9491,
       "tokens": 1552.0
     },
     "swift": {
       "repos": 3,
       "ndcg10": 0.8585,
       "ndcg5": 0.8495,
+      "recall10": 0.9615,
       "tokens": 1450.0
     },
     "typescript": {
       "repos": 3,
       "ndcg10": 0.7235,
       "ndcg5": 0.6807,
+      "recall10": 0.925,
       "tokens": 1491.0
     },
     "zig": {
       "repos": 3,
       "ndcg10": 0.9098,
       "ndcg5": 0.9098,
+      "recall10": 0.9833,
       "tokens": 1556.0
     }
   },
@@ -142,6 +167,12 @@
       "tokens": 1425,
       "ndcg5": 0.8783771382562341,
       "ndcg10": 0.8885962581356583,
+      "recall10": 1.0,
+      "by_category_recall": {
+        "architecture": 1.0,
+        "semantic": 1.0,
+        "symbol": 1.0
+      },
       "by_category": {
         "architecture": 0.8154648767857288,
         "semantic": 0.8760663606094474,
@@ -156,6 +187,11 @@
       "tokens": 1816,
       "ndcg5": 0.7577324383928644,
       "ndcg10": 0.7783241304146362,
+      "recall10": 1.0,
+      "by_category_recall": {
+        "architecture": 1.0,
+        "semantic": 1.0
+      },
       "by_category": {
         "architecture": 0.6261859507142915,
         "semantic": 0.8290368569814177
@@ -169,6 +205,12 @@
       "tokens": 1527,
       "ndcg5": 0.8057009899594375,
       "ndcg10": 0.8656440877955914,
+      "recall10": 0.9761904761904762,
+      "by_category_recall": {
+        "architecture": 0.9285714285714286,
+        "semantic": 1.0,
+        "symbol": 1.0
+      },
       "by_category": {
         "architecture": 0.8527649114104973,
         "semantic": 0.8010190515371041,
@@ -183,6 +225,12 @@
       "tokens": 1513,
       "ndcg5": 0.9959860394574094,
       "ndcg10": 0.9959860394574094,
+      "recall10": 1.0,
+      "by_category_recall": {
+        "architecture": 1.0,
+        "semantic": 1.0,
+        "symbol": 1.0
+      },
       "by_category": {
         "architecture": 0.9732402630493958,
         "semantic": 1.0,
@@ -197,6 +245,12 @@
       "tokens": 1381,
       "ndcg5": 0.8495181254051755,
       "ndcg10": 0.8604384972460835,
+      "recall10": 0.95,
+      "by_category_recall": {
+        "architecture": 0.8,
+        "semantic": 1.0,
+        "symbol": 1.0
+      },
       "by_category": {
         "architecture": 0.6030687082608802,
         "semantic": 0.91038071151303,
@@ -211,6 +265,12 @@
       "tokens": 1633,
       "ndcg5": 0.844342640361727,
       "ndcg10": 0.8610093070283936,
+      "recall10": 0.95,
+      "by_category_recall": {
+        "architecture": 1.0,
+        "semantic": 0.9166666666666666,
+        "symbol": 1.0
+      },
       "by_category": {
         "architecture": 0.9,
         "semantic": 0.8655710672695451,
@@ -225,6 +285,12 @@
       "tokens": 1423,
       "ndcg5": 0.7251148266846845,
       "ndcg10": 0.7347861468655481,
+      "recall10": 0.85,
+      "by_category_recall": {
+        "architecture": 1.0,
+        "semantic": 0.7692307692307693,
+        "symbol": 1.0
+      },
       "by_category": {
         "architecture": 0.8154648767857288,
         "semantic": 0.7243139130278498,
@@ -239,6 +305,11 @@
       "tokens": 1505,
       "ndcg5": 0.8961479713895819,
       "ndcg10": 0.8961479713895819,
+      "recall10": 1.0,
+      "by_category_recall": {
+        "architecture": 1.0,
+        "semantic": 1.0
+      },
       "by_category": {
         "architecture": 0.7560042391743113,
         "semantic": 0.9716099810439582
@@ -252,6 +323,12 @@
       "tokens": 1492,
       "ndcg5": 0.9113147192765458,
       "ndcg10": 0.9113147192765458,
+      "recall10": 0.9,
+      "by_category_recall": {
+        "architecture": 0.75,
+        "semantic": 0.9,
+        "symbol": 1.0
+      },
       "by_category": {
         "architecture": 0.8065735963827292,
         "semantic": 0.9,
@@ -266,6 +343,12 @@
       "tokens": 1497,
       "ndcg5": 0.859030517678468,
       "ndcg10": 0.883298010658264,
+      "recall10": 1.0,
+      "by_category_recall": {
+        "architecture": 1.0,
+        "semantic": 1.0,
+        "symbol": 1.0
+      },
       "by_category": {
         "architecture": 0.7947390730462157,
         "semantic": 0.9444444444444444,
@@ -280,6 +363,12 @@
       "tokens": 1637,
       "ndcg5": 0.9174040293722839,
       "ndcg10": 0.9174040293722839,
+      "recall10": 0.9473684210526315,
+      "by_category_recall": {
+        "architecture": 0.8,
+        "semantic": 1.0,
+        "symbol": 1.0
+      },
       "by_category": {
         "architecture": 0.8,
         "semantic": 0.9482433234612176,
@@ -294,6 +383,12 @@
       "tokens": 1842,
       "ndcg5": 1.0,
       "ndcg10": 1.0,
+      "recall10": 1.0,
+      "by_category_recall": {
+        "architecture": 1.0,
+        "semantic": 1.0,
+        "symbol": 1.0
+      },
       "by_category": {
         "architecture": 1.0,
         "semantic": 1.0,
@@ -308,6 +403,12 @@
       "tokens": 3363,
       "ndcg5": 0.9525325271359822,
       "ndcg10": 0.9525325271359822,
+      "recall10": 1.0,
+      "by_category_recall": {
+        "architecture": 1.0,
+        "semantic": 1.0,
+        "symbol": 1.0
+      },
       "by_category": {
         "architecture": 1.0,
         "semantic": 0.913695503883604,
@@ -322,6 +423,12 @@
       "tokens": 1720,
       "ndcg5": 0.9112793431929186,
       "ndcg10": 0.9112793431929186,
+      "recall10": 0.9761904761904762,
+      "by_category_recall": {
+        "architecture": 0.8333333333333334,
+        "semantic": 1.0,
+        "symbol": 1.0
+      },
       "by_category": {
         "architecture": 0.8710490642551528,
         "semantic": 0.8945513581632737,
@@ -336,6 +443,11 @@
       "tokens": 1500,
       "ndcg5": 0.6647363744528281,
       "ndcg10": 0.7437762017305024,
+      "recall10": 0.95,
+      "by_category_recall": {
+        "architecture": 1.0,
+        "semantic": 0.9090909090909091
+      },
       "by_category": {
         "architecture": 0.7123623275228063,
         "semantic": 0.76947846244589
@@ -349,6 +461,12 @@
       "tokens": 1378,
       "ndcg5": 0.8355159313011153,
       "ndcg10": 0.8521825979677822,
+      "recall10": 1.0,
+      "by_category_recall": {
+        "architecture": 1.0,
+        "semantic": 1.0,
+        "symbol": 1.0
+      },
       "by_category": {
         "architecture": 0.6121147797198481,
         "semantic": 0.8919379108058652,
@@ -363,6 +481,12 @@
       "tokens": 3306,
       "ndcg5": 0.9025638060198661,
       "ndcg10": 0.9025638060198661,
+      "recall10": 1.0,
+      "by_category_recall": {
+        "architecture": 1.0,
+        "semantic": 1.0,
+        "symbol": 1.0
+      },
       "by_category": {
         "architecture": 1.0,
         "semantic": 0.8960547934136506,
@@ -377,6 +501,12 @@
       "tokens": 1531,
       "ndcg5": 0.5889349643930564,
       "ndcg10": 0.6530930413488751,
+      "recall10": 0.95,
+      "by_category_recall": {
+        "architecture": 1.0,
+        "semantic": 0.9285714285714286,
+        "symbol": 1.0
+      },
       "by_category": {
         "architecture": 0.4158082086737225,
         "semantic": 0.6296025857825953,
@@ -391,6 +521,12 @@
       "tokens": 1522,
       "ndcg5": 0.8868598856384647,
       "ndcg10": 0.9144469241460398,
+      "recall10": 1.0,
+      "by_category_recall": {
+        "architecture": 1.0,
+        "semantic": 1.0,
+        "symbol": 1.0
+      },
       "by_category": {
         "architecture": 0.8269912118458276,
         "semantic": 0.95,
@@ -405,6 +541,12 @@
       "tokens": 1592,
       "ndcg5": 0.7581457578783186,
       "ndcg10": 0.7787374499000903,
+      "recall10": 0.9166666666666666,
+      "by_category_recall": {
+        "architecture": 0.9047619047619048,
+        "semantic": 0.875,
+        "symbol": 1.0
+      },
       "by_category": {
         "architecture": 0.710258628100933,
         "semantic": 0.7003673251619097,
@@ -419,6 +561,12 @@
       "tokens": 1813,
       "ndcg5": 0.8782960530717728,
       "ndcg10": 0.888028548195034,
+      "recall10": 0.9761904761904762,
+      "by_category_recall": {
+        "architecture": 0.9285714285714286,
+        "semantic": 1.0,
+        "symbol": 1.0
+      },
       "by_category": {
         "architecture": 0.8105930599748981,
         "semantic": 0.9419364454096335,
@@ -433,6 +581,12 @@
       "tokens": 1434,
       "ndcg5": 0.9346268032608155,
       "ndcg10": 0.9346268032608155,
+      "recall10": 1.0,
+      "by_category_recall": {
+        "architecture": 1.0,
+        "semantic": 1.0,
+        "symbol": 1.0
+      },
       "by_category": {
         "architecture": 0.8769765845238192,
         "semantic": 0.9329718794032037,
@@ -447,6 +601,12 @@
       "tokens": 1550,
       "ndcg5": 0.8780944917680419,
       "ndcg10": 0.8780944917680419,
+      "recall10": 0.925,
+      "by_category_recall": {
+        "architecture": 1.0,
+        "semantic": 0.8636363636363636,
+        "symbol": 1.0
+      },
       "by_category": {
         "architecture": 0.886302148170654,
         "semantic": 0.8403706314851742,
@@ -461,6 +621,12 @@
       "tokens": 2141,
       "ndcg5": 0.8434063733170378,
       "ndcg10": 0.8639980653388093,
+      "recall10": 0.95,
+      "by_category_recall": {
+        "architecture": 1.0,
+        "semantic": 0.9,
+        "symbol": 1.0
+      },
       "by_category": {
         "architecture": 0.6622578883011827,
         "semantic": 0.8630929753571458,
@@ -475,6 +641,12 @@
       "tokens": 1516,
       "ndcg5": 0.9353784522318564,
       "ndcg10": 0.9353784522318564,
+      "recall10": 0.975,
+      "by_category_recall": {
+        "architecture": 1.0,
+        "semantic": 0.9615384615384616,
+        "symbol": 1.0
+      },
       "by_category": {
         "architecture": 1.0,
         "semantic": 0.9005822342028561,
@@ -489,6 +661,12 @@
       "tokens": 1526,
       "ndcg5": 0.9306102206338835,
       "ndcg10": 0.9306102206338835,
+      "recall10": 1.0,
+      "by_category_recall": {
+        "architecture": 1.0,
+        "semantic": 1.0,
+        "symbol": 1.0
+      },
       "by_category": {
         "architecture": 0.9501149685115848,
         "semantic": 0.9115613933673511,
@@ -503,6 +681,12 @@
       "tokens": 1625,
       "ndcg5": 0.8842111001678877,
       "ndcg10": 0.8930004190621529,
+      "recall10": 0.9761904761904762,
+      "by_category_recall": {
+        "architecture": 0.9285714285714286,
+        "semantic": 1.0,
+        "symbol": 1.0
+      },
       "by_category": {
         "architecture": 0.8456743984497411,
         "semantic": 0.9113731397317297,
@@ -517,6 +701,12 @@
       "tokens": 1533,
       "ndcg5": 0.7132195588913345,
       "ndcg10": 0.7408065973989093,
+      "recall10": 0.9,
+      "by_category_recall": {
+        "architecture": 0.8,
+        "semantic": 0.8888888888888888,
+        "symbol": 1.0
+      },
       "by_category": {
         "architecture": 0.6018821808502788,
         "semantic": 0.6451912270807547,
@@ -531,6 +721,12 @@
       "tokens": 4933,
       "ndcg5": 0.9380929753571458,
       "ndcg10": 0.9380929753571458,
+      "recall10": 1.0,
+      "by_category_recall": {
+        "architecture": 1.0,
+        "semantic": 1.0,
+        "symbol": 1.0
+      },
       "by_category": {
         "architecture": 0.8333333333333334,
         "semantic": 0.9472756790816368,
@@ -545,6 +741,12 @@
       "tokens": 2232,
       "ndcg5": 0.832743821801565,
       "ndcg10": 0.8424151419824287,
+      "recall10": 0.9,
+      "by_category_recall": {
+        "architecture": 0.9285714285714286,
+        "semantic": 0.7857142857142857,
+        "symbol": 1.0
+      },
       "by_category": {
         "architecture": 0.7977478167251402,
         "semantic": 0.7520097317960844,
@@ -559,6 +761,12 @@
       "tokens": 1373,
       "ndcg5": 0.7665779223005224,
       "ndcg10": 0.791250283495841,
+      "recall10": 1.0,
+      "by_category_recall": {
+        "architecture": 1.0,
+        "semantic": 1.0,
+        "symbol": 1.0
+      },
       "by_category": {
         "architecture": 0.7345942197548329,
         "semantic": 0.7980940146258878,
@@ -573,6 +781,11 @@
       "tokens": 1549,
       "ndcg5": 0.7328040302601675,
       "ndcg10": 0.7328040302601675,
+      "recall10": 0.925,
+      "by_category_recall": {
+        "architecture": 0.9444444444444444,
+        "semantic": 0.9090909090909091
+      },
       "by_category": {
         "architecture": 0.8369853313237384,
         "semantic": 0.6475647839354274
@@ -586,6 +799,12 @@
       "tokens": 1553,
       "ndcg5": 0.6052130347375408,
       "ndcg10": 0.6148843549184043,
+      "recall10": 0.85,
+      "by_category_recall": {
+        "architecture": 1.0,
+        "semantic": 0.8333333333333334,
+        "symbol": 1.0
+      },
       "by_category": {
         "architecture": 0.43067655807339306,
         "semantic": 0.6037228077941497,
@@ -600,6 +819,12 @@
       "tokens": 1432,
       "ndcg5": 0.8590243845223015,
       "ndcg10": 0.8741650059422337,
+      "recall10": 0.95,
+      "by_category_recall": {
+        "architecture": 0.75,
+        "semantic": 1.0,
+        "symbol": 1.0
+      },
       "by_category": {
         "architecture": 0.6733566009043177,
         "semantic": 0.8655415239141563,
@@ -614,6 +839,11 @@
       "tokens": 1746,
       "ndcg5": 0.9815464876785729,
       "ndcg10": 0.9815464876785729,
+      "recall10": 1.0,
+      "by_category_recall": {
+        "architecture": 1.0,
+        "semantic": 1.0
+      },
       "by_category": {
         "architecture": 1.0,
         "semantic": 0.9769331095982161
@@ -627,6 +857,12 @@
       "tokens": 1679,
       "ndcg5": 0.6995338443206955,
       "ndcg10": 0.7206733360410281,
+      "recall10": 0.975,
+      "by_category_recall": {
+        "architecture": 1.0,
+        "semantic": 0.95,
+        "symbol": 1.0
+      },
       "by_category": {
         "architecture": 0.6696863647848363,
         "semantic": 0.7094732413755251,
@@ -641,6 +877,12 @@
       "tokens": 1409,
       "ndcg5": 0.8594893241915564,
       "ndcg10": 0.86916064437242,
+      "recall10": 0.9,
+      "by_category_recall": {
+        "architecture": 0.7,
+        "semantic": 0.95,
+        "symbol": 1.0
+      },
       "by_category": {
         "architecture": 0.6540131389365884,
         "semantic": 0.9113147192765458,
@@ -655,6 +897,12 @@
       "tokens": 1448,
       "ndcg5": 0.8590790148145551,
       "ndcg10": 0.8885837559136487,
+      "recall10": 1.0,
+      "by_category_recall": {
+        "architecture": 1.0,
+        "semantic": 1.0,
+        "symbol": 1.0
+      },
       "by_category": {
         "architecture": 0.9251084237866075,
         "semantic": 0.8382749614139388,
@@ -669,6 +917,12 @@
       "tokens": 1588,
       "ndcg5": 0.7988813031188189,
       "ndcg10": 0.8296921150200148,
+      "recall10": 1.0,
+      "by_category_recall": {
+        "architecture": 1.0,
+        "semantic": 1.0,
+        "symbol": 1.0
+      },
       "by_category": {
         "architecture": 0.8405033820539988,
         "semantic": 0.8079388872450849,
@@ -683,6 +937,11 @@
       "tokens": 1604,
       "ndcg5": 1.0,
       "ndcg10": 1.0,
+      "recall10": 1.0,
+      "by_category_recall": {
+        "architecture": 1.0,
+        "semantic": 1.0
+      },
       "by_category": {
         "architecture": 1.0,
         "semantic": 1.0
@@ -696,6 +955,11 @@
       "tokens": 1415,
       "ndcg5": 0.6867018820154069,
       "ndcg10": 0.7033685486820735,
+      "recall10": 0.95,
+      "by_category_recall": {
+        "architecture": 1.0,
+        "semantic": 0.9166666666666666
+      },
       "by_category": {
         "architecture": 0.7137898282527885,
         "semantic": 0.6964210289682637
@@ -709,6 +973,12 @@
       "tokens": 4594,
       "ndcg5": 0.8854455694098825,
       "ndcg10": 0.8854455694098825,
+      "recall10": 1.0,
+      "by_category_recall": {
+        "architecture": 1.0,
+        "semantic": 1.0,
+        "symbol": 1.0
+      },
       "by_category": {
         "architecture": 0.8624288341269906,
         "semantic": 0.8659437588064073,
@@ -723,6 +993,12 @@
       "tokens": 4273,
       "ndcg5": 0.9077324383928644,
       "ndcg10": 0.9077324383928644,
+      "recall10": 1.0,
+      "by_category_recall": {
+        "architecture": 1.0,
+        "semantic": 1.0,
+        "symbol": 1.0
+      },
       "by_category": {
         "architecture": 1.0,
         "semantic": 0.8681891977040921,
@@ -737,6 +1013,12 @@
       "tokens": 1843,
       "ndcg5": 0.7653173504368815,
       "ndcg10": 0.7854665071167681,
+      "recall10": 0.9,
+      "by_category_recall": {
+        "architecture": 0.8571428571428571,
+        "semantic": 0.875,
+        "symbol": 1.0
+      },
       "by_category": {
         "architecture": 0.6217294290332841,
         "semantic": 0.7946530173877968,
@@ -751,6 +1033,12 @@
       "tokens": 1477,
       "ndcg5": 0.9273631147342394,
       "ndcg10": 0.9273631147342394,
+      "recall10": 1.0,
+      "by_category_recall": {
+        "architecture": 1.0,
+        "semantic": 1.0,
+        "symbol": 1.0
+      },
       "by_category": {
         "architecture": 1.0,
         "semantic": 0.869253606521631,
@@ -765,6 +1053,12 @@
       "tokens": 1398,
       "ndcg5": 0.8361327232872388,
       "ndcg10": 0.8598147494421117,
+      "recall10": 0.925,
+      "by_category_recall": {
+        "architecture": 0.8333333333333334,
+        "semantic": 1.0,
+        "symbol": 1.0
+      },
       "by_category": {
         "architecture": 0.831945485930684,
         "semantic": 0.8270092609025553,
@@ -779,6 +1073,11 @@
       "tokens": 1849,
       "ndcg5": 0.9065464876785729,
       "ndcg10": 0.9232131543452397,
+      "recall10": 1.0,
+      "by_category_recall": {
+        "architecture": 1.0,
+        "semantic": 1.0
+      },
       "by_category": {
         "architecture": 0.9333333333333333,
         "semantic": 0.9130929753571457
@@ -792,6 +1091,12 @@
       "tokens": 1706,
       "ndcg5": 0.8928612069551187,
       "ndcg10": 0.9197469935012098,
+      "recall10": 0.975,
+      "by_category_recall": {
+        "architecture": 0.9166666666666666,
+        "semantic": 1.0,
+        "symbol": 1.0
+      },
       "by_category": {
         "architecture": 0.905112797186567,
         "semantic": 0.884918120767199,
@@ -806,6 +1111,12 @@
       "tokens": 1688,
       "ndcg5": 0.948925820038867,
       "ndcg10": 0.948925820038867,
+      "recall10": 1.0,
+      "by_category_recall": {
+        "architecture": 1.0,
+        "semantic": 1.0,
+        "symbol": 1.0
+      },
       "by_category": {
         "architecture": 0.9770630826137678,
         "semantic": 0.9385181336136884,
@@ -820,6 +1131,12 @@
       "tokens": 1572,
       "ndcg5": 0.7426547243459967,
       "ndcg10": 0.7523260445268602,
+      "recall10": 0.975,
+      "by_category_recall": {
+        "architecture": 0.95,
+        "semantic": 1.0,
+        "symbol": 1.0
+      },
       "by_category": {
         "architecture": 0.7842138717994728,
         "semantic": 0.7122842690781805,
@@ -834,6 +1151,12 @@
       "tokens": 2024,
       "ndcg5": 0.9630929753571458,
       "ndcg10": 0.9630929753571458,
+      "recall10": 1.0,
+      "by_category_recall": {
+        "architecture": 1.0,
+        "semantic": 1.0,
+        "symbol": 1.0
+      },
       "by_category": {
         "architecture": 0.9261859507142916,
         "semantic": 0.9589921948412731,
@@ -848,6 +1171,12 @@
       "tokens": 1511,
       "ndcg5": 0.7752912913742176,
       "ndcg10": 0.7752912913742176,
+      "recall10": 0.8846153846153846,
+      "by_category_recall": {
+        "architecture": 0.6666666666666666,
+        "semantic": 0.9285714285714286,
+        "symbol": 1.0
+      },
       "by_category": {
         "architecture": 0.6257384384460164,
         "semantic": 0.7430816389323969,
@@ -862,6 +1191,12 @@
       "tokens": 1521,
       "ndcg5": 0.9631568755014722,
       "ndcg10": 0.9719461943957374,
+      "recall10": 0.9761904761904762,
+      "by_category_recall": {
+        "architecture": 0.9545454545454546,
+        "semantic": 1.0,
+        "symbol": 1.0
+      },
       "by_category": {
         "architecture": 0.9464427347554986,
         "semantic": 1.0,
@@ -876,6 +1211,11 @@
       "tokens": 1656,
       "ndcg5": 0.7859231847465908,
       "ndcg10": 0.7859231847465908,
+      "recall10": 0.975,
+      "by_category_recall": {
+        "architecture": 0.9285714285714286,
+        "semantic": 1.0
+      },
       "by_category": {
         "architecture": 0.7894182328165008,
         "semantic": 0.7840412357858699
@@ -889,6 +1229,12 @@
       "tokens": 1730,
       "ndcg5": 0.9250632917670943,
       "ndcg10": 0.9339252561062967,
+      "recall10": 0.975,
+      "by_category_recall": {
+        "architecture": 0.9166666666666666,
+        "semantic": 1.0,
+        "symbol": 1.0
+      },
       "by_category": {
         "architecture": 0.8002149677979808,
         "semantic": 0.9846519144172562,
@@ -903,6 +1249,12 @@
       "tokens": 1562,
       "ndcg5": 0.7936757138460694,
       "ndcg10": 0.8142674058678411,
+      "recall10": 0.9,
+      "by_category_recall": {
+        "architecture": 0.8125,
+        "semantic": 0.9285714285714286,
+        "symbol": 1.0
+      },
       "by_category": {
         "architecture": 0.6948494514536441,
         "semantic": 0.8180789293896673,
@@ -917,6 +1269,12 @@
       "tokens": 1327,
       "ndcg5": 0.7772959402975591,
       "ndcg10": 0.80418172684365,
+      "recall10": 1.0,
+      "by_category_recall": {
+        "architecture": 1.0,
+        "semantic": 1.0,
+        "symbol": 1.0
+      },
       "by_category": {
         "architecture": 0.5503069766023775,
         "semantic": 0.8166224005047048,
@@ -931,6 +1289,12 @@
       "tokens": 1464,
       "ndcg5": 0.6261859507142915,
       "ndcg10": 0.6853194769004392,
+      "recall10": 0.95,
+      "by_category_recall": {
+        "architecture": 1.0,
+        "semantic": 1.0,
+        "symbol": 0.6666666666666666
+      },
       "by_category": {
         "architecture": 0.7132879939484199,
         "semantic": 0.6751510522107514,
@@ -945,6 +1309,11 @@
       "tokens": 1762,
       "ndcg5": 0.8368179908027582,
       "ndcg10": 0.8477383626436662,
+      "recall10": 1.0,
+      "by_category_recall": {
+        "architecture": 1.0,
+        "semantic": 1.0
+      },
       "by_category": {
         "architecture": 0.7991451176535591,
         "semantic": 0.8801338593037377
@@ -958,6 +1327,11 @@
       "tokens": 1533,
       "ndcg5": 0.9446394630357187,
       "ndcg10": 0.9446394630357187,
+      "recall10": 1.0,
+      "by_category_recall": {
+        "architecture": 1.0,
+        "semantic": 1.0
+      },
       "by_category": {
         "architecture": 0.7539531690476383,
         "semantic": 0.9782899855042034
@@ -971,6 +1345,11 @@
       "tokens": 1619,
       "ndcg5": 0.9315464876785728,
       "ndcg10": 0.9315464876785728,
+      "recall10": 1.0,
+      "by_category_recall": {
+        "architecture": 1.0,
+        "semantic": 1.0
+      },
       "by_category": {
         "architecture": 1.0,
         "semantic": 0.923940541865081
@@ -984,6 +1363,11 @@
       "tokens": 1516,
       "ndcg5": 0.8530803155822426,
       "ndcg10": 0.8530803155822426,
+      "recall10": 0.95,
+      "by_category_recall": {
+        "architecture": 0.8571428571428571,
+        "semantic": 1.0
+      },
       "by_category": {
         "architecture": 0.7857142857142857,
         "semantic": 0.8893543316649886
@@ -997,6 +1381,12 @@
       "tokens": 1446,
       "ndcg5": 0.6223016296374155,
       "ndcg10": 0.6708359889994268,
+      "recall10": 0.925,
+      "by_category_recall": {
+        "architecture": 0.75,
+        "semantic": 0.9615384615384616,
+        "symbol": 1.0
+      },
       "by_category": {
         "architecture": 0.5943038288345123,
         "semantic": 0.6852749777753098,

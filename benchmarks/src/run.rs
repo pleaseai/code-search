@@ -16,7 +16,8 @@ use csp::indexing::lexical::BM25;
 use serde::{Deserialize, Serialize};
 
 use crate::data::{RepoSpec, Task};
-use crate::metrics::{ndcg_at_k, target_rank};
+use crate::metrics::{ndcg_at_k, recall_at_k, target_rank};
+use crate::perquery::QueryRecord;
 use crate::strict::ensure_grammars;
 use crate::sync::{MODEL_REVISION, SPARSE};
 use crate::variant::{Searcher, Variant};
@@ -37,6 +38,12 @@ pub struct RepoResult {
     pub tokens: usize,
     pub ndcg5: f64,
     pub ndcg10: f64,
+    /// Gold-file recall@10 (see [`recall_at_k`]). Absent in results recorded
+    /// before it existed; the fields below follow the same rule.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recall10: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by_category_recall: Option<BTreeMap<String, f64>>,
     pub by_category: BTreeMap<String, f64>,
 }
 
@@ -44,7 +51,11 @@ pub struct RepoResult {
 pub struct Summary {
     pub ndcg10: f64,
     pub ndcg5: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recall10: Option<f64>,
     pub tokens: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by_category_recall: Option<BTreeMap<String, f64>>,
     pub by_category: BTreeMap<String, f64>,
 }
 
@@ -53,6 +64,8 @@ pub struct LanguageSummary {
     pub repos: usize,
     pub ndcg10: f64,
     pub ndcg5: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recall10: Option<f64>,
     pub tokens: f64,
 }
 
@@ -92,16 +105,26 @@ fn round4(v: f64) -> f64 {
     (v * 10_000.0).round() / 10_000.0
 }
 
+/// One repo's scores plus the per-query records behind them.
+pub struct RepoEval {
+    pub ndcg5: f64,
+    pub ndcg10: f64,
+    pub recall10: f64,
+    pub tokens: usize,
+    pub by_category: BTreeMap<String, f64>,
+    pub by_category_recall: BTreeMap<String, f64>,
+    pub queries: Vec<QueryRecord>,
+}
+
 /// Score one repo's tasks (upstream `evaluate`, single latency-free pass).
-pub fn evaluate(
-    searcher: &dyn Searcher,
-    tasks: &[Task],
-    verbose: bool,
-) -> (f64, f64, usize, BTreeMap<String, f64>) {
+pub fn evaluate(searcher: &dyn Searcher, tasks: &[Task], verbose: bool) -> RepoEval {
     let mut ndcg5_sum = 0.0;
     let mut ndcg10_sum = 0.0;
+    let mut recall10_sum = 0.0;
     let mut tokens = 0usize;
     let mut per_category: BTreeMap<String, Vec<f64>> = BTreeMap::new();
+    let mut per_category_recall: BTreeMap<String, Vec<f64>> = BTreeMap::new();
+    let mut queries = Vec::with_capacity(tasks.len());
 
     for task in tasks {
         let results = searcher.search(&task.query, TOP_K);
@@ -118,12 +141,27 @@ pub fn evaluate(
         let n_relevant = task.n_relevant();
         let q5 = ndcg_at_k(&ranks, n_relevant, 5);
         let q10 = ndcg_at_k(&ranks, n_relevant, TOP_K);
+        let r10 = recall_at_k(&results, task.all_relevant(), TOP_K);
         ndcg5_sum += q5;
         ndcg10_sum += q10;
+        recall10_sum += r10;
         per_category
             .entry(task.category.clone())
             .or_default()
             .push(q10);
+        per_category_recall
+            .entry(task.category.clone())
+            .or_default()
+            .push(r10);
+        queries.push(QueryRecord {
+            repo: task.repo.clone(),
+            language: task.language.clone(),
+            category: task.category.clone(),
+            query: task.query.clone(),
+            ndcg10: q10,
+            recall10: r10,
+            ranks: ranks.clone(),
+        });
 
         if verbose {
             let targets: Vec<String> = task
@@ -139,7 +177,7 @@ pub fn evaluate(
                 .map(|r| r.chunk.file_path.as_str())
                 .collect();
             eprintln!(
-                "  [{:<12}] ndcg@10={q10:.3}  ranks={ranks:?}  n_rel={n_relevant}  q={:?}",
+                "  [{:<12}] ndcg@10={q10:.3}  recall@10={r10:.3}  ranks={ranks:?}  n_rel={n_relevant}  q={:?}",
                 task.category, task.query
             );
             eprintln!("               targets: {}", targets.join(", "));
@@ -148,16 +186,18 @@ pub fn evaluate(
     }
 
     let total = tasks.len().max(1) as f64;
-    let by_category = per_category
-        .into_iter()
-        .map(|(cat, vals)| (cat, mean(vals)))
-        .collect();
-    (
-        ndcg5_sum / total,
-        ndcg10_sum / total,
-        tokens / tasks.len().max(1),
-        by_category,
-    )
+    let means = |m: BTreeMap<String, Vec<f64>>| -> BTreeMap<String, f64> {
+        m.into_iter().map(|(cat, vals)| (cat, mean(vals))).collect()
+    };
+    RepoEval {
+        ndcg5: ndcg5_sum / total,
+        ndcg10: ndcg10_sum / total,
+        recall10: recall10_sum / total,
+        tokens: tokens / tasks.len().max(1),
+        by_category: means(per_category),
+        by_category_recall: means(per_category_recall),
+        queries,
+    }
 }
 
 /// Run the benchmark over `groups` (repo → tasks) with one variant.
@@ -168,12 +208,13 @@ pub fn run(
     root: &Path,
     options: &LoadOptions,
     verbose: bool,
-) -> Result<Report> {
+) -> Result<(Report, Vec<QueryRecord>)> {
     eprintln!(
-        "{:<14} {:<11} {:>6} {:>7} {:>8} {:>8} {:>8}",
-        "Repo", "Language", "Chunks", "Tokens", "index", "NDCG@5", "NDCG@10"
+        "{:<14} {:<11} {:>6} {:>7} {:>8} {:>8} {:>8} {:>9}",
+        "Repo", "Language", "Chunks", "Tokens", "index", "NDCG@5", "NDCG@10", "Recall@10"
     );
     let mut repos = Vec::new();
+    let mut queries = Vec::new();
     let mut retrievers = BTreeSet::new();
     let mut total_index_ms = 0.0;
     let mut total_index_bytes = 0u64;
@@ -194,22 +235,29 @@ pub fn run(
         if verbose {
             eprintln!("\n--- {name} ---");
         }
-        let (ndcg5, ndcg10, tokens, by_category) = evaluate(searcher.as_ref(), tasks, verbose);
+        let eval = evaluate(searcher.as_ref(), tasks, verbose);
         eprintln!(
-            "{name:<14} {:<11} {:>6} {tokens:>7} {index_ms:>6.0}ms {ndcg5:>8.3} {ndcg10:>8.3}",
+            "{name:<14} {:<11} {:>6} {:>7} {index_ms:>6.0}ms {:>8.3} {:>8.3} {:>9.3}",
             spec.language,
-            searcher.chunk_count()
+            searcher.chunk_count(),
+            eval.tokens,
+            eval.ndcg5,
+            eval.ndcg10,
+            eval.recall10
         );
         repos.push(RepoResult {
             repo: name.clone(),
             language: spec.language.clone(),
             chunks: searcher.chunk_count(),
             queries: tasks.len(),
-            tokens,
-            ndcg5,
-            ndcg10,
-            by_category,
+            tokens: eval.tokens,
+            ndcg5: eval.ndcg5,
+            ndcg10: eval.ndcg10,
+            recall10: Some(eval.recall10),
+            by_category_recall: Some(eval.by_category_recall),
+            by_category: eval.by_category,
         });
+        queries.extend(eval.queries);
     }
     // Index cost (#131): wall-clock and on-disk size vary between machines and
     // runs, so they go to stderr only and never into the results file.
@@ -224,7 +272,7 @@ pub fn run(
         [_] => SPARSE.label(),
         kinds => bail!("repos were indexed with different sparse retrievers: {kinds:?}"),
     };
-    Ok(report)
+    Ok((report, queries))
 }
 
 /// Upstream `_save_results` aggregation: the overall score and each language's
@@ -240,6 +288,15 @@ pub fn aggregate(variant: &str, repos: Vec<RepoResult>) -> Report {
             by_category.entry(cat.clone()).or_default().push(*v);
         }
     }
+    // Recall is reported only when every repo carries it (a mixed set would
+    // average over a different corpus than NDCG does).
+    let has_recall = repos.iter().all(|r| r.recall10.is_some());
+    let mut by_category_recall: BTreeMap<String, Vec<f64>> = BTreeMap::new();
+    for r in &repos {
+        for (cat, v) in r.by_category_recall.iter().flatten() {
+            by_category_recall.entry(cat.clone()).or_default().push(*v);
+        }
+    }
     let by_language = by_language
         .into_iter()
         .map(|(lang, rs)| {
@@ -247,6 +304,7 @@ pub fn aggregate(variant: &str, repos: Vec<RepoResult>) -> Report {
                 repos: rs.len(),
                 ndcg10: round4(mean(rs.iter().map(|r| r.ndcg10))),
                 ndcg5: round4(mean(rs.iter().map(|r| r.ndcg5))),
+                recall10: has_recall.then(|| round4(mean(rs.iter().filter_map(|r| r.recall10)))),
                 tokens: mean(rs.iter().map(|r| r.tokens as f64)).round(),
             };
             (lang, summary)
@@ -255,7 +313,14 @@ pub fn aggregate(variant: &str, repos: Vec<RepoResult>) -> Report {
     let summary = Summary {
         ndcg10: round4(mean(repos.iter().map(|r| r.ndcg10))),
         ndcg5: round4(mean(repos.iter().map(|r| r.ndcg5))),
+        recall10: has_recall.then(|| round4(mean(repos.iter().filter_map(|r| r.recall10)))),
         tokens: mean(repos.iter().map(|r| r.tokens as f64)).round(),
+        by_category_recall: has_recall.then(|| {
+            by_category_recall
+                .into_iter()
+                .map(|(cat, vals)| (cat, round4(mean(vals))))
+                .collect()
+        }),
         by_category: by_category
             .into_iter()
             .map(|(cat, vals)| (cat, round4(mean(vals))))
@@ -285,18 +350,32 @@ pub fn print_summary(report: &Report) {
     );
     eprintln!("NDCG@10 (mean over repos): {:.4}", report.summary.ndcg10);
     eprintln!("NDCG@5  (mean over repos): {:.4}", report.summary.ndcg5);
+    if let Some(r) = report.summary.recall10 {
+        eprintln!("Recall@10 (mean over repos): {r:.4}");
+    }
     eprintln!();
     eprintln!("By language");
     for (lang, s) in &report.by_language {
         eprintln!(
-            "  {lang:<11} repos={}  ndcg@10={:.4}  ndcg@5={:.4}  tokens={:.0}",
-            s.repos, s.ndcg10, s.ndcg5, s.tokens
+            "  {lang:<11} repos={}  ndcg@10={:.4}  ndcg@5={:.4}  recall@10={}  tokens={:.0}",
+            s.repos,
+            s.ndcg10,
+            s.ndcg5,
+            s.recall10
+                .map_or_else(|| "-".to_string(), |r| format!("{r:.4}")),
+            s.tokens
         );
     }
     eprintln!();
     eprintln!("By category (NDCG@10, mean over repos)");
     for (cat, v) in &report.summary.by_category {
-        eprintln!("  {cat:<13} {v:.4}");
+        let recall = report
+            .summary
+            .by_category_recall
+            .as_ref()
+            .and_then(|m| m.get(cat))
+            .map_or_else(|| "-".to_string(), |r| format!("{r:.4}"));
+        eprintln!("  {cat:<13} {v:.4}   recall@10 {recall}");
     }
 }
 
@@ -355,6 +434,69 @@ fn exact_ndcg10(report: &Report) -> f64 {
     mean(repos.iter().map(|r| r.ndcg10))
 }
 
+/// Overall gold-file recall@10 at full precision, summed in repo-name order.
+/// `None` when any repo lacks the field (a report recorded before recall).
+fn exact_recall10(report: &Report) -> Option<f64> {
+    let mut repos: Vec<&RepoResult> = report.repos.iter().collect();
+    repos.sort_by(|a, b| a.repo.cmp(&b.repo));
+    let values: Option<Vec<f64>> = repos.iter().map(|r| r.recall10).collect();
+    values.map(mean)
+}
+
+/// Symbol-category NDCG@10 at full precision: the mean, over the repos that
+/// have the category, of each repo's per-category mean, in repo-name order.
+/// `None` when no repo has symbol queries.
+fn exact_symbol_ndcg10(report: &Report) -> Option<f64> {
+    let mut repos: Vec<&RepoResult> = report.repos.iter().collect();
+    repos.sort_by(|a, b| a.repo.cmp(&b.repo));
+    let values: Vec<f64> = repos
+        .iter()
+        .filter_map(|r| r.by_category.get(SYMBOL_CATEGORY).copied())
+        .collect();
+    (!values.is_empty()).then(|| mean(values))
+}
+
+const SYMBOL_CATEGORY: &str = "symbol";
+
+/// What `compare --fail-on-regression` fails on.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Regressions {
+    /// One line per failed check.
+    pub failures: Vec<String>,
+    /// Checks that were skipped, and why.
+    pub notes: Vec<String>,
+}
+
+/// The candidate regresses when its unrounded overall NDCG@10, its unrounded
+/// overall recall@10 or its unrounded symbol-category NDCG@10 is lower than
+/// the base's. The comparison is exact, with no tolerance. The recall check is
+/// skipped (with a note) when either report predates recall.
+pub fn regressions(base: &Report, candidate: &Report) -> Regressions {
+    let mut out = Regressions::default();
+    let (b, c) = (exact_ndcg10(base), exact_ndcg10(candidate));
+    if c < b {
+        out.failures
+            .push(format!("overall NDCG@10 fell: {b:.6} -> {c:.6}"));
+    }
+    match (exact_recall10(base), exact_recall10(candidate)) {
+        (Some(b), Some(c)) if c < b => out
+            .failures
+            .push(format!("overall recall@10 fell: {b:.6} -> {c:.6}")),
+        (Some(_), Some(_)) => {}
+        _ => out.notes.push(
+            "recall@10 check skipped: a report has no recall fields (recorded before recall@10)"
+                .to_string(),
+        ),
+    }
+    if let (Some(b), Some(c)) = (exact_symbol_ndcg10(base), exact_symbol_ndcg10(candidate)) {
+        if c < b {
+            out.failures
+                .push(format!("symbol NDCG@10 fell: {b:.6} -> {c:.6}"));
+        }
+    }
+    out
+}
+
 /// Print the per-language and per-category deltas between two reports.
 /// Returns `true` when the candidate's unrounded overall NDCG@10 is lower.
 pub fn print_comparison(base: &Report, candidate: &Report) -> bool {
@@ -406,7 +548,64 @@ pub fn print_comparison(base: &Report, candidate: &Report) -> bool {
             candidate.by_language.get(lang).map(|s| s.ndcg10),
         );
     }
+    let (sym_base, sym_cand) = (exact_symbol_ndcg10(base), exact_symbol_ndcg10(candidate));
+    if let (Some(a), Some(b)) = (sym_base, sym_cand) {
+        println!(
+            "  {:<13} {a:>8.6} {b:>8.6} {:>+8.6}",
+            "symbol (unr.)",
+            b - a
+        );
+    }
+    print_recall_comparison(base, candidate, row);
     exact_cand < exact_base
+}
+
+/// The recall@10 half of the comparison: overall (rounded and unrounded), per
+/// category and per language. Prints a one-line note when a report has none.
+fn print_recall_comparison(
+    base: &Report,
+    candidate: &Report,
+    row: impl Fn(&str, Option<f64>, Option<f64>),
+) {
+    let (Some(exact_base), Some(exact_cand)) = (exact_recall10(base), exact_recall10(candidate))
+    else {
+        println!("recall@10: not compared (a report has no recall fields)");
+        return;
+    };
+    println!("recall@10: {} -> {}", base.variant, candidate.variant);
+    println!("  {:<13} {:>8} {:>8} {:>8}", "", "base", "cand", "delta");
+    row("overall", base.summary.recall10, candidate.summary.recall10);
+    println!(
+        "  {:<13} {exact_base:>8.6} {exact_cand:>8.6} {:>+8.6}",
+        "unrounded",
+        exact_cand - exact_base
+    );
+    println!("By category");
+    let empty = BTreeMap::new();
+    let (bc, cc) = (
+        base.summary.by_category_recall.as_ref().unwrap_or(&empty),
+        candidate
+            .summary
+            .by_category_recall
+            .as_ref()
+            .unwrap_or(&empty),
+    );
+    for cat in bc.keys().chain(cc.keys()).collect::<BTreeSet<_>>() {
+        row(cat, bc.get(cat).copied(), cc.get(cat).copied());
+    }
+    println!("By language");
+    let langs: BTreeSet<&String> = base
+        .by_language
+        .keys()
+        .chain(candidate.by_language.keys())
+        .collect();
+    for lang in langs {
+        row(
+            lang,
+            base.by_language.get(lang).and_then(|s| s.recall10),
+            candidate.by_language.get(lang).and_then(|s| s.recall10),
+        );
+    }
 }
 
 #[cfg(test)]
@@ -422,6 +621,8 @@ mod tests {
             tokens: 10,
             ndcg5: ndcg10,
             ndcg10,
+            recall10: None,
+            by_category_recall: None,
             by_category: cats.iter().map(|(c, v)| (c.to_string(), *v)).collect(),
         }
     }
@@ -476,5 +677,139 @@ mod tests {
         let mut other_annotations = full.clone();
         other_annotations.annotations = "other".into();
         assert!(check_comparable(&full, &other_annotations).is_err());
+    }
+
+    fn with_recall(mut r: RepoResult, recall: f64, cats: &[(&str, f64)]) -> RepoResult {
+        r.recall10 = Some(recall);
+        r.by_category_recall = Some(cats.iter().map(|(c, v)| (c.to_string(), *v)).collect());
+        r
+    }
+
+    #[test]
+    fn aggregates_recall_as_means_over_repos() {
+        let report = aggregate(
+            "default",
+            vec![
+                with_recall(repo("a", "go", 1.0, &[]), 1.0, &[("symbol", 1.0)]),
+                with_recall(
+                    repo("b", "go", 0.5, &[]),
+                    0.5,
+                    &[("symbol", 0.5), ("semantic", 0.5)],
+                ),
+                with_recall(repo("c", "rust", 0.0, &[]), 0.0, &[("semantic", 0.0)]),
+            ],
+        );
+        assert_eq!(report.summary.recall10, Some(0.5));
+        assert_eq!(report.by_language["go"].recall10, Some(0.75));
+        let cats = report.summary.by_category_recall.unwrap();
+        assert_eq!(cats["symbol"], 0.75);
+        assert_eq!(cats["semantic"], 0.25);
+        // Without recall on every repo, none is reported.
+        let mixed = aggregate(
+            "default",
+            vec![
+                with_recall(repo("a", "go", 1.0, &[]), 1.0, &[]),
+                repo("b", "go", 0.5, &[]),
+            ],
+        );
+        assert_eq!(mixed.summary.recall10, None);
+        assert_eq!(mixed.by_language["go"].recall10, None);
+    }
+
+    #[test]
+    fn old_reports_without_recall_still_parse_and_round_trip() {
+        let report = aggregate("default", vec![repo("a", "go", 0.5, &[("symbol", 0.5)])]);
+        let json = serde_json::to_string_pretty(&report).unwrap();
+        assert!(!json.contains("recall"), "no recall keys for old data");
+        let parsed: Report = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed.summary.recall10, None);
+        assert_eq!(parsed.repos[0].by_category_recall, None);
+        assert_eq!(serde_json::to_string_pretty(&parsed).unwrap(), json);
+    }
+
+    #[test]
+    fn recall_fields_serialize_between_existing_keys() {
+        let report = aggregate(
+            "default",
+            vec![with_recall(
+                repo("a", "go", 0.5, &[("symbol", 0.5)]),
+                0.9,
+                &[("symbol", 0.9)],
+            )],
+        );
+        let json = serde_json::to_string(&report).unwrap();
+        let pos = |k: &str| json.find(k).unwrap();
+        assert!(pos("\"ndcg5\"") < pos("\"recall10\""));
+        assert!(pos("\"recall10\"") < pos("\"tokens\""));
+        assert!(pos("\"by_category_recall\"") < pos("\"by_category\""));
+    }
+
+    #[test]
+    fn gate_flags_a_recall_drop_even_when_ndcg_rises() {
+        let base = aggregate(
+            "base",
+            vec![with_recall(
+                repo("a", "go", 0.8, &[("symbol", 0.9)]),
+                0.9,
+                &[],
+            )],
+        );
+        let cand = aggregate(
+            "cand",
+            vec![with_recall(
+                repo("a", "go", 0.9, &[("symbol", 0.9)]),
+                0.8,
+                &[],
+            )],
+        );
+        let r = regressions(&base, &cand);
+        assert_eq!(r.failures.len(), 1);
+        assert!(r.failures[0].contains("recall@10"));
+        assert!(regressions(&cand, &base)
+            .failures
+            .iter()
+            .all(|f| !f.contains("recall")));
+    }
+
+    #[test]
+    fn gate_flags_a_symbol_ndcg_drop_even_when_overall_is_equal() {
+        let base = aggregate(
+            "base",
+            vec![with_recall(
+                repo("a", "go", 0.8, &[("symbol", 0.9), ("semantic", 0.7)]),
+                0.9,
+                &[],
+            )],
+        );
+        let cand = aggregate(
+            "cand",
+            vec![with_recall(
+                repo("a", "go", 0.8, &[("symbol", 0.85), ("semantic", 0.75)]),
+                0.9,
+                &[],
+            )],
+        );
+        let r = regressions(&base, &cand);
+        assert_eq!(r.failures.len(), 1);
+        assert!(r.failures[0].contains("symbol NDCG@10"));
+        assert!(regressions(&base, &base).failures.is_empty());
+    }
+
+    #[test]
+    fn gate_skips_recall_for_old_reports_and_keeps_the_ndcg_check() {
+        let old = aggregate("base", vec![repo("a", "go", 0.8, &[("symbol", 0.9)])]);
+        let new = aggregate(
+            "cand",
+            vec![with_recall(
+                repo("a", "go", 0.8, &[("symbol", 0.9)]),
+                0.1,
+                &[],
+            )],
+        );
+        let r = regressions(&old, &new);
+        assert!(r.failures.is_empty());
+        assert_eq!(r.notes.len(), 1);
+        let worse = aggregate("cand", vec![repo("a", "go", 0.7, &[("symbol", 0.9)])]);
+        assert_eq!(regressions(&old, &worse).failures.len(), 1);
     }
 }
