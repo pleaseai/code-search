@@ -52,7 +52,7 @@ _No ADR in force is contradicted: ADR-0009 keeps the #131 definition boosts unch
   Validation: a per-language table (bundled call captures, supplement call captures, import captures, sample counts from one benchmark repo per language) recorded in the Decision Log; every supplement compiles.
   Method: the `#[ignore]` network tests for supplement compilation, plus a scratch count over `mise run bench:quality`'s synced repos.
   STOP: fewer than 14 of 19 languages yield call sites.
-- [ ] T002 Add gold-file recall@10, a per-query side file and recall plus symbol-floor checks to csp-bench, then re-record the baseline (file: benchmarks/src/run.rs)
+- [x] T002 Add gold-file recall@10, a per-query side file and recall plus symbol-floor checks to csp-bench, then re-record the baseline (file: benchmarks/src/run.rs)
   Validation: the re-recorded `csp-default.json`, `csp-regex-defs.json` and `csp-bm25.json` differ from the committed files only by the added recall fields (AC-011). `compare --fail-on-regression` fails on a candidate that lowers recall@10 or symbol NDCG@10, and older results files still parse.
   Method: `cargo test -p csp-bench`, plus a `git diff` of the re-recorded files filtered to non-recall lines.
 - [x] T003 Extract per-file graph facts while chunking, without changing chunks or definitions (file: crates/csp/src/chunking/core.rs) (depends on T001)
@@ -113,6 +113,8 @@ _No ADR in force is contradicted: ADR-0009 keeps the #131 definition boosts unch
 
 - [x] (2026-12-15) T001 spike: 15/19 languages yield call sites (threshold 14), no STOP. Supplements `csp-graph-{lang}.scm` add calls for c/cpp/csharp/swift and imports for all 15.
   Evidence: ignored test `graph_supplements_compile_and_capture_calls_and_imports` passes for 16 grammars (tsx included); per-language counts in the Decision Log.
+- [x] (2026-12-15) T002 csp-bench gains gold-file recall@10 (overall, per category, per language), `run --per-query`, `compare --base-queries/--candidate-queries` moved-query counts, and `--fail-on-regression` over unrounded overall NDCG@10, recall@10 and symbol NDCG@10. Baselines re-recorded.
+  Evidence: bench 28 tests passed, clippy clean; re-recorded csp-default/regex-defs/bm25 differ from main only by added recall keys (JSON with recall stripped equals the committed JSON, so no NDCG@10 moved: AC-011, no STOP); default recall@10 0.965691 (architecture 0.9426, semantic 0.9698, symbol 0.9933), NDCG@10 0.857166, symbol 0.953265; bm25 recall@10 0.9655.
 - [x] (2026-12-15) T003 graph facts extracted during chunking (`chunking/graph.rs`, `FileGraph` in `graph/mod.rs`), `CHUNKER_VERSION` 1→2, test flag from `ranking::penalties::is_test_path`.
   Evidence: `cargo test -p code-search-please --lib graph::` 19 passed; chunking `--ignored` 13 passed; existing chunk/definition tests unchanged and green; line-fallback files carry no graph.
 - [x] (2026-12-15) T004 `graph.json` persisted per file, `INDEX_SCHEMA_VERSION` 6→7, `CallGraph` resolved on build/load/merge (merge re-keys by repo label), incremental reuse carries facts only for unchanged files.
@@ -148,5 +150,7 @@ _No ADR in force is contradicted: ADR-0009 keeps the #131 definition boosts unch
 
   15/19 ≥ 14: no STOP.
 - 2026-12-15: `graph.json` stores per-file facts keyed by indexed path; the test flag is fixed at extraction from the original indexed path, so merged indexes (re-keyed `{label}/{path}`) keep it. A merged index resolves per repo (first path segment), never across repos.
+
+- **2026-12-15 (T002)**: New report fields sit before the existing `tokens`/`by_category` keys so the re-record is insertion-only. Rationale: AC-011 is checked as a byte-level diff of the results files.
 
 ## Surprises & Discoveries
