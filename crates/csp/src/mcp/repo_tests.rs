@@ -36,6 +36,7 @@ fn repo_index(source: &str) -> CspIndex {
             start_line: 1,
             end_line: 10,
             language: Some("rust".to_string()),
+            definitions: None,
         }],
         model_path: "test".to_string(),
         root: None,

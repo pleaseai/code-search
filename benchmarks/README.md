@@ -55,6 +55,7 @@ cargo run --release -p csp-bench -- compare \
 | `sparse` / `semantic` / `balanced` | Alpha fixed to 0.0 / 1.0 / 0.5, reranking on (semble's ablation modes). |
 | `unranked` | Adaptive alpha, reranking off. |
 | `bm25` | The shipped ranking with BM25 as the lexical leg (csp's offline fallback) instead of Shimmer. |
+| `regex-defs` | The shipped ranking with extracted definitions dropped, so every chunk takes upstream's keyword pattern for the definition boosts: the ranking before #131, on the current build. |
 | `alpha=<x>` | Alpha fixed to any `x` in `[0, 1]`, reranking on. |
 
 `compare` prints overall, per-category and per-language deltas, and with
@@ -73,23 +74,39 @@ same.
 ## Baseline
 
 `results/csp-default.json`, recorded with `minishlab/blink-code-16M-int8@fab6ed2`
-and `minishlab/shimmer@5340bba` (#142):
+and `minishlab/shimmer@5340bba` (#142), with definition boosts driven by
+extracted definitions (#131, ADR-0009):
 
 | Scope | NDCG@10 |
 |-------|--------:|
 | **Overall** | **0.8572** |
-| architecture | 0.8046 |
-| semantic | 0.8555 |
-| symbol | 0.9499 |
+| architecture | 0.8036 |
+| semantic | 0.8552 |
+| symbol | 0.9533 |
 
 Two consecutive runs produce byte-identical results files.
+
+`results/csp-regex-defs.json` (`--variant regex-defs`) is the pre-#131 ranking
+on the same build; apart from the variant name it is byte-identical to the
+baseline recorded before #131. Against it the AST boost scores 0.857166 vs
+0.857212 overall (−0.000046, a real but negligible deficit, accepted in #131):
+symbol +0.0034, architecture −0.0010, semantic −0.0003, mean result tokens
+1964 vs 1973. By language: cpp +0.0211, csharp +0.0061, typescript −0.0045,
+kotlin −0.0062, elixir −0.0065, java −0.0111, the rest unchanged. Indexing
+takes about the same time (24–33 s vs 31 s summed over the corpus, noisy) and
+the saved index grows 1.5% (509.6 vs 502.1 MiB).
+
+Symbol-level candidates (each definition of at most 80 lines as its own chunk)
+were measured on the same build and rejected: overall 0.8549, symbol 0.9670,
+architecture 0.7971, semantic 0.8515, mean result tokens 2176 (+11%), saved
+index 619 MiB (+22%).
 
 Two BM25 reports sit next to it:
 
 | File | Lexical leg | Ranking constants | NDCG@10 |
 |------|-------------|-------------------|--------:|
 | `csp-bm25-baseline.json` | BM25 | before #142 (stem ×2, coherence 0.2, saturation 0.5), csp `e4147c8` | 0.8500 |
-| `csp-bm25.json` | BM25 (`--variant bm25`) | current (stem ×3, coherence 0.3, saturation 0.3), query-frequency weighting (#97) | 0.8563 |
+| `csp-bm25.json` | BM25 (`--variant bm25`) | current (stem ×3, coherence 0.3, saturation 0.3), query-frequency weighting (#97), extracted definitions (#131) | 0.8579 |
 | `csp-default.json` | Shimmer | current | **0.8572** |
 
 `csp-bm25-baseline.json` is the gate the Shimmer switch had to pass
@@ -98,7 +115,8 @@ Two BM25 reports sit next to it:
 constants. #97 adopted upstream's `query_tf` weighting of repeated query
 terms; before it, when csp de-duplicated them, the fallback scored 0.8547, which
 separated the effect of the retuned constants (+0.0047) from the effect of
-Shimmer itself (+0.0025).
+Shimmer itself (+0.0025). Before #131 moved the definition boosts onto
+extracted definitions, the fallback scored 0.8563 (symbol 0.9454, now 0.9532).
 
 ### Against semble
 
@@ -113,14 +131,14 @@ whose per-category scores are the ones in semble's README. It scores
 |----------|------:|----:|----------------:|--:|
 | bash | 3 | 0.8799 | 0.8669 | +0.0130 |
 | c | 3 | 0.7617 | 0.7613 | +0.0004 |
-| cpp | 3 | 0.8410 | 0.8408 | +0.0002 |
-| csharp | 3 | 0.8444 | 0.8447 | -0.0003 |
-| elixir | 3 | 0.9238 | 0.9226 | +0.0012 |
+| cpp | 3 | 0.8621 | 0.8408 | +0.0213 |
+| csharp | 3 | 0.8505 | 0.8447 | +0.0058 |
+| elixir | 3 | 0.9173 | 0.9226 | -0.0053 |
 | go | 3 | 0.9200 | 0.9200 | +0.0000 |
 | haskell | 3 | 0.7156 | 0.7156 | +0.0000 |
-| java | 3 | 0.8553 | 0.8553 | +0.0000 |
+| java | 3 | 0.8442 | 0.8553 | -0.0111 |
 | javascript | 3 | 0.8978 | 0.8978 | +0.0000 |
-| kotlin | 3 | 0.8465 | 0.8234 | +0.0231 |
+| kotlin | 3 | 0.8403 | 0.8234 | +0.0169 |
 | lua | 3 | 0.8353 | 0.8353 | +0.0000 |
 | php | 3 | 0.8847 | 0.8847 | +0.0000 |
 | python | 9 | 0.8684 | 0.8696 | -0.0012 |
@@ -128,13 +146,14 @@ whose per-category scores are the ones in semble's README. It scores
 | rust | 3 | 0.8557 | 0.8557 | +0.0000 |
 | scala | 3 | 0.9250 | 0.9250 | +0.0000 |
 | swift | 3 | 0.8436 | 0.8514 | -0.0078 |
-| typescript | 3 | 0.7353 | 0.7375 | -0.0022 |
+| typescript | 3 | 0.7308 | 0.7375 | -0.0067 |
 | zig | 3 | 0.9201 | 0.9098 | +0.0103 |
 
-47 of the 63 repos score exactly the same, and 49 of 63 produce the same number
-of chunks. Shimmer weighs repeated query tokens the way upstream does, so the
+43 of the 63 repos score exactly the same (47 before #131, which moves the
+definition boosts off upstream's keyword pattern; see ADR-0009), and 49 of 63
+produce the same number of chunks. Shimmer weighs repeated query tokens the way upstream does, so the
 BM25 query-term-frequency divergence (`.please/docs/references/semble.md` §6.1)
-no longer applies to the default path. The remaining differences come from
+no longer applies to the default path. Apart from #131, the remaining differences come from
 chunking: 14 repos produce a different number of chunks (for example `zig`
 26,252 vs 26,017), so some chunk boundaries differ. csp's grammars come from
 the Rust `tree-sitter-language-pack` (ADR-0004), whose parser builds need not

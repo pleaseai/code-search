@@ -68,6 +68,7 @@ mod tests {
                 start_line: start,
                 end_line: end,
                 language: None,
+                definitions: None,
             },
             score: 0.0,
         }

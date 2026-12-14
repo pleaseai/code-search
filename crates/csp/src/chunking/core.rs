@@ -11,10 +11,15 @@
 //! back to [`chunk_lines`], exactly the upstream behavior when the language pack
 //! has no parser for the language.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 
-use tree_sitter::{Language, Parser};
+use tree_sitter::{
+    CaptureQuantifier, Language, Parser, Query, QueryCursor, StreamingIterator, Tree,
+};
+
+use crate::types::Definition;
 
 pub const RECURSION_DEPTH: usize = 500;
 pub const MIN_CHUNK_SIZE: usize = 50;
@@ -34,6 +39,60 @@ struct Grammar {
     /// ever running concurrently with itself while different languages still
     /// parse in parallel. Shared by every alias that resolves to the grammar.
     parse_lock: Arc<Mutex<()>>,
+    /// The grammar's compiled tags query, or `None` when it has none, it does
+    /// not compile, or it marks no definition kind csp uses: then chunks of
+    /// this language carry no extracted definitions (keyword-pattern fallback).
+    tags: Option<Arc<TagsQuery>>,
+}
+
+/// The `@definition.<kind>` kinds that count as definitions (#131): types,
+/// callables and namespaces. Constants, variables, fields, properties and
+/// parameters are left out; a variable that binds a function (JavaScript's
+/// `const f = () => {}`) is captured as `definition.function` by the query.
+const DEFINITION_KINDS: [&str; 16] = [
+    "class",
+    "constructor",
+    "enum",
+    "extension",
+    "function",
+    "interface",
+    "macro",
+    "method",
+    "mixin",
+    "module",
+    "namespace",
+    "object",
+    "struct",
+    "trait",
+    "type",
+    "union",
+];
+
+/// tree-sitter-typescript's own `tags.scm`, which upstream runs on top of the
+/// JavaScript one; the language pack bundles neither for TypeScript.
+const TYPESCRIPT_TAGS: &str = include_str!("queries/typescript-tags.scm");
+
+/// csp's supplements (#131): definition forms the keyword pattern recognises
+/// (`type`, `enum`, `record`, `namespace`, an abstract `def`, ...) that the
+/// grammar's bundled tags query misses, so extraction never knows less than
+/// the fallback it replaces. Keyed by grammar name; appended to its query.
+const SUPPLEMENTS: [(&str, &str); 6] = [
+    ("typescript", include_str!("queries/csp-typescript.scm")),
+    ("tsx", include_str!("queries/csp-typescript.scm")),
+    ("java", include_str!("queries/csp-java.scm")),
+    ("scala", include_str!("queries/csp-scala.scm")),
+    ("csharp", include_str!("queries/csp-csharp.scm")),
+    ("cpp", include_str!("queries/csp-cpp.scm")),
+];
+
+/// A compiled tags query reduced to what definition extraction reads.
+pub(super) struct TagsQuery {
+    pub(super) query: Query,
+    /// Capture index of `@name`.
+    name: u32,
+    /// Per capture index, the definition kind when it is a
+    /// `@definition.<kind>` capture for one of [`DEFINITION_KINDS`].
+    pub(super) kinds: Vec<Option<&'static str>>,
 }
 
 /// Grammars resolved so far, keyed by the requested language name.
@@ -67,10 +126,15 @@ fn grammar_for(language: &str) -> Option<Grammar> {
     }
     let resolved = resolve_language(language)?;
     let lock_key = resolved.name().unwrap_or(language).to_string();
-    let parse_lock = lock(&PARSE_LOCKS).entry(lock_key).or_default().clone();
+    let parse_lock = lock(&PARSE_LOCKS)
+        .entry(lock_key.clone())
+        .or_default()
+        .clone();
+    let tags = compile_tags(language, &lock_key, &resolved).map(Arc::new);
     let grammar = Grammar {
         language: resolved,
         parse_lock,
+        tags,
     };
     Some(
         lock(&GRAMMARS)
@@ -115,6 +179,132 @@ fn resolve_language(language: &str) -> Option<Language> {
             None
         }
     }
+}
+
+/// The tags query source for `language` (falling back to the grammar's own
+/// name, `grammar_name`, for an alias): the pack's bundled `tags.scm`, or for
+/// TypeScript and TSX the JavaScript query plus [`TYPESCRIPT_TAGS`], as
+/// tree-sitter-typescript composes them.
+fn tags_query_source(language: &str, grammar_name: &str) -> Option<Cow<'static, str>> {
+    let names = [language, grammar_name];
+    let base: Cow<'static, str> = if names.iter().any(|n| matches!(*n, "typescript" | "tsx")) {
+        let javascript = tree_sitter_language_pack::get_tags_query("javascript")?;
+        Cow::Owned(format!("{javascript}\n{TYPESCRIPT_TAGS}"))
+    } else {
+        Cow::Borrowed(
+            tree_sitter_language_pack::get_tags_query(language)
+                .or_else(|| tree_sitter_language_pack::get_tags_query(grammar_name))?,
+        )
+    };
+    match SUPPLEMENTS.iter().find(|(name, _)| names.contains(name)) {
+        Some((_, extra)) => Some(Cow::Owned(format!("{base}\n{extra}"))),
+        None => Some(base),
+    }
+}
+
+/// Compile the tags query for `language`, keeping only the patterns that
+/// capture a definition csp uses. A query that fails to compile is reported
+/// once and disables extraction for the language; indexing carries on with
+/// the keyword-pattern fallback.
+fn compile_tags(language: &str, grammar_name: &str, grammar: &Language) -> Option<TagsQuery> {
+    let source = tags_query_source(language, grammar_name)?;
+    compile_tags_source(language, &source, grammar)
+}
+
+/// [`compile_tags`] for an explicit query `source`.
+fn compile_tags_source(language: &str, source: &str, grammar: &Language) -> Option<TagsQuery> {
+    let mut query = match Query::new(grammar, source) {
+        Ok(query) => query,
+        Err(err) => {
+            if lock(&WARNED_LANGUAGES).insert(format!("tags:{language}")) {
+                eprintln!(
+                    "csp: could not compile the tags query for '{language}': {err}. \
+                     Definition boosts fall back to keyword matching for this language."
+                );
+            }
+            return None;
+        }
+    };
+    let name = query.capture_index_for_name("name")?;
+    let kinds: Vec<Option<&'static str>> = query
+        .capture_names()
+        .iter()
+        .map(|capture| {
+            let kind = capture.strip_prefix("definition.")?;
+            DEFINITION_KINDS.iter().copied().find(|k| *k == kind)
+        })
+        .collect();
+    let mut any_pattern = false;
+    for pattern in 0..query.pattern_count() {
+        let quantifiers = query.capture_quantifiers(pattern);
+        let defines = kinds
+            .iter()
+            .zip(quantifiers)
+            .any(|(kind, q)| kind.is_some() && *q != CaptureQuantifier::Zero);
+        if defines {
+            any_pattern = true;
+        } else {
+            // References and excluded kinds: skip them while matching.
+            query.disable_pattern(pattern);
+        }
+    }
+    if !any_pattern {
+        return None;
+    }
+    // Leading doc comments are captured as `@doc`; extraction never reads them.
+    query.disable_capture("doc");
+    Some(TagsQuery { query, name, kinds })
+}
+
+/// Each byte-offset boundary's definitions: every match of `tags` whose
+/// `@name` starts inside the boundary, once per name node, ordered by line
+/// then name.
+fn extract_definitions(
+    tags: &TagsQuery,
+    tree: &Tree,
+    text: &str,
+    byte_boundaries: &[ChunkBoundary],
+) -> Vec<Vec<Definition>> {
+    let mut per_chunk: Vec<Vec<Definition>> = vec![Vec::new(); byte_boundaries.len()];
+    let mut seen: HashSet<usize> = HashSet::new();
+    let mut cursor = QueryCursor::new();
+    let mut matches = cursor.matches(&tags.query, tree.root_node(), text.as_bytes());
+    while let Some(found) = matches.next() {
+        let mut kind = None;
+        let mut name = None;
+        for capture in found.captures {
+            if capture.index == tags.name {
+                name = Some(capture.node);
+            } else if let Some(Some(k)) = tags.kinds.get(capture.index as usize) {
+                kind = Some(*k);
+            }
+        }
+        let (Some(kind), Some(node)) = (kind, name) else {
+            continue;
+        };
+        let start = node.start_byte();
+        // One name node can match several patterns (Rust captures a method
+        // both as `method` and `function`); the first match wins.
+        if !seen.insert(start) {
+            continue;
+        }
+        let slot = byte_boundaries.partition_point(|b| b.end <= start);
+        if byte_boundaries.get(slot).is_none_or(|b| b.start > start) {
+            continue;
+        }
+        let Ok(name) = node.utf8_text(text.as_bytes()) else {
+            continue;
+        };
+        per_chunk[slot].push(Definition {
+            name: name.to_string(),
+            kind: kind.to_string(),
+            line: u32::try_from(node.start_position().row + 1).unwrap_or(u32::MAX),
+        });
+    }
+    for definitions in &mut per_chunk {
+        definitions.sort_by(|a, b| a.line.cmp(&b.line).then_with(|| a.name.cmp(&b.name)));
+    }
+    per_chunk
 }
 
 /// A half-open `[start, end)` boundary in character offsets.
@@ -363,8 +553,41 @@ pub fn try_chunk(
     language: &str,
     desired_length: usize,
 ) -> Result<Vec<ChunkBoundary>, AstFailure> {
+    chunk_tree(text, language, desired_length, false).map(|ast| ast.boundaries)
+}
+
+/// AST chunk boundaries plus the definitions each one holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AstChunks {
+    /// Character-offset boundaries, as [`try_chunk`] returns them.
+    pub boundaries: Vec<ChunkBoundary>,
+    /// One list per boundary, or `None` when the language has no usable tags
+    /// query (the definitions were not extracted).
+    pub definitions: Option<Vec<Vec<Definition>>>,
+}
+
+/// [`try_chunk`], also extracting each chunk's definitions from the same parse
+/// with the grammar's tags query (#131). A definition belongs to the chunk
+/// that contains its name.
+pub fn try_chunk_with_definitions(
+    text: &str,
+    language: &str,
+    desired_length: usize,
+) -> Result<AstChunks, AstFailure> {
+    chunk_tree(text, language, desired_length, true)
+}
+
+fn chunk_tree(
+    text: &str,
+    language: &str,
+    desired_length: usize,
+    extract: bool,
+) -> Result<AstChunks, AstFailure> {
     if text.trim().is_empty() {
-        return Ok(Vec::new());
+        return Ok(AstChunks {
+            boundaries: Vec::new(),
+            definitions: None,
+        });
     }
     let grammar = grammar_for(language).ok_or(AstFailure::NoGrammar)?;
     let tree = {
@@ -380,13 +603,21 @@ pub fn try_chunk(
             .ok_or(AstFailure::Parse)?
     };
     let byte_boundaries = merge_node(&TsNode(tree.root_node()), desired_length);
-    Ok(byte_boundaries
+    let definitions = match (&grammar.tags, extract) {
+        (Some(tags), true) => Some(extract_definitions(tags, &tree, text, &byte_boundaries)),
+        _ => None,
+    };
+    let boundaries = byte_boundaries
         .iter()
         .map(|b| ChunkBoundary {
             start: byte_to_char(text, b.start),
             end: byte_to_char(text, b.end),
         })
-        .collect())
+        .collect();
+    Ok(AstChunks {
+        boundaries,
+        definitions,
+    })
 }
 
 #[cfg(test)]
@@ -726,5 +957,337 @@ mod tests {
                 "{lang}: small desired_length should split: {split:?}"
             );
         }
+    }
+
+    // --- definition extraction (#131); real grammars, so network-gated ---
+
+    fn defs_of(src: &str, language: &str, desired: usize) -> Vec<Option<Vec<(String, String)>>> {
+        let ast = try_chunk_with_definitions(src, language, desired).expect("AST chunked");
+        match ast.definitions {
+            None => vec![None; ast.boundaries.len()],
+            Some(per_chunk) => per_chunk
+                .into_iter()
+                .map(|d| Some(d.into_iter().map(|d| (d.kind, d.name)).collect()))
+                .collect(),
+        }
+    }
+
+    // --- offline extraction tests (#131): a grammar linked into the test
+    // binary drives the tags-query code without a download. The bundled tags
+    // queries are compiled into the pack crate, so reading them is offline too.
+
+    fn offline_python() -> Language {
+        tree_sitter_python::LANGUAGE.into()
+    }
+
+    fn offline_python_tags() -> TagsQuery {
+        let source = tags_query_source("python", "python").expect("bundled python tags query");
+        compile_tags_source("python", &source, &offline_python()).expect("compiles")
+    }
+
+    fn offline_parse(src: &str) -> Tree {
+        let mut parser = Parser::new();
+        parser.set_language(&offline_python()).unwrap();
+        parser.parse(src, None).unwrap()
+    }
+
+    fn offline_extract(src: &str, cuts: &[usize]) -> Vec<Vec<(String, String, u32)>> {
+        let tree = offline_parse(src);
+        let mut starts = vec![0];
+        starts.extend_from_slice(cuts);
+        let mut ends = cuts.to_vec();
+        ends.push(src.len());
+        let boundaries: Vec<ChunkBoundary> = starts
+            .into_iter()
+            .zip(ends)
+            .map(|(start, end)| ChunkBoundary { start, end })
+            .collect();
+        extract_definitions(&offline_python_tags(), &tree, src, &boundaries)
+            .into_iter()
+            .map(|defs| defs.into_iter().map(|d| (d.kind, d.name, d.line)).collect())
+            .collect()
+    }
+
+    fn triple(kind: &str, name: &str, line: u32) -> (String, String, u32) {
+        (kind.to_string(), name.to_string(), line)
+    }
+
+    #[test]
+    fn offline_extraction_attributes_definitions_to_the_chunk_holding_the_name() {
+        let src =
+            "class Foo:\n    def bar(self):\n        return 'class Nope'\n\ndef baz():\n    pass\n";
+        let cut = src.find("def baz").unwrap();
+        assert_eq!(
+            offline_extract(src, &[cut]),
+            vec![
+                vec![triple("class", "Foo", 1), triple("function", "bar", 2)],
+                vec![triple("function", "baz", 5)],
+            ]
+        );
+    }
+
+    #[test]
+    fn offline_extraction_reports_parsed_chunks_without_definitions() {
+        let src = "# def nope(): pass\nVALUE = \"class Nope\"\n";
+        assert_eq!(offline_extract(src, &[]), vec![vec![]]);
+    }
+
+    #[test]
+    fn offline_extraction_sorts_by_line_and_skips_names_outside_every_chunk() {
+        // The only boundary ends before `late`, so that name falls outside
+        // every boundary and is dropped rather than attributed to a neighbour.
+        let src = "def b():\n    pass\ndef a():\n    pass\ndef late():\n    pass\n";
+        let end = src.find("def late").unwrap();
+        let tree = offline_parse(src);
+        let boundaries = [ChunkBoundary { start: 0, end }];
+        let per_chunk = extract_definitions(&offline_python_tags(), &tree, src, &boundaries);
+        let names: Vec<_> = per_chunk[0].iter().map(|d| d.name.as_str()).collect();
+        assert_eq!(names, ["b", "a"]);
+    }
+
+    #[test]
+    fn offline_tags_query_keeps_only_definition_patterns() {
+        let tags = offline_python_tags();
+        let kinds: Vec<_> = tags.kinds.iter().flatten().copied().collect();
+        assert!(
+            kinds.contains(&"class") && kinds.contains(&"function"),
+            "{kinds:?}"
+        );
+        // The `@reference.call` pattern is disabled, so calls yield nothing.
+        assert_eq!(offline_extract("print(len(x))\n", &[]), vec![vec![]]);
+    }
+
+    #[test]
+    fn offline_tags_query_rejects_unusable_sources() {
+        let python = offline_python();
+        // Does not compile.
+        assert!(compile_tags_source("python", "(not_a_node) @name", &python).is_none());
+        // Compiles but has no `@name` capture.
+        let no_name = "(function_definition) @definition.function";
+        assert!(compile_tags_source("python", no_name, &python).is_none());
+        // Has `@name` but only kinds csp does not keep.
+        let only_refs = "(call function: (identifier) @name) @reference.call";
+        assert!(compile_tags_source("python", only_refs, &python).is_none());
+    }
+
+    #[test]
+    fn offline_tags_query_sources_compose_supplements() {
+        let ts = tags_query_source("typescript", "typescript").expect("typescript");
+        assert!(ts.contains(TYPESCRIPT_TAGS), "vendored TypeScript tags");
+        assert!(ts.contains("type_alias_declaration"), "csp supplement");
+        assert_eq!(ts, tags_query_source("tsx", "tsx").expect("tsx"));
+        let java = tags_query_source("java", "java").expect("java");
+        assert!(java.contains("record_declaration"), "csp supplement");
+        let python = tags_query_source("python", "python").expect("python");
+        assert_eq!(
+            python.as_ref(),
+            tree_sitter_language_pack::get_tags_query("python").unwrap()
+        );
+        assert!(tags_query_source("bash", "bash").is_none());
+    }
+
+    fn pair(kind: &str, name: &str) -> (String, String) {
+        (kind.to_string(), name.to_string())
+    }
+
+    #[test]
+    #[ignore = "downloads tree-sitter grammars from GitHub releases"]
+    fn keyword_in_string_or_comment_is_not_a_definition() {
+        let src = "# class Foo\nFIXTURE = \"class Foo\"\n\ndef bar():\n    return \"def Foo\"\n";
+        let defs = defs_of(src, "python", 1500);
+        assert_eq!(defs, vec![Some(vec![pair("function", "bar")])]);
+    }
+
+    #[test]
+    #[ignore = "downloads tree-sitter grammars from GitHub releases"]
+    fn typescript_arrow_function_and_interface_are_definitions() {
+        let src = "export const fetchUser = async (id: string) => {\n  return id\n}\n\ninterface SessionStore {\n  get(key: string): string\n}\n";
+        for language in ["typescript", "tsx"] {
+            let defs = defs_of(src, language, 1500);
+            assert_eq!(
+                defs,
+                vec![Some(vec![
+                    pair("function", "fetchUser"),
+                    pair("interface", "SessionStore"),
+                    pair("method", "get"),
+                ])],
+                "{language}"
+            );
+        }
+    }
+
+    #[test]
+    #[ignore = "downloads tree-sitter grammars from GitHub releases"]
+    fn supplements_compile_and_capture_keyword_forms() {
+        // A supplement that failed to compile would silently disable the whole
+        // language's extraction, so each one is checked against real code.
+        type Case<'a> = (&'a str, &'a str, &'a [(&'a str, &'a str)]);
+        let cases: [Case; 7] = [
+            (
+                "typescript",
+                "export type Input<T> = T[]\nenum Color { Red }\nnamespace Api.V1 { }\n",
+                &[
+                    ("type", "Input"),
+                    ("enum", "Color"),
+                    ("namespace", "Api.V1"),
+                ],
+            ),
+            ("tsx", "type Props = { a: number }\n", &[("type", "Props")]),
+            (
+                "java",
+                "enum Mode { A }\nrecord Point(int x) {}\n@interface Marker {}\n",
+                &[
+                    ("enum", "Mode"),
+                    ("class", "Point"),
+                    ("interface", "Marker"),
+                ],
+            ),
+            (
+                "scala",
+                "trait FlatMap[F[_]] {\n  def flatMap[A, B](fa: F[A]): F[B]\n}\n",
+                &[("interface", "FlatMap"), ("function", "flatMap")],
+            ),
+            (
+                "csharp",
+                "namespace Acme.Core;\nstruct P { }\nenum E { A }\nrecord R(int X);\n",
+                &[
+                    ("namespace", "Acme.Core"),
+                    ("struct", "P"),
+                    ("enum", "E"),
+                    ("class", "R"),
+                ],
+            ),
+            (
+                "cpp",
+                "namespace detail { int x; }\n",
+                &[("namespace", "detail")],
+            ),
+            (
+                // A simple block namespace comes from the bundled query
+                // (`definition.module`); the supplement adds the qualified form.
+                "csharp",
+                "namespace Plain { }\nnamespace Acme.Core { }\n",
+                &[("module", "Plain"), ("namespace", "Acme.Core")],
+            ),
+        ];
+        for (language, src, expected) in cases {
+            let defs: Vec<(String, String)> = defs_of(src, language, 4000)
+                .into_iter()
+                .flat_map(|d| d.expect("extracted"))
+                .collect();
+            for (kind, name) in expected {
+                assert!(
+                    defs.contains(&pair(kind, name)),
+                    "{language}: missing {kind} {name} in {defs:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "downloads tree-sitter grammars from GitHub releases"]
+    fn class_spanning_chunks_belongs_to_the_chunk_with_its_name() {
+        let methods: String = (0..12)
+            .map(|i| format!("    def method_{i}(self):\n        return {i} + {i} + {i}\n\n"))
+            .collect();
+        let src = format!("class Foo:\n{methods}");
+        let ast = try_chunk_with_definitions(&src, "python", 200).expect("AST chunked");
+        assert!(
+            ast.boundaries.len() >= 3,
+            "expected a split: {:?}",
+            ast.boundaries
+        );
+        let per_chunk = ast.definitions.expect("python has a tags query");
+        let holding_foo: Vec<usize> = per_chunk
+            .iter()
+            .enumerate()
+            .filter(|(_, d)| d.iter().any(|d| d.name == "Foo"))
+            .map(|(i, _)| i)
+            .collect();
+        assert_eq!(holding_foo, vec![0]);
+        // Every method is attributed to exactly one chunk, the one holding it.
+        let chars: Vec<char> = src.chars().collect();
+        for i in 0..12 {
+            let name = format!("method_{i}");
+            let holders: Vec<usize> = per_chunk
+                .iter()
+                .enumerate()
+                .filter(|(_, d)| d.iter().any(|d| d.name == name))
+                .map(|(i, _)| i)
+                .collect();
+            assert_eq!(holders.len(), 1, "{name}: {holders:?}");
+            let b = ast.boundaries[holders[0]];
+            let text: String = chars[b.start..b.end].iter().collect();
+            assert!(
+                text.contains(&format!("def {name}(")),
+                "{name} not in its chunk"
+            );
+        }
+    }
+
+    #[test]
+    #[ignore = "downloads tree-sitter grammars from GitHub releases"]
+    fn language_without_tags_query_reports_not_extracted() {
+        // Bash has a grammar but no tags query: not extracted, which differs
+        // from a parsed chunk with no definitions.
+        let ast = try_chunk_with_definitions("foo() { echo 1; }\n", "bash", 1500).unwrap();
+        assert!(!ast.boundaries.is_empty());
+        assert_eq!(ast.definitions, None);
+        let ast = try_chunk_with_definitions("x = 1\n", "python", 1500).unwrap();
+        assert_eq!(ast.definitions, Some(vec![vec![]]));
+        // `try_chunk` itself never runs the query.
+        assert_eq!(
+            try_chunk("x = 1\n", "python", 1500).unwrap(),
+            ast.boundaries
+        );
+    }
+
+    #[test]
+    #[ignore = "downloads tree-sitter grammars from GitHub releases"]
+    fn tags_query_that_fails_to_compile_disables_extraction() {
+        let python = language_for("python").expect("python grammar");
+        assert!(compile_tags_source("python", "(no_such_node) @name", &python).is_none());
+        // A query with no definition capture csp uses is not usable either.
+        assert!(compile_tags_source(
+            "python",
+            "(call function: (identifier) @name) @reference.call",
+            &python
+        )
+        .is_none());
+        assert!(compile_tags_source(
+            "python",
+            "(function_definition name: (identifier) @name) @definition.function",
+            &python
+        )
+        .is_some());
+    }
+
+    #[test]
+    #[ignore = "downloads tree-sitter grammars from GitHub releases"]
+    fn definitions_after_multibyte_text_and_crlf_keep_their_chunk_and_line() {
+        let filler = "# café ☕ — ünïcode filler line for the chunker\r\n".repeat(8);
+        let src = format!(
+            "{filler}def first():\r\n    return 1\r\n\r\n{filler}def second():\r\n    return 2\r\n"
+        );
+        let chunks = crate::chunking::source::chunk_source(&src, "a.py", Some("python"));
+        let mut found = Vec::new();
+        for chunk in &chunks {
+            for d in chunk.definitions.as_ref().expect("extracted") {
+                assert!(
+                    (chunk.start_line..=chunk.end_line).contains(&d.line),
+                    "{d:?} outside {}..={}",
+                    chunk.start_line,
+                    chunk.end_line
+                );
+                let line = src.split('\n').nth(d.line as usize - 1).unwrap();
+                assert!(
+                    line.contains(&format!("def {}(", d.name)),
+                    "{d:?} -> {line:?}"
+                );
+                assert!(chunk.content.contains(&format!("def {}(", d.name)));
+                found.push(d.name.clone());
+            }
+        }
+        assert_eq!(found, vec!["first", "second"]);
     }
 }

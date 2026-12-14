@@ -470,6 +470,7 @@ mod tests {
                 start_line: 1,
                 end_line: 1,
                 language: None,
+                definitions: None,
             },
             score: 1.0,
         }

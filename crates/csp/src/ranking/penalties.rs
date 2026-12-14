@@ -183,6 +183,7 @@ mod tests {
             start_line: idx,
             end_line: idx + 1,
             language: None,
+            definitions: None,
         }
     }
 

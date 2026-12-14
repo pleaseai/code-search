@@ -175,6 +175,8 @@ pub fn run(
     );
     let mut repos = Vec::new();
     let mut retrievers = BTreeSet::new();
+    let mut total_index_ms = 0.0;
+    let mut total_index_bytes = 0u64;
     for (name, tasks) in groups {
         let spec = &specs[name];
         let dir = spec.benchmark_dir(root);
@@ -184,6 +186,10 @@ pub fn run(
             .build(&dir, options)
             .with_context(|| format!("indexing {name} at {}", dir.display()))?;
         let index_ms = started.elapsed().as_secs_f64() * 1000.0;
+        total_index_ms += index_ms;
+        total_index_bytes += searcher
+            .index_bytes()
+            .with_context(|| format!("measuring the saved index of {name}"))?;
         retrievers.insert(searcher.retriever());
         if verbose {
             eprintln!("\n--- {name} ---");
@@ -205,6 +211,13 @@ pub fn run(
             by_category,
         });
     }
+    // Index cost (#131): wall-clock and on-disk size vary between machines and
+    // runs, so they go to stderr only and never into the results file.
+    eprintln!(
+        "\nIndex cost: total index time {:.1} s, total saved index size {:.1} MiB",
+        total_index_ms / 1000.0,
+        total_index_bytes as f64 / (1024.0 * 1024.0)
+    );
     let mut report = aggregate(variant.name(), repos);
     report.retriever = match retrievers.into_iter().collect::<Vec<_>>().as_slice() {
         [kind] if *kind == BM25 => BM25.to_string(),

@@ -29,7 +29,7 @@ fn shimmer_index_round_trips_through_disk() {
     let manifest: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(dir.path().join("manifest.json")).unwrap())
             .unwrap();
-    assert_eq!(manifest["schemaVersion"], 5);
+    assert_eq!(manifest["schemaVersion"], 6);
     assert_eq!(manifest["retriever"], "shimmer");
     assert_eq!(manifest["sparseModelId"], model_id);
 

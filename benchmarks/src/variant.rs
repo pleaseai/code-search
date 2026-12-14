@@ -6,7 +6,9 @@
 //! from it ([`Searcher::search`]). The built-ins below differ only in the
 //! `SearchOptions` knobs csp already exposes (`alpha`, `rerank`), mirroring
 //! semble's `baselines/ablations.py` modes, plus `bm25`, which swaps the
-//! Shimmer sparse leg for csp's offline BM25 fallback (#142). A variant with
+//! Shimmer sparse leg for csp's offline BM25 fallback (#142), and `regex-defs`,
+//! which drops the extracted definitions so the definition boosts use the
+//! upstream keyword pattern for every chunk (#131). A variant with
 //! its own retriever implements [`Variant`] and registers in [`resolve`];
 //! nothing else in the harness changes.
 
@@ -37,6 +39,9 @@ pub trait Searcher {
     fn retriever(&self) -> &'static str;
     /// Top-`top_k` results for `query`, best first.
     fn search(&self, query: &str, top_k: usize) -> Vec<SearchResult>;
+    /// Bytes the index takes on disk once saved (reported, never recorded in
+    /// the results file).
+    fn index_bytes(&self) -> Result<u64>;
 }
 
 /// The shipped csp pipeline with optional overrides of its existing knobs.
@@ -47,6 +52,9 @@ pub struct CspVariant {
     rerank: bool,
     /// Index with the BM25 fallback instead of the Shimmer default.
     bm25: bool,
+    /// Drop the extracted definitions after indexing, so every chunk falls
+    /// back to the keyword pattern: the ranking before #131.
+    regex_defs: bool,
 }
 
 impl Variant for CspVariant {
@@ -64,23 +72,33 @@ impl Variant for CspVariant {
             Some(a) => format!("{a} (fixed)"),
         };
         format!(
-            "csp hybrid search, sparse = {}, alpha = {alpha}, rerank = {}",
+            "csp hybrid search, sparse = {}, alpha = {alpha}, rerank = {}, definitions = {}",
             if self.bm25 {
                 "BM25 fallback"
             } else {
                 "Shimmer"
             },
-            if self.rerank { "on" } else { "off" }
+            if self.rerank { "on" } else { "off" },
+            if self.regex_defs {
+                "keyword pattern"
+            } else {
+                "extracted"
+            }
         )
     }
 
     fn build(&self, dir: &Path, options: &LoadOptions) -> Result<Box<dyn Searcher>> {
-        let index = if self.bm25 {
+        let built = if self.bm25 {
             CspIndex::from_path_with_retriever(dir, options, None, Retriever::Bm25)
         } else {
             CspIndex::from_path(dir, options)
+        };
+        let mut index = built.map_err(anyhow::Error::msg)?;
+        if self.regex_defs {
+            for chunk in &mut index.chunks {
+                chunk.definitions = None;
+            }
         }
-        .map_err(anyhow::Error::msg)?;
         Ok(Box::new(CspSearcher {
             index,
             alpha: self.alpha,
@@ -102,6 +120,18 @@ impl Searcher for CspSearcher {
 
     fn retriever(&self) -> &'static str {
         self.index.sparse_index.kind()
+    }
+
+    fn index_bytes(&self) -> Result<u64> {
+        let dir = tempfile::tempdir()?;
+        self.index
+            .save(dir.path(), None)
+            .map_err(anyhow::Error::msg)?;
+        let mut total = 0;
+        for entry in std::fs::read_dir(dir.path())? {
+            total += entry?.metadata()?.len();
+        }
+        Ok(total)
     }
 
     fn search(&self, query: &str, top_k: usize) -> Vec<SearchResult> {
@@ -142,6 +172,7 @@ fn csp_variant(name: &str, alpha: Option<f64>, rerank: bool) -> Box<dyn Variant>
         alpha,
         rerank,
         bm25: false,
+        regex_defs: false,
     })
 }
 
@@ -159,6 +190,14 @@ pub fn builtin() -> Vec<Box<dyn Variant>> {
             alpha: None,
             rerank: true,
             bm25: true,
+            regex_defs: false,
+        }),
+        Box::new(CspVariant {
+            name: "regex-defs".to_string(),
+            alpha: None,
+            rerank: true,
+            bm25: false,
+            regex_defs: true,
         }),
     ]
 }
@@ -192,6 +231,7 @@ mod tests {
     #[test]
     fn resolves_builtins_and_alpha_overrides() {
         assert_eq!(resolve("default").unwrap().name(), "default");
+        assert_eq!(resolve("regex-defs").unwrap().name(), "regex-defs");
         assert_eq!(resolve("alpha=0.7").unwrap().name(), "alpha=0.7");
         assert!(resolve("alpha=1.5").is_err());
         assert!(resolve("alpha=x").is_err());

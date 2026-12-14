@@ -14,6 +14,7 @@ fn index_with_chunk() -> CspIndex {
         start_line: 1,
         end_line: 10,
         language: Some("typescript".to_string()),
+        definitions: None,
     };
     CspIndex::new(CspIndexState {
         model: make_stub_model(4),
