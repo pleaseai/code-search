@@ -423,7 +423,9 @@ pub fn count_keyword_matches(keywords: &HashSet<String>, parts: &HashSet<String>
     n_matches
 }
 
-fn boost_stem_matches(boosted: &mut Scores, query: &str, max_score: f64, chunks: &[Chunk]) {
+/// Lowercased query words longer than two characters, minus stopwords: the
+/// keywords the stem boost matches against path parts.
+pub fn query_keywords(query: &str) -> HashSet<String> {
     let mut keywords: HashSet<String> = HashSet::new();
     for m in QUERY_WORD_RE.find_iter(query) {
         let word = m.as_str();
@@ -434,6 +436,11 @@ fn boost_stem_matches(boosted: &mut Scores, query: &str, max_score: f64, chunks:
             }
         }
     }
+    keywords
+}
+
+fn boost_stem_matches(boosted: &mut Scores, query: &str, max_score: f64, chunks: &[Chunk]) {
+    let keywords = query_keywords(query);
     if keywords.is_empty() {
         return;
     }
