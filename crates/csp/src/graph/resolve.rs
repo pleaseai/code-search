@@ -21,6 +21,9 @@ use super::imports::{resolve_imports, ModuleIndex};
 use super::{FileGraph, FileGraphs, GraphSymbol};
 use crate::types::Chunk;
 
+mod covering;
+pub use covering::{CoveringTest, COVERING_MAX_HOPS, COVERING_MIN_CONFIDENCE};
+
 /// Confidence of a call resolved to the one candidate in the caller's file
 /// or in a file it imports, among several same-named symbols.
 pub const AMBIGUOUS_LOCAL_CONFIDENCE: f64 = 0.8;

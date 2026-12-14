@@ -18,7 +18,9 @@ pub fn resolve_snippet_lines(value: Option<i64>) -> Option<usize> {
 
 /// Serialize a search result to the flat CLI/MCP wire dict — **snake_case**
 /// fields (`file_path`, `start_line`, `end_line`, `score`, optional `content`),
-/// matching semble `utils.format_results` after semble#198.
+/// matching semble `utils.format_results` after semble#198, plus csp's
+/// optional `covering_test` (`{file_path, start_line, end_line}`), omitted when
+/// no test reaches the result.
 ///
 /// `max_snippet_lines` caps the `content` field so agents can spend fewer tokens
 /// confirming a location before navigating to the file:
@@ -48,6 +50,14 @@ pub fn result_to_dict(result: &SearchResult, max_snippet_lines: Option<usize>) -
                 .collect();
             entry["content"] = json!(snippet.join("\n"));
         }
+    }
+    // csp addition (#132): present only when a test reaches the result.
+    if let Some(test) = &result.covering_test {
+        entry["covering_test"] = json!({
+            "file_path": test.file_path,
+            "start_line": test.start_line,
+            "end_line": test.end_line,
+        });
     }
     entry
 }
@@ -221,6 +231,7 @@ mod tests {
                 definitions: None,
             },
             score: 0.5,
+            covering_test: None,
         }
     }
 
@@ -243,6 +254,30 @@ mod tests {
         assert_eq!(out["query"], "q");
         // A single-source index carries no `repos` key.
         assert!(out.get("repos").is_none());
+    }
+
+    #[test]
+    fn result_to_dict_appends_the_covering_test_after_content() {
+        let mut covered = result("x");
+        covered.covering_test = Some(crate::graph::CoveringTest {
+            file_path: "tests/a_test.ts".to_string(),
+            start_line: 4,
+            end_line: 9,
+        });
+        for cap in [None, Some(0)] {
+            let entry = result_to_dict(&covered, cap);
+            let content = if cap.is_none() {
+                r#","content":"x""#
+            } else {
+                ""
+            };
+            assert_eq!(
+                entry.to_string(),
+                format!(
+                    r#"{{"file_path":"a.ts","start_line":1,"end_line":3,"score":0.5{content},"covering_test":{{"file_path":"tests/a_test.ts","start_line":4,"end_line":9}}}}"#
+                )
+            );
+        }
     }
 
     #[test]

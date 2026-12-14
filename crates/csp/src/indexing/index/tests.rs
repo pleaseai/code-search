@@ -777,6 +777,55 @@ fn a_built_index_resolves_its_graph_and_a_fixture_has_none() {
 }
 
 #[test]
+fn search_attaches_covering_tests_without_changing_the_ranking() {
+    use crate::graph::{CallSite, FileGraph, GraphSymbol};
+    let (mut chunks, mut graph) = graph_fixture();
+    // `a.py` becomes a test file whose `main` calls `helper` in `b.py`.
+    let test_chunk = Chunk {
+        file_path: "tests/test_a.py".into(),
+        ..chunks.remove(0)
+    };
+    chunks.insert(0, test_chunk);
+    let mut facts = graph.remove("a.py").unwrap();
+    facts.test = true;
+    graph.insert("tests/test_a.py".into(), facts);
+    let _ = (CallSite::clone, GraphSymbol::clone, FileGraph::default);
+
+    let with_graph = build_index_with_graph(chunks.clone(), graph);
+    let without = build_index(chunks);
+    let options = QueryOptions {
+        top_k: Some(5),
+        ..Default::default()
+    };
+    let ranked = with_graph.search("helper main", &options);
+    let plain = without.search("helper main", &options);
+    let strip = |results: &[SearchResult]| -> Vec<(String, f64)> {
+        results
+            .iter()
+            .map(|r| (r.chunk.file_path.clone(), r.score))
+            .collect()
+    };
+    assert_eq!(strip(&ranked), strip(&plain));
+    assert!(plain.iter().all(|r| r.covering_test.is_none()));
+    let covered: Vec<_> = ranked
+        .iter()
+        .map(|r| (r.chunk.file_path.as_str(), r.covering_test.clone()))
+        .collect();
+    for (path, test) in covered {
+        match path {
+            "b.py" => {
+                let test = test.expect("b.py is reached by test_a.py");
+                assert_eq!(
+                    (test.file_path.as_str(), test.start_line, test.end_line),
+                    ("tests/test_a.py", 1, 3)
+                );
+            }
+            _ => assert!(test.is_none(), "{path}"),
+        }
+    }
+}
+
+#[test]
 fn save_load_roundtrip_preserves_graph_facts_and_edges() {
     let (chunks, graph) = graph_fixture();
     let idx = build_index_with_graph(chunks, graph.clone());

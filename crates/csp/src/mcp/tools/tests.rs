@@ -165,3 +165,126 @@ fn find_related_returns_json_for_known_chunk() {
     let value: serde_json::Value = serde_json::from_str(&out).unwrap();
     assert!(value.get("query").is_some() || value.get("error").is_some());
 }
+
+/// `a.py` defines `helper`; `tests/test_a.py`'s `test_helper` calls it.
+fn index_with_covered_chunk() -> CspIndex {
+    use crate::graph::{CallSite, FileGraph, GraphSymbol};
+    use crate::types::Definition;
+    let symbol = |name: &str, start: u32, end: u32| GraphSymbol {
+        name: name.into(),
+        kind: "function".into(),
+        line: start,
+        start_line: start,
+        end_line: end,
+        parent: None,
+    };
+    let chunk = |path: &str, name: &str, start: u32, end: u32, content: &str| Chunk {
+        content: content.to_string(),
+        file_path: path.to_string(),
+        start_line: start,
+        end_line: end,
+        language: Some("python".to_string()),
+        definitions: Some(vec![Definition {
+            name: name.into(),
+            kind: "function".into(),
+            line: start,
+        }]),
+    };
+    let graph = [
+        (
+            "a.py".to_string(),
+            FileGraph {
+                symbols: vec![symbol("helper", 1, 2)],
+                ..FileGraph::default()
+            },
+        ),
+        (
+            "tests/test_a.py".to_string(),
+            FileGraph {
+                test: true,
+                symbols: vec![symbol("test_helper", 3, 4)],
+                calls: vec![CallSite {
+                    name: "helper".into(),
+                    line: 4,
+                    caller: Some(0),
+                }],
+                ..FileGraph::default()
+            },
+        ),
+    ]
+    .into();
+    CspIndex::new(CspIndexState {
+        model: make_stub_model(4),
+        sparse_index: LexicalIndex::Bm25(Bm25Index::build(&[
+            vec!["helper".to_string()],
+            vec!["test_helper".to_string(), "helper".to_string()],
+        ])),
+        sparse_model_id: None,
+        semantic_index: SelectableBasicBackend::from_vectors(vec![
+            vec![1.0, 0.0, 0.0, 0.0],
+            vec![0.0, 1.0, 0.0, 0.0],
+        ])
+        .unwrap(),
+        chunks: vec![
+            chunk("a.py", "helper", 1, 2, "def helper():\n    return 1\n"),
+            chunk(
+                "tests/test_a.py",
+                "test_helper",
+                3,
+                4,
+                "def test_helper():\n    helper()\n",
+            ),
+        ],
+        model_path: "test".to_string(),
+        root: None,
+        content: vec![ContentType::Code],
+        files: Default::default(),
+        graph,
+    })
+}
+
+struct CoveredSeam;
+impl LoadOrBuild for CoveredSeam {
+    fn load_or_build(
+        &self,
+        _s: &str,
+        _c: &[ContentType],
+        _r: Option<&str>,
+    ) -> Result<CspIndex, String> {
+        Ok(index_with_covered_chunk())
+    }
+
+    fn fingerprint(&self, _s: &str, _c: &[ContentType]) -> Option<String> {
+        None
+    }
+}
+
+#[test]
+fn search_tool_reports_the_covering_test_only_where_one_reaches() {
+    // AC-008/AC-009 through the MCP `search` tool.
+    let mut cache = IndexCache::with_seam(CoveredSeam);
+    let out = search_tool(
+        &mut cache,
+        Some("/tmp/repo"),
+        None,
+        "helper",
+        None,
+        CODE,
+        5,
+        Some(0),
+        None,
+    );
+    let value: serde_json::Value = serde_json::from_str(&out).unwrap();
+    let results = value["results"].as_array().unwrap();
+    let by_path = |path: &str| {
+        results
+            .iter()
+            .find(|r| r["file_path"] == path)
+            .unwrap_or_else(|| panic!("{path} missing from {out}"))
+    };
+    assert_eq!(
+        by_path("a.py")["covering_test"],
+        json!({ "file_path": "tests/test_a.py", "start_line": 3, "end_line": 4 })
+    );
+    assert!(by_path("tests/test_a.py").get("covering_test").is_none());
+}

@@ -91,6 +91,7 @@ fn opts(alpha: Option<f64>, rerank: Option<bool>) -> SearchOptions {
         alpha,
         selector: None,
         rerank,
+        graph: None,
     }
 }
 

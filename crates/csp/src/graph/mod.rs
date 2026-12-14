@@ -18,7 +18,8 @@ mod imports;
 mod resolve;
 
 pub use resolve::{
-    resolve, CallGraph, Edge, EdgeKind, LanguageGraphStats, SymbolId, AMBIGUOUS_LOCAL_CONFIDENCE,
+    resolve, CallGraph, CoveringTest, Edge, EdgeKind, LanguageGraphStats, SymbolId,
+    AMBIGUOUS_LOCAL_CONFIDENCE, COVERING_MAX_HOPS, COVERING_MIN_CONFIDENCE,
 };
 
 /// One file's graph facts. Empty lists are omitted when serialized.

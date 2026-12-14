@@ -61,7 +61,7 @@ _No ADR in force is contradicted: ADR-0009 keeps the #131 definition boosts unch
 - [x] T004 Persist graph facts per file and resolve the call graph index-wide on build, incremental rebuild, load and merge (file: crates/csp/src/indexing/create.rs) (depends on T003)
   Validation: incremental rebuilds after an edit, a delete and a rename yield the same resolved edges as a full rebuild, including an unchanged file whose call target was deleted (AC-006); a schema-6 cache rebuilds (AC-007) while an explicit schema-6 `--index` keeps the mismatch error; confidence follows the Architecture Decision rule (AC-001); save/load and merge round-trip the graph.
   Method: new tests beside `incremental_reindex_reuses_updates_and_prunes` and `load_or_build_rebuilds_a_schema_5_cache`, plus `cargo test --workspace`.
-- [ ] T005 Return each result's covering test in the library result and in CLI and MCP output (file: crates/csp/src/utils.rs) (depends on T004)
+- [x] T005 Return each result's covering test in the library result and in CLI and MCP output (file: crates/csp/src/utils.rs) (depends on T004)
   Validation: AC-008, AC-009 and AC-010 hold through `CspIndex::search`, `csp search --json` and the MCP `search` tool. Output for an index with no tests is byte-identical to today's. Ranking order is unchanged by the covering test.
   Method: `utils.rs` wire tests (including the upstream key-order test), MCP tool tests, and `/verify`.
 - [ ] T006 Add the caller boost, tune it on the benchmark, and keep or remove it under the gate (file: crates/csp/src/ranking/boosting.rs) (depends on T002, T004)
@@ -118,6 +118,8 @@ _No ADR in force is contradicted: ADR-0009 keeps the #131 definition boosts unch
 - [x] (2026-12-15) T004 `graph.json` persisted per file, `INDEX_SCHEMA_VERSION` 6→7, `CallGraph` resolved on build/load/merge (merge re-keys by repo label), incremental reuse carries facts only for unchanged files.
   Evidence: `cargo test --workspace` 519 lib passed; ignored `incremental_graph_matches_a_full_rebuild` (AC-006) passes; `load_or_build_rebuilds_a_schema_6_cache` (AC-007) and `load_rejects_a_schema_6_index` pass; `/verify`: fresh index writes schema 7 + graph.json (94 files, 10,728 calls on crates/csp/src), a downgraded schema-6 cache rebuilds to 7, explicit schema-6 `--index` exits 1 with `Index schema version mismatch: expected 7, got 6`.
   Test changes: three schema assertions moved 6→7 (`save_writes_manifest_fields`, `load_rejects_a_schema_5_index` message, `shimmer_index_round_trips_through_disk`) — the version bump itself, not a weakening.
+- [x] (2026-12-15) T005 `CallGraph::covering_test` (≤2 hops, every edge ≥0.8, nearest then path confidence, path and lines tie-break), `SearchResult.covering_test`, additive `covering_test` after `content` in CLI/MCP output, omitted when absent; ranking untouched.
+  Evidence: `cargo test --workspace` 526 lib passed (AC-008/009/010 in `graph::resolve::tests`, ranking-unchanged in `search_attaches_covering_tests_without_changing_the_ranking`, MCP in `search_tool_reports_the_covering_test_only_where_one_reaches`); `/verify`: `csp search` and MCP `search` on a scratch Python repo report `covering_test {tests/test_billing.py, 4, 8}` on `billing.py`, none on `shipping.py` or on the test file.
 
 ## Decision Log
 

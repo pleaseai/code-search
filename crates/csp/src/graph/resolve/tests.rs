@@ -313,3 +313,163 @@ fn symbols_map_to_the_chunk_holding_their_name() {
     let from_f = graph.callees(f).next().unwrap();
     assert_eq!(graph.caller_chunk(from_f, &chunks), Some(0));
 }
+
+// --- covering tests (FR-6) ---
+
+fn test_file(symbols: Vec<GraphSymbol>, calls: Vec<CallSite>) -> FileGraph {
+    FileGraph {
+        test: true,
+        ..file(symbols, calls)
+    }
+}
+
+fn chunk_of(chunks: &[Chunk], path: &str) -> usize {
+    chunks.iter().position(|c| c.file_path == path).unwrap()
+}
+
+fn covering(entries: Vec<(&str, FileGraph)>, path: &str) -> Option<(String, u32, u32)> {
+    let (graphs, chunks) = graph_of(entries);
+    let graph = resolve(&graphs, &chunks, false);
+    graph
+        .covering_test(chunk_of(&chunks, path), &chunks)
+        .map(|t| (t.file_path, t.start_line, t.end_line))
+}
+
+#[test]
+fn a_test_calling_the_result_is_its_covering_test() {
+    // AC-008: the test's file and its function's line range.
+    let found = covering(
+        vec![
+            ("a.py", file(vec![sym("helper", 1, 3)], vec![])),
+            (
+                "tests/test_a.py",
+                test_file(
+                    vec![sym("test_helper", 5, 9)],
+                    vec![call("helper", 6, Some(0))],
+                ),
+            ),
+        ],
+        "a.py",
+    );
+    assert_eq!(found, Some(("tests/test_a.py".into(), 5, 9)));
+}
+
+#[test]
+fn no_reaching_test_means_no_covering_test() {
+    // AC-009, plus: an ambiguous (1/k) edge and a third hop do not count,
+    // and a result in a test file gets none of its own.
+    let entries = || {
+        vec![
+            ("a.py", file(vec![sym("lonely", 1, 3)], vec![])),
+            ("b.py", file(vec![sym("dup", 1, 3)], vec![])),
+            ("c.py", file(vec![sym("dup", 1, 3)], vec![])),
+            ("d.py", file(vec![sym("deep", 1, 3)], vec![])),
+            (
+                "e.py",
+                file(vec![sym("mid", 1, 3)], vec![call("deep", 2, Some(0))]),
+            ),
+            (
+                "f.py",
+                file(vec![sym("top", 1, 3)], vec![call("mid", 2, Some(0))]),
+            ),
+            (
+                "tests/test_x.py",
+                test_file(
+                    vec![sym("test_x", 1, 4)],
+                    vec![call("dup", 2, Some(0)), call("top", 3, Some(0))],
+                ),
+            ),
+        ]
+    };
+    for path in ["a.py", "b.py", "d.py", "tests/test_x.py"] {
+        assert_eq!(covering(entries(), path), None, "{path}");
+    }
+    // Two hops (test → top → mid) still reach `mid`.
+    assert_eq!(
+        covering(entries(), "e.py"),
+        Some(("tests/test_x.py".into(), 1, 4))
+    );
+}
+
+#[test]
+fn the_nearest_then_first_test_wins_deterministically() {
+    // AC-010: fewer hops first, then path order, whatever the file order.
+    let entries = || {
+        vec![
+            ("a.py", file(vec![sym("target", 1, 3)], vec![])),
+            (
+                "b.py",
+                file(vec![sym("wrapper", 1, 3)], vec![call("target", 2, Some(0))]),
+            ),
+            (
+                "tests/test_a.py",
+                test_file(
+                    vec![sym("test_wrapper", 1, 3)],
+                    vec![call("wrapper", 2, Some(0))],
+                ),
+            ),
+            (
+                "tests/test_z.py",
+                test_file(
+                    vec![sym("test_target", 1, 3)],
+                    vec![call("target", 2, Some(0))],
+                ),
+            ),
+            (
+                "tests/test_y.py",
+                test_file(
+                    vec![sym("test_target_too", 7, 8)],
+                    vec![call("target", 7, Some(0))],
+                ),
+            ),
+        ]
+    };
+    let first = covering(entries(), "a.py");
+    assert_eq!(first, Some(("tests/test_y.py".into(), 7, 8)));
+    for _ in 0..5 {
+        assert_eq!(covering(entries(), "a.py"), first);
+    }
+}
+
+#[test]
+fn a_body_chunk_and_a_file_level_test_call_are_covered() {
+    // A chunk without a symbol name stands for the innermost symbol spanning
+    // it; a file-level test call (an `it(...)` block) reports its chunk.
+    let graphs: FileGraphs = [
+        ("a.ts".to_string(), file(vec![sym("big", 1, 40)], vec![])),
+        (
+            "a.test.ts".to_string(),
+            test_file(vec![], vec![call("big", 12, None)]),
+        ),
+    ]
+    .into();
+    let chunk = |path: &str, start: u32, end: u32, defs: Option<Vec<Definition>>| Chunk {
+        content: String::new(),
+        file_path: path.into(),
+        start_line: start,
+        end_line: end,
+        language: Some("typescript".into()),
+        definitions: defs,
+    };
+    let chunks = vec![
+        chunk("a.test.ts", 1, 9, None),
+        chunk("a.test.ts", 10, 20, None),
+        chunk(
+            "a.ts",
+            1,
+            20,
+            Some(vec![Definition {
+                name: "big".into(),
+                kind: "function".into(),
+                line: 1,
+            }]),
+        ),
+        chunk("a.ts", 21, 40, None),
+    ];
+    let graph = resolve(&graphs, &chunks, false);
+    let found = graph.covering_test(3, &chunks).unwrap();
+    assert_eq!(
+        (found.file_path.as_str(), found.start_line, found.end_line),
+        ("a.test.ts", 10, 20)
+    );
+}

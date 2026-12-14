@@ -473,6 +473,7 @@ mod tests {
                 definitions: None,
             },
             score: 1.0,
+            covering_test: None,
         }
     }
 

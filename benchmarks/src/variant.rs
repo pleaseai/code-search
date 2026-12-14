@@ -161,6 +161,7 @@ impl Searcher for CspSearcher {
                 alpha: self.alpha,
                 selector: None,
                 rerank: Some(self.rerank),
+                graph: None,
             },
         )
     }

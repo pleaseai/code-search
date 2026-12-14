@@ -71,6 +71,7 @@ mod tests {
                 definitions: None,
             },
             score: 0.0,
+            covering_test: None,
         }
     }
 
