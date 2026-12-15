@@ -151,20 +151,20 @@ fn graph_supplements_compile_and_capture_calls_and_imports() {
     let cases: [(&str, &str, &[&str], &[&str]); 16] = [
         (
             "c",
-            "#include \"a/b.h\"\nint f(){ g(1); s->h(2); }\n",
+            "#include \"a/b.h\"\n#include <c/d.h>\nint f(){ g(1); s->h(2); }\n",
             &["g", "h"],
-            &["a/b.h"],
+            &["a/b.h", "<c/d.h>"],
         ),
         (
             "cpp",
-            "#include \"x.h\"\nvoid f(){ g(); o.m(); ns::q(); t<int>(); }\n",
+            "#include \"x.h\"\n#include <vector>\nvoid f(){ g(); o.m(); ns::q(); t<int>(); }\n",
             &["g", "m", "q", "t"],
-            &["x.h"],
+            &["x.h", "<vector>"],
         ),
         (
             "csharp",
-            "using System.Text;\nclass A { void F(){ G(); o.M(); new Foo(); H<int>(); } }\n",
-            &["G", "M", "Foo", "H"],
+            "using System.Text;\nclass A { void F(){ G(); o.M(); new Foo(); H<int>(); o?.N(); o?.P<int>(); new NS.Bar(); new List<int>(); } }\n",
+            &["G", "M", "Foo", "H", "N", "P", "Bar", "List"],
             &["System.Text"],
         ),
         (
@@ -181,15 +181,15 @@ fn graph_supplements_compile_and_capture_calls_and_imports() {
         ),
         (
             "javascript",
-            "import x from './a';\nfunction f() { g(); }\n",
+            "import x from './a';\nfunction f() { g(); import('./e'); }\n",
             &["g"],
-            &["./a"],
+            &["./a", "./e"],
         ),
         (
             "typescript",
-            "import {y} from '../c';\nfunction f() { g(); }\n",
+            "import {y} from '../c';\nfunction f() { g(); import('./e'); }\n",
             &["g"],
-            &["../c"],
+            &["../c", "./e"],
         ),
         (
             "tsx",
@@ -199,21 +199,21 @@ fn graph_supplements_compile_and_capture_calls_and_imports() {
         ),
         (
             "go",
-            "package p\nimport \"net/http\"\nfunc f() { g() }\n",
+            "package p\nimport (\n\t\"net/http\"\n\t`raw/p`\n)\nfunc f() { g() }\n",
             &["g"],
-            &["net/http"],
+            &["net/http", "raw/p"],
         ),
         (
             "rust",
-            "use crate::a::b;\nfn f() { g(); }\n",
+            "use crate::a::b;\nuse crate::c as d;\nfn f() { g(); }\n",
             &["g"],
-            &["crate::a::b"],
+            &["crate::a::b", "crate::c"],
         ),
         (
             "java",
-            "import com.a.B;\nclass C { void f() { g(); } }\n",
+            "import com.a.B;\nimport com.d.*;\nclass C { void f() { g(); } }\n",
             &["g"],
-            &["com.a.B"],
+            &["com.a.B", "import com.d.*;"],
         ),
         (
             "kotlin",

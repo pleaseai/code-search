@@ -22,7 +22,7 @@ Hello. Here is where the request in #132 stands.
 
 **What we left out, and why**: We built both ranking ideas and measured them on the search-quality benchmark. Neither made a meaningful difference. The best setting of the "rank heavily used code higher" signal gained less than a tenth of a percent, and only at the very edge of its settings. The "pull in related code" signal moved four queries out of 1,251, two up and two down. We decided not to ship either, so search ranking is exactly as before. The measurements are recorded so the ideas can be revisited later with better call resolution.
 
-**What to expect**: Search results and their order are unchanged. Results gain an optional `covering_test` field. Indexing takes about the same time, and the saved index is about 5% larger. Existing indexes are rebuilt once, automatically, on first use.
+**What to expect**: Search results and their order are unchanged. Results gain an optional `covering_test` field. Indexing takes about the same time, and the saved index is about 5% larger. Automatic caches are rebuilt once on first use. An index saved explicitly with `csp index --out` must be rebuilt before `--index` can load it.
 
 **Release status**: PR #267 is in review. The change ships in the next release after it merges.
 

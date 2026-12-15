@@ -3,7 +3,7 @@
 //! confidence [`COVERING_MIN_CONFIDENCE`] or more.
 
 use std::cmp::Ordering;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use super::{CallGraph, EdgeKind, SymbolId};
 use crate::types::Chunk;
@@ -52,7 +52,9 @@ impl CallGraph {
         let mut frontier: Vec<(SymbolId, f64)> = targets.into_iter().map(|id| (id, 1.0)).collect();
         let mut best: Option<Candidate> = None;
         for hops in 1..=COVERING_MAX_HOPS {
-            let mut next = Vec::new();
+            // Each caller of the next hop keeps its strongest path, so a weaker
+            // path found first cannot hide a stronger one.
+            let mut next: HashMap<SymbolId, f64> = HashMap::new();
             for &(id, path_confidence) in &frontier {
                 for edge in self.callers(id) {
                     if edge.confidence < COVERING_MIN_CONFIDENCE {
@@ -75,8 +77,9 @@ impl CallGraph {
                             best = Some(candidate);
                         }
                     } else if let Some(caller) = edge.caller_symbol() {
-                        if seen.insert(caller) {
-                            next.push((caller, confidence));
+                        if !seen.contains(&caller) {
+                            let slot = next.entry(caller).or_insert(confidence);
+                            *slot = slot.max(confidence);
                         }
                     }
                 }
@@ -84,7 +87,8 @@ impl CallGraph {
             if best.is_some() {
                 break;
             }
-            frontier = next;
+            seen.extend(next.keys().copied());
+            frontier = next.into_iter().collect();
         }
         best.map(|b| b.test)
     }

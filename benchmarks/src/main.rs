@@ -222,10 +222,18 @@ fn real_main() -> Result<ExitCode> {
             run::check_comparable(&base, &candidate)?;
             run::print_comparison(&base, &candidate);
             if let Some((a, b)) = base_queries.zip(candidate_queries) {
-                let moves = perquery::count_moves(
-                    &perquery::read(&a)?.queries,
-                    &perquery::read(&b)?.queries,
-                )?;
+                let (base_file, candidate_file) = (perquery::read(&a)?, perquery::read(&b)?);
+                if base_file.variant != base.variant || candidate_file.variant != candidate.variant
+                {
+                    bail!(
+                        "per-query files ({}, {}) do not match the compared reports ({}, {})",
+                        base_file.variant,
+                        candidate_file.variant,
+                        base.variant,
+                        candidate.variant
+                    );
+                }
+                let moves = perquery::count_moves(&base_file.queries, &candidate_file.queries)?;
                 perquery::print_moves(&moves);
             }
             let verdict = run::regressions(&base, &candidate);

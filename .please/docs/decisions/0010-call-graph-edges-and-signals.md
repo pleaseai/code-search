@@ -30,9 +30,11 @@ divergence from upstream semble.
      query, so they have no symbols and no edges.
 2. **Resolve by name, index-wide, at build and load.**
    - A call's name that matches exactly one symbol gives an edge of confidence 1.0.
-   - Among several matches, the single one in the caller's file or in a file it imports gives
-     0.8. Otherwise each of the k matches gets 1/k.
-   - No match, or only the caller itself, gives no edge. Calls from test files become `Tests`
+   - Among several matches, the single one in the caller's file gives 0.8. When the caller's
+     file defines none of them, the single one in a file it imports gives 0.8. Otherwise each
+     of the k matches gets 1/k.
+   - The target is chosen with the caller among the candidates, and a self-edge is then
+     dropped. So no match, or a recursive call, gives no edge. Calls from test files become `Tests`
      edges.
    - Resolved edges are never persisted. They depend on other files' definitions, so an
      incremental rebuild re-resolves from the stored per-file facts and holds the same edges as
@@ -115,7 +117,7 @@ result tokens are unchanged (1964). An earlier final run that still had seed exp
 21.7 s and 20.2 s against a 16.9 s base (≤ 1.28×); summed index time is noisy at this scale.
 
 Edges across the corpus are dominated by ambiguous names: an ambiguous name produces one 1/k edge
-per candidate. The ambiguous share ranges from 49.8% (javascript) and 62.0% (go) to 97.2% (java).
+per candidate. The ambiguous share ranges from 51.4% (javascript) and 61.8% (go) to 96.9% (java).
 Only edges ≥ 0.8 feed the covering test. `csp-bench run` prints the per-language
 table.
 

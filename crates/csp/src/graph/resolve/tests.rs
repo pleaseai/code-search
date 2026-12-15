@@ -193,6 +193,62 @@ fn among_several_the_local_or_imported_candidate_wins() {
 }
 
 #[test]
+fn a_call_prefers_its_own_files_definitions_and_recursion_stays_home() {
+    // Two `get`s in the caller's file stay ambiguous rather than falling back
+    // to the single imported one; a recursive `fib` never points at another
+    // file's `fib`; a wrapper calling the imported `load` it shares a name with
+    // keeps that edge.
+    let (graphs, chunks) = graph_of(vec![
+        (
+            "pkg/a.py",
+            FileGraph {
+                imports: vec!["pkg.c".into()],
+                ..file(
+                    vec![
+                        sym("main", 1, 5),
+                        sym("get", 6, 7),
+                        sym("get", 8, 9),
+                        sym("fib", 10, 12),
+                    ],
+                    vec![call("get", 2, Some(0)), call("fib", 11, Some(3))],
+                )
+            },
+        ),
+        ("pkg/b.py", file(vec![sym("fib", 1, 3)], vec![])),
+        (
+            "pkg/c.py",
+            file(vec![sym("get", 1, 2), sym("load", 3, 4)], vec![]),
+        ),
+        // A same-named wrapper delegating to an imported definition keeps
+        // its edge.
+        (
+            "pkg/d.py",
+            FileGraph {
+                imports: vec!["pkg.c".into()],
+                ..file(vec![sym("load", 1, 3)], vec![call("load", 2, Some(0))])
+            },
+        ),
+    ]);
+    let graph = resolve(&graphs, &chunks, false);
+    let third = 1.0 / 3.0;
+    assert_eq!(
+        edges(&graph),
+        vec![
+            edge("pkg/a.py", "main", "pkg/a.py", "get", third),
+            edge("pkg/a.py", "main", "pkg/a.py", "get", third),
+            edge("pkg/a.py", "main", "pkg/c.py", "get", third),
+            edge(
+                "pkg/d.py",
+                "load",
+                "pkg/c.py",
+                "load",
+                AMBIGUOUS_LOCAL_CONFIDENCE
+            ),
+        ]
+    );
+}
+
+#[test]
 fn unmatched_and_self_calls_yield_no_edge() {
     let (graphs, chunks) = graph_of(vec![(
         "a.py",
@@ -429,6 +485,46 @@ fn the_nearest_then_first_test_wins_deterministically() {
     for _ in 0..5 {
         assert_eq!(covering(entries(), "a.py"), first);
     }
+}
+
+#[test]
+fn the_strongest_path_through_a_caller_counts() {
+    // `w` reaches the result through `f` at 0.8 and through `g` at 1.0, `v`
+    // only through `f` at 0.8. Both tests are two hops away, so the stronger
+    // path wins over path order.
+    let found = covering(
+        vec![
+            ("a.py", file(vec![sym("f", 1, 3), sym("g", 4, 6)], vec![])),
+            ("other.py", file(vec![sym("f", 1, 3)], vec![])),
+            (
+                "v.py",
+                FileGraph {
+                    imports: vec!["a".into()],
+                    ..file(vec![sym("v", 1, 3)], vec![call("f", 2, Some(0))])
+                },
+            ),
+            (
+                "w.py",
+                FileGraph {
+                    imports: vec!["a".into()],
+                    ..file(
+                        vec![sym("w", 1, 4)],
+                        vec![call("f", 2, Some(0)), call("g", 3, Some(0))],
+                    )
+                },
+            ),
+            (
+                "tests/test_a.py",
+                test_file(vec![sym("test_v", 1, 3)], vec![call("v", 2, Some(0))]),
+            ),
+            (
+                "tests/test_z.py",
+                test_file(vec![sym("test_w", 1, 3)], vec![call("w", 2, Some(0))]),
+            ),
+        ],
+        "a.py",
+    );
+    assert_eq!(found, Some(("tests/test_z.py".into(), 1, 3)));
 }
 
 #[test]

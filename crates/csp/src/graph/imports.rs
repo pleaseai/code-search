@@ -8,19 +8,72 @@ use std::collections::{HashMap, HashSet};
 /// File names that stand for their directory: `pkg/__init__.py` is module
 /// `pkg`, `lib/index.js` is `lib`, and `src/a/mod.rs` (or a crate root
 /// `lib.rs` / `main.rs`) is `src/a`.
-const DIRECTORY_FILES: [(&str, &[&str]); 4] = [
+const DIRECTORY_FILES: [(&str, &[&str]); 5] = [
     ("__init__", &["py"]),
     ("index", &["js", "jsx", "mjs", "cjs", "ts", "tsx"]),
     ("mod", &["rs"]),
     ("lib", &["rs"]),
+    ("main", &["rs"]),
 ];
 
-/// Index of the files one partition holds, by module path.
-pub(super) struct ModuleIndex {
-    /// Module key (path without extension, directory files folded) → files.
+/// `path` with `/` separators. Only Windows paths use `\\` as a separator;
+/// on other platforms it is an ordinary file-name character.
+fn slashed(path: &str) -> String {
+    if cfg!(windows) {
+        path.replace('\\', "/")
+    } else {
+        path.to_string()
+    }
+}
+
+/// Files looked up by one kind of key: exactly, or as a `/`-separated suffix.
+#[derive(Default)]
+struct KeyIndex {
+    /// Key → files.
     by_key: HashMap<String, Vec<u32>>,
     /// Last key segment → keys ending with it, for suffix lookup.
     by_last: HashMap<String, Vec<(String, u32)>>,
+}
+
+impl KeyIndex {
+    fn insert(&mut self, key: String, index: u32) {
+        self.by_key.entry(key.clone()).or_default().push(index);
+        self.by_last
+            .entry(last_segment(&key).to_string())
+            .or_default()
+            .push((key, index));
+    }
+
+    fn exact(&self, key: &str) -> Vec<u32> {
+        self.by_key.get(key).cloned().unwrap_or_default()
+    }
+
+    /// Files whose key equals `key` or ends with `/{key}`.
+    fn suffix(&self, key: &str) -> Vec<u32> {
+        let Some(candidates) = self.by_last.get(last_segment(key)) else {
+            return Vec::new();
+        };
+        let tail = format!("/{key}");
+        let mut found: Vec<u32> = candidates
+            .iter()
+            .filter(|(k, _)| k == key || k.ends_with(&tail))
+            .map(|(_, index)| *index)
+            .collect();
+        found.sort_unstable();
+        found.dedup();
+        found
+    }
+}
+
+/// Index of the files one partition holds, by full path and by module path.
+pub(super) struct ModuleIndex {
+    /// Full paths, so a file-path import that names an existing file
+    /// (`./a.js`, `fmt/core.h`) resolves to that file alone.
+    paths: KeyIndex,
+    /// Module keys (path without extension, directory files folded).
+    modules: KeyIndex,
+    /// Parent directories, for package wildcard imports (`com.a.*`).
+    packages: KeyIndex,
 }
 
 fn strip_extension(path: &str) -> &str {
@@ -34,7 +87,7 @@ fn strip_extension(path: &str) -> &str {
 /// The module key of an indexed file path: without its extension, and
 /// without a trailing directory file name (`a/mod.rs` → `a`).
 fn module_key(path: &str) -> String {
-    let path = path.replace('\\', "/");
+    let path = slashed(path);
     let stem = strip_extension(&path);
     let extension = path.get(stem.len() + 1..).unwrap_or("");
     for (name, extensions) in DIRECTORY_FILES {
@@ -56,52 +109,58 @@ fn last_segment(key: &str) -> &str {
 
 impl ModuleIndex {
     pub(super) fn new<'a>(files: impl Iterator<Item = (u32, &'a str)>) -> Self {
-        let mut by_key: HashMap<String, Vec<u32>> = HashMap::new();
-        let mut by_last: HashMap<String, Vec<(String, u32)>> = HashMap::new();
+        let mut paths = KeyIndex::default();
+        let mut modules = KeyIndex::default();
+        let mut packages = KeyIndex::default();
         for (index, path) in files {
-            let key = module_key(path);
-            by_key.entry(key.clone()).or_default().push(index);
-            by_last
-                .entry(last_segment(&key).to_string())
-                .or_default()
-                .push((key, index));
+            let path = slashed(path);
+            packages.insert(parent_dir(&path).to_string(), index);
+            modules.insert(module_key(&path), index);
+            paths.insert(path, index);
         }
-        Self { by_key, by_last }
+        Self {
+            paths,
+            modules,
+            packages,
+        }
     }
 
-    /// Files whose module key equals `key` or ends with `/{key}`.
-    fn suffix_matches(&self, key: &str) -> Vec<u32> {
-        let Some(candidates) = self.by_last.get(last_segment(key)) else {
-            return Vec::new();
-        };
-        let tail = format!("/{key}");
-        let mut found: Vec<u32> = candidates
-            .iter()
-            .filter(|(k, _)| k == key || k.ends_with(&tail))
-            .map(|(_, index)| *index)
-            .collect();
-        found.sort_unstable();
-        found.dedup();
-        found
-    }
-
-    /// The files `spec`, imported by the file at `importer`, names.
+    /// The files `spec`, imported by the file at `importer`, names. A file
+    /// named by its full path wins over module keys.
     pub(super) fn resolve(&self, spec: &str, importer: &str) -> Vec<u32> {
         let Some(normalized) = normalize(spec, importer) else {
             return Vec::new();
         };
         match normalized {
-            Normalized::Exact(key) => self.by_key.get(&key).cloned().unwrap_or_default(),
+            Normalized::Exact(key) => {
+                let found = self.paths.exact(&key);
+                if found.is_empty() {
+                    self.modules.exact(&key)
+                } else {
+                    found
+                }
+            }
             Normalized::Suffix(key) => {
-                let found = self.suffix_matches(&key);
-                if !found.is_empty() {
-                    return found;
+                for found in [self.paths.suffix(&key), self.modules.suffix(&key)] {
+                    if !found.is_empty() {
+                        return found;
+                    }
                 }
                 // `pkg.module.Item` or `crate::a::item` may name an item
                 // inside a module file: retry without the last segment.
                 match key.rsplit_once('/') {
-                    Some((module, _)) if !module.is_empty() => self.suffix_matches(module),
+                    Some((module, _)) if !module.is_empty() => self.modules.suffix(module),
                     _ => Vec::new(),
+                }
+            }
+            // A wildcard names a module's items or, failing that, every file
+            // of a package directory.
+            Normalized::Package(key) => {
+                let found = self.modules.suffix(&key);
+                if found.is_empty() {
+                    self.packages.suffix(&key)
+                } else {
+                    found
                 }
             }
         }
@@ -113,6 +172,8 @@ enum Normalized {
     Exact(String),
     /// A module path matched as a suffix of indexed module keys.
     Suffix(String),
+    /// A wildcard import (`com.a.*`, `a.b._`) of a module or package.
+    Package(String),
 }
 
 /// Join `relative` (segments possibly starting with `..`) onto `dir`.
@@ -137,27 +198,41 @@ fn parent_dir(path: &str) -> &str {
 /// Normalize an import specifier to a module key, or `None` when it names
 /// nothing indexable.
 fn normalize(spec: &str, importer: &str) -> Option<Normalized> {
-    let importer = importer.replace('\\', "/");
-    let mut spec = spec.trim().trim_matches(['"', '\'', '<', '>', '`']).trim();
-    spec = spec.strip_prefix("import ").unwrap_or(spec).trim();
-    // Drop selector groups and globs: `a::{b, c}`, `a.{B, C}`, `a.*`, `a::*`.
-    let spec = spec.split('{').next().unwrap_or(spec);
-    let spec = spec
-        .trim_end_matches(['*', '_'])
-        .trim_end_matches([':', '.', '/'])
-        .trim();
+    let importer = slashed(importer);
+    let mut spec = spec.trim().trim_end_matches(';').trim();
+    spec = spec.trim_matches(['"', '\'', '<', '>', '`']).trim();
+    for prefix in ["import ", "static "] {
+        spec = spec.strip_prefix(prefix).unwrap_or(spec).trim();
+    }
+    // Drop selector groups and globs: `a::{b, c}`, `a.{B, C}`, `a.*`, `a::*`,
+    // Scala's `a._`.
+    let spec = spec.split('{').next().unwrap_or(spec).trim();
+    // Python `from . import x` / `from .. import x`: the package itself.
+    if !spec.is_empty() && spec.chars().all(|c| c == '.') {
+        let mut dir = parent_dir(&importer).to_string();
+        for _ in 1..spec.len() {
+            dir = parent_dir(&dir).to_string();
+        }
+        return (!dir.is_empty()).then_some(Normalized::Exact(dir));
+    }
+    let unglobbed = spec
+        .strip_suffix('*')
+        .or_else(|| spec.strip_suffix("._"))
+        .unwrap_or(spec);
+    let glob = unglobbed.len() < spec.len();
+    let spec = unglobbed.trim_end_matches([':', '.', '/']).trim();
     if spec.is_empty() {
         return None;
     }
-    // Paths with a separator and a dot only in the last segment are file
-    // paths (`./a/b.js`, `foo/bar.h`): keep the dots, strip the extension.
+    // Paths with a separator are file paths, kept as written: with an
+    // extension they match a file's full path (`./a.service.ts`, `fmt/core.h`),
+    // without one its module key (`./a.service`, `../c`).
     if spec.starts_with("./") || spec.starts_with("../") {
         let dir = parent_dir(&importer);
-        return join(dir, strip_extension(spec)).map(|key| Normalized::Exact(module_key(&key)));
+        return join(dir, spec).map(Normalized::Exact);
     }
     if spec.contains('/') {
-        let key = strip_extension(spec).trim_start_matches('/').to_string();
-        return Some(Normalized::Suffix(module_key(&key)));
+        return Some(Normalized::Suffix(spec.trim_start_matches('/').to_string()));
     }
     // Python relative imports: one leading dot per package level.
     if spec.starts_with('.') {
@@ -197,8 +272,46 @@ fn normalize(spec: &str, importer: &str) -> Option<Normalized> {
         }
         return Some(Normalized::Suffix(rest));
     }
-    // Dotted module paths: `a.b.c`, `com.x.Y`, `Plug.Conn`.
-    Some(Normalized::Suffix(spec.replace('.', "/")))
+    // Dotted module paths: `a.b.c`, `com.x.Y`, `Plug.Conn` (Elixir modules
+    // live at their snake_case path, `lib/plug/conn.ex`).
+    let elixir = importer.ends_with(".ex") || importer.ends_with(".exs");
+    let key = spec
+        .split('.')
+        .map(|segment| {
+            if elixir {
+                snake_case(segment)
+            } else {
+                segment.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("/");
+    Some(if glob {
+        Normalized::Package(key)
+    } else {
+        Normalized::Suffix(key)
+    })
+}
+
+/// Elixir's `Macro.underscore` for one alias segment: `HTTPClient` →
+/// `http_client`, `Conn` → `conn`.
+fn snake_case(segment: &str) -> String {
+    let chars: Vec<char> = segment.chars().collect();
+    let mut out = String::with_capacity(segment.len() + 4);
+    for (i, &c) in chars.iter().enumerate() {
+        if c.is_uppercase() && i > 0 {
+            let previous = chars[i - 1];
+            let next_is_lower = chars.get(i + 1).is_some_and(|n| n.is_lowercase());
+            if previous.is_lowercase()
+                || previous.is_ascii_digit()
+                || (previous.is_uppercase() && next_is_lower)
+            {
+                out.push('_');
+            }
+        }
+        out.extend(c.to_lowercase());
+    }
+    out
 }
 
 /// Resolve every import of one file, returning the distinct imported files
@@ -235,6 +348,7 @@ mod tests {
         assert_eq!(module_key("src/a/mod.rs"), "src/a");
         assert_eq!(module_key("lib/index.js"), "lib");
         assert_eq!(module_key("src/lib.rs"), "src");
+        assert_eq!(module_key("src/main.rs"), "src");
         assert_eq!(module_key("pkg/mod.py"), "pkg/mod");
         assert_eq!(module_key("Makefile"), "Makefile");
     }
@@ -263,6 +377,55 @@ mod tests {
         assert_eq!(ix.resolve(".", "pkg/sub/x.py"), Vec::<u32>::new());
         assert_eq!(ix.resolve("..util", "pkg/sub/x.py"), vec![3]);
         assert!(ix.resolve("../../../../x", "src/a/x.js").is_empty());
+        // `from . import x` names the importer's own package.
+        let pkg = index(&["pkg/__init__.py", "pkg/sub/__init__.py", "pkg/sub/x.py"]);
+        assert_eq!(pkg.resolve(".", "pkg/sub/x.py"), vec![1]);
+        assert_eq!(pkg.resolve("..", "pkg/sub/x.py"), vec![0]);
+    }
+
+    #[test]
+    fn wildcards_name_a_module_or_a_package_and_keep_underscores() {
+        let ix = index(&[
+            "src/main/java/com/a/B.java",
+            "src/main/java/com/a/C.java",
+            "src/cats/data/Kleisli.scala",
+            "src/util_.py",
+        ]);
+        assert_eq!(ix.resolve("import com.a.*;", "x/D.java"), vec![0, 1]);
+        assert_eq!(ix.resolve("import static com.a.B.*;", "x/D.java"), vec![0]);
+        assert_eq!(ix.resolve("cats.data._", "x/O.scala"), vec![2]);
+        // A trailing underscore is part of the name, not a wildcard.
+        assert_eq!(ix.resolve("util_", "x.py"), vec![3]);
+    }
+
+    #[test]
+    fn elixir_aliases_match_snake_case_paths() {
+        assert_eq!(snake_case("HTTPClient"), "http_client");
+        assert_eq!(snake_case("Conn"), "conn");
+        let ix = index(&["lib/plug/conn.ex", "lib/my_app/http_client.ex"]);
+        assert_eq!(ix.resolve("Plug.Conn", "lib/x.ex"), vec![0]);
+        assert_eq!(ix.resolve("MyApp.HTTPClient", "test/y.exs"), vec![1]);
+    }
+
+    #[test]
+    fn file_path_imports_keep_dotted_stems_and_their_extension() {
+        let ix = index(&[
+            "src/foo.service.ts",
+            "src/foo.ts",
+            "src/index.ts",
+            "src/config.ts",
+            "include/fmt/core.h",
+            "include/fmt/core.h.in",
+        ]);
+        assert_eq!(ix.resolve("./foo.service.ts", "src/main.ts"), vec![0]);
+        assert_eq!(ix.resolve("./foo.service", "src/main.ts"), vec![0]);
+        assert_eq!(ix.resolve("./index.ts", "src/main.ts"), vec![2]);
+        assert_eq!(ix.resolve("\"fmt/core.h\"", "src/a.cc"), vec![4]);
+        // A named file wins over a longer name whose module key matches.
+        let js = index(&["src/foo.js", "src/foo.js.ts"]);
+        assert_eq!(js.resolve("./foo.js", "src/main.ts"), vec![0]);
+        // An unindexed dotted file does not fall back to its prefix.
+        assert!(ix.resolve("./config.local", "src/main.ts").is_empty());
     }
 
     #[test]
@@ -278,6 +441,8 @@ mod tests {
         );
         assert_eq!(ix.resolve("super::route", "src/routing/x.rs"), vec![1]);
         assert_eq!(ix.resolve("route", "src/routing/mod.rs"), vec![1]);
+        // A binary's crate root declares modules next to it.
+        assert_eq!(ix.resolve("extract", "src/main.rs"), vec![2]);
         assert_eq!(
             ix.resolve("crate::extract::{State, Json}", "src/lib.rs"),
             vec![2]

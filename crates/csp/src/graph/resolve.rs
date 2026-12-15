@@ -24,8 +24,9 @@ use crate::types::Chunk;
 mod covering;
 pub use covering::{CoveringTest, COVERING_MAX_HOPS, COVERING_MIN_CONFIDENCE};
 
-/// Confidence of a call resolved to the one candidate in the caller's file
-/// or in a file it imports, among several same-named symbols.
+/// Confidence of a call resolved, among several same-named symbols, to the
+/// one candidate in the caller's file, or when that file has none, to the one
+/// in a file it imports.
 pub const AMBIGUOUS_LOCAL_CONFIDENCE: f64 = 0.8;
 
 /// A symbol: its file's position in [`CallGraph::files`] and its index in that
@@ -74,7 +75,7 @@ pub struct LanguageGraphStats {
     pub files: usize,
     pub symbols: usize,
     pub calls: usize,
-    /// Calls whose name matched no symbol (or only the caller itself).
+    /// Calls whose name matched no symbol, or that resolved to their caller.
     pub unresolved_calls: usize,
     /// Edges after deduplication, and how many of them are ambiguous
     /// (confidence below 1).
@@ -213,30 +214,55 @@ fn pick(
     caller_file: u32,
     imported: &HashSet<u32>,
 ) -> Vec<(SymbolId, f64)> {
-    let rest: Vec<SymbolId> = candidates
+    let others: Vec<SymbolId> = candidates
         .iter()
         .copied()
         .filter(|&c| Some(c) != caller)
         .collect();
-    match rest.len() {
-        0 => Vec::new(),
-        1 => vec![(rest[0], 1.0)],
-        k => {
-            let only = |keep: &dyn Fn(&SymbolId) -> bool| {
-                let mut kept = rest.iter().copied().filter(|c| keep(c));
-                match (kept.next(), kept.next()) {
-                    (Some(one), None) => Some(one),
-                    _ => None,
-                }
-            };
-            if let Some(local) =
-                only(&|c| c.file == caller_file).or_else(|| only(&|c| imported.contains(&c.file)))
-            {
-                return vec![(local, AMBIGUOUS_LOCAL_CONFIDENCE)];
-            }
-            let share = 1.0 / k as f64;
-            rest.into_iter().map(|c| (c, share)).collect()
+    let only = |keep: &dyn Fn(&SymbolId) -> bool| {
+        let mut kept = others.iter().copied().filter(|c| keep(c));
+        match (kept.next(), kept.next()) {
+            (Some(one), None) => Some(one),
+            _ => None,
         }
+    };
+    let local = |c: &SymbolId| c.file == caller_file;
+    let from_import = |c: &SymbolId| imported.contains(&c.file);
+    let shares = |among: Vec<SymbolId>| {
+        let share = 1.0 / among.len() as f64;
+        among.into_iter().map(|c| (c, share)).collect::<Vec<_>>()
+    };
+    if others.is_empty() {
+        return Vec::new();
+    }
+    // A call whose name is also its caller's may be recursion. It reaches
+    // another symbol only through evidence: a same-file overload, or a single
+    // definition in an imported file (`def load(p): return helpers.load(p)`).
+    // Otherwise it stays home and yields no edge, rather than pointing at a
+    // same-named symbol in an unrelated file.
+    if caller.is_some_and(|c| candidates.contains(&c)) {
+        let locals: Vec<SymbolId> = others.iter().copied().filter(local).collect();
+        return match locals.len() {
+            0 => only(&from_import)
+                .map(|one| vec![(one, AMBIGUOUS_LOCAL_CONFIDENCE)])
+                .unwrap_or_default(),
+            1 => vec![(locals[0], AMBIGUOUS_LOCAL_CONFIDENCE)],
+            _ => shares(locals),
+        };
+    }
+    if others.len() == 1 {
+        return vec![(others[0], 1.0)];
+    }
+    // A definition in the caller's own file outranks an imported one, so
+    // several local candidates stay ambiguous.
+    let preferred = if others.iter().any(local) {
+        only(&local)
+    } else {
+        only(&from_import)
+    };
+    match preferred {
+        Some(one) => vec![(one, AMBIGUOUS_LOCAL_CONFIDENCE)],
+        None => shares(others),
     }
 }
 

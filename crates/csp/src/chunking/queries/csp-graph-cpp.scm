@@ -9,3 +9,4 @@
 (call_expression function: (qualified_identifier name: (template_function name: (identifier) @name))) @reference.call
 
 (preproc_include path: (string_literal (string_content) @import))
+(preproc_include path: (system_lib_string) @import)

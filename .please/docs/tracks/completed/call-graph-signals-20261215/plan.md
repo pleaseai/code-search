@@ -36,7 +36,7 @@ Considered and not built:
 
 **Extraction.** One extra query per language runs on the tree `chunk_tree` already builds: the bundled tags query recompiled with only its `@reference.call` patterns, plus csp supplements in `chunking/queries/` for missing call captures and for imports. Per-file facts: symbols with full line ranges (from the `@definition` node), call sites with their innermost enclosing symbol, import specifiers, and a test flag from the existing `TEST_FILE_RE`/`TEST_DIR_RE` rules exposed as one public helper. Containment comes from nested symbol ranges. A call from a test file is a `TESTS` edge.
 
-**Resolution.** A call's name is matched against all symbols in the index: one match scores 1.0; among several, the one in the caller's file or an imported file scores 0.8; otherwise each of k matches scores 1/k; no match, no edge. The constants live in one place and are reported, not gated.
+**Resolution.** A call's name is matched against the symbols of its index partition (the whole index, or one repo of a merged index), and the target is chosen before a self-edge is dropped. One match other than the caller scores 1.0. Among several, a unique candidate in the caller's file scores 0.8; when that file has none, a unique candidate in an imported file scores 0.8; otherwise each of the k candidates scores 1/k. When the caller is itself a candidate, only another candidate in its file (0.8, or 1/k among several) or a unique imported one (0.8) gets the edge; otherwise the call is recursion and yields no edge. No match, no edge. The constants live in one place and are reported, not gated.
 
 **Storage.** A new `graph.json` holds the per-file facts, keyed like the `files` manifest and carried over for unchanged files through `PreviousIndex`. Resolution runs index-wide after the file loop in `create_index_with_grammars` and after `load_from_disk`, so deletes and renames refresh edges from unchanged files for free (AC-006). `INDEX_SCHEMA_VERSION` goes 6→7, `CHUNKER_VERSION` is bumped, and `CspIndex::merge` re-keys `graph.json` like the manifest.
 
@@ -94,12 +94,12 @@ _No ADR in force is contradicted: ADR-0009 keeps the #131 definition boosts unch
 
 ## Verification
 
-- [ ] `cargo fmt --all && cargo clippy --all-targets --all-features -- -D warnings && cargo test --workspace` with the 1.94.1 toolchain
-- [ ] `csp-bench compare benchmarks/results/csp-default.json <final> --fail-on-regression` passes, recall and symbol floor included
-- [ ] Two consecutive benchmark runs of the final build are byte-identical
-- [ ] Index time ≤2× the baseline, and index size, tokens and edge statistics are recorded
-- [ ] `/verify` passes, including a schema-6 cache rebuilt as schema 7
-- [ ] `bun run lint` and `mise run docs:build` pass
+- [x] `cargo fmt --all && cargo clippy --all-targets --all-features -- -D warnings && cargo test --workspace` with the 1.94.1 toolchain
+- [x] `csp-bench compare benchmarks/results/csp-default.json <final> --fail-on-regression` passes, recall and symbol floor included
+- [x] Two consecutive benchmark runs of the final build are byte-identical
+- [x] Index time ≤2× the baseline, and index size, tokens and edge statistics are recorded
+- [x] `/verify` passes, including a schema-6 cache rebuilt as schema 7
+- [x] `bun run lint` and `mise run docs:build` pass
 
 ## Review Focus
 
@@ -279,11 +279,13 @@ _No ADR in force is contradicted: ADR-0009 keeps the #131 definition boosts unch
 
 - **2026-12-15 (T007, decision)**: User decision: remove seed expansion, a deliberate one-off override of the no-minimum-gain rule. It passed the gate, but +0.000039 NDCG@10 at 2 up / 2 down is about 23× smaller than the caller boost already removed (+0.000909), so shipping it would add an upstream ranking divergence with no measurable effect. The ranking code (`ranking/graph.rs`, the `query_keywords` extraction, `SearchOptions::graph_ranking`) and the bench `no-graph` / `no-expansion` / `expand=` variants are removed; edges, `graph.json`, `covering_test` and the bench call-graph statistics stay. Acceptance items for both ranking signals are unmet by decision.
 
-- **2026-12-15 (T008, final)**: Final build (graph extraction plus `covering_test`, no ranking change) vs the base build (main plus the recall harness), run back to back: NDCG@10 0.857166 → 0.857166, recall@10 0.965691 → 0.965691, symbol 0.953265 → 0.953265; `compare --fail-on-regression` exit 0, 0 queries moved in any language. Both final runs, their per-query files and the base are byte-identical, and equal the committed `csp-default.json`; `csp-bm25.json` and `csp-regex-defs.json` re-run from this build are byte-identical to the committed files too, so no baseline changes. Index time 17.1 s → 18.1 s / 17.9 s (≤1.06×), saved size 509.6 → 537.4 MiB (+5.5%), mean tokens 1964 unchanged. Edge counts per language are the same as in the superseded entry above.
+- **2026-12-15 (T008, final)**: Final build (graph extraction plus `covering_test`, no ranking change) vs the base build (main plus the recall harness), run back to back: NDCG@10 0.857166 → 0.857166, recall@10 0.965691 → 0.965691, symbol 0.953265 → 0.953265; `compare --fail-on-regression` exit 0, 0 queries moved in any language. Both final runs, their per-query files and the base are byte-identical, and equal the committed `csp-default.json`; `csp-bm25.json` and `csp-regex-defs.json` re-run from this build are byte-identical to the committed files too, so no baseline changes. Index time 17.1 s → 18.1 s / 17.9 s (≤1.06×), saved size 509.6 → 537.4 MiB (+5.5%), mean tokens 1964 unchanged. Edge counts per language: see the review-fix entry below.
+
+- **2026-12-15 (PR #267 review fixes)**: Resolver and extraction fixes from bot review (Gemini, Greptile, cubic, plus local gpt and ocr passes). A call now picks its target among all candidates before dropping a self-edge, so recursion no longer points at a same-named symbol in another file, while a same-named delegate in the caller's file or a unique imported file still gets its edge. Several definitions in the caller's own file stay ambiguous instead of falling back to a single imported one. The covering-test walk keeps each caller's strongest path. Import resolution looks up a file's full path before its module key, so `./foo.service.ts`, `./foo.js` and `fmt/core.h` name that file alone; it also folds Rust `main.rs`, resolves Python `from . import`, Java/Kotlin/Scala wildcards (module, else package directory) and Elixir aliases (snake_case paths), keeps trailing underscores, and treats `\\` as a separator only on Windows. The graph queries add C/C++ `#include <...>`, Go raw-string imports, Rust `use a as b` (path only), JS/TS dynamic `import()`, Java wildcard imports, and C# `o?.M()` plus qualified and generic `new`. `csp-bench compare` now rejects per-query files whose variant does not match the compared reports. Re-run of the default variant on the final code: results identical to the baseline apart from index time (ranking untouched). Index time 20.7 s in a single run, saved size 537.5 MiB. Edge counts per language (whole corpus): c 50439 edges (89.2% ambiguous), cpp 69135 (95.3%), csharp 53359 (92.0%), elixir 44217 (94.3%), go 10449 (61.8%), java 252563 (96.9%), javascript 657 (51.4%), kotlin 15366 (79.0%), lua 16138 (72.7%), python 15493 (69.3%), ruby 15087 (80.0%), rust 55825 (93.9%), scala 22133 (95.9%), sourcepawn 9764 (99.6%), swift 16188 (94.8%), typescript 39826 (92.3%). Against the first review-fix run, edges fall most in Python (30767 → 15493), C# (90106 → 53359), Elixir (60533 → 44217) and Java (289270 → 252563). That run predates the delegation, import and query fixes, which all change these counts together, so no single fix is credited.
 
 ## Surprises & Discoveries
 
-- Both graph ranking signals were tiny on this benchmark: the caller boost's best gain (+0.000909) appeared only at the smallest scale tried and grew as the boost shrank, and seed expansion's best (+0.000039) moved 2 queries each way. Name-only resolution leaves most edges ambiguous (49.8%–99.6% per language), so few confident edges exist to rank with.
+- Both graph ranking signals were tiny on this benchmark: the caller boost's best gain (+0.000909) appeared only at the smallest scale tried and grew as the boost shrank, and seed expansion's best (+0.000039) moved 2 queries each way. Name-only resolution leaves most edges ambiguous (51.4%–99.6% per language), so few confident edges exist to rank with.
 - Summed index time is noisy at corpus scale: the same base build measured 16.9 s and 17.1 s in two sessions, and the graph build 18–22 s.
 
 ## Outcomes & Retrospective
@@ -308,6 +310,6 @@ _No ADR in force is contradicted: ADR-0009 keeps the #131 definition boosts unch
 
 ### Tech Debt Created
 
-- Name-only resolution leaves 49.8%–97.2% of edges ambiguous per language, which limits the covering test today and any future graph signal.
+- Name-only resolution leaves 51.4%–99.6% of edges ambiguous per language, which limits the covering test today and any future graph signal.
 - bash, haskell, php and zig produce no graph facts (no tags query).
 - The Node SDK does not expose `covering_test`.

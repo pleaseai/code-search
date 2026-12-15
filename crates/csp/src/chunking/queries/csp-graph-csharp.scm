@@ -6,7 +6,11 @@
 (invocation_expression function: (generic_name (identifier) @name)) @reference.call
 (invocation_expression function: (member_access_expression name: (identifier) @name)) @reference.call
 (invocation_expression function: (member_access_expression name: (generic_name (identifier) @name))) @reference.call
+(invocation_expression function: (conditional_access_expression (member_binding_expression name: (identifier) @name))) @reference.call
+(invocation_expression function: (conditional_access_expression (member_binding_expression name: (generic_name (identifier) @name)))) @reference.call
 (object_creation_expression type: (identifier) @name) @reference.call
+(object_creation_expression type: (qualified_name name: (identifier) @name)) @reference.call
+(object_creation_expression type: (generic_name (identifier) @name)) @reference.call
 
 (using_directive (qualified_name) @import)
 (using_directive . (identifier) @import .)

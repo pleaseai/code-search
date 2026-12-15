@@ -6,3 +6,4 @@
 (call_expression function: (field_expression field: (field_identifier) @name)) @reference.call
 
 (preproc_include path: (string_literal (string_content) @import))
+(preproc_include path: (system_lib_string) @import)

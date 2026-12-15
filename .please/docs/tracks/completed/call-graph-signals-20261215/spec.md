@@ -4,6 +4,8 @@
 
 ## Overview
 
+> **Outcome (2026-12-15):** the caller boost and seed expansion described below were built, measured and removed by decision (plan.md Decision Log); neither ships. The shipped system records the edges and reports covering tests only, and ranking is unchanged.
+
 Agents search with csp to find the code that answers a question, then often need the code around it: who calls a function, what it imports, and which test covers it. csp ranks each chunk on its own today. It knows which symbols a chunk defines (since #131), but not how chunks relate, so a heavily used function ranks like an unused one, and a chunk that only connects to a strong hit is never pulled in.
 
 This track is Phase 2 of Epic #129 (issue #132). It records call, import, containment and test relations between files and symbols while indexing, and uses them in three ways:
