@@ -13,6 +13,7 @@ Use `csp search` to find code by describing what it does or naming a symbol/iden
 
 ```bash
 csp search "authentication flow" ./my-project --max-snippet-lines 10  # first 10 lines only, concise
+csp search "rerank_top_k" ./my-project --signals                # add why each result ranked where it did
 csp search "save_pretrained" ./my-project                          # full chunk content
 csp search "save model to disk" ./my-project --top-k 10           # more results
 ```

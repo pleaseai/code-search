@@ -197,7 +197,7 @@ impl CspMcpServer {
     }
 
     #[tool(
-        description = "Search a codebase with a natural-language or code query. Pass a git URL or local path as `repo` to index it on demand; indexes are cached for the session. Use this to find where something is implemented, understand a library, or locate related code."
+        description = "Search a codebase with a natural-language or code query. Pass a git URL or local path as `repo` to index it on demand; indexes are cached for the session. Use this to find where something is implemented, understand a library, or locate related code. Pass `signals: true` to list the ranking adjustments that moved each result."
     )]
     async fn search(
         &self,
@@ -223,7 +223,7 @@ impl CspMcpServer {
     }
 
     #[tool(
-        description = "Find code chunks semantically similar to a specific location in a file. Use after `search` to explore related implementations or callers. Pass file_path and line from a prior search result."
+        description = "Find code chunks semantically similar to a specific location in a file. Use after `search` to explore related implementations or callers. Pass file_path and line from a prior search result. With `signals: true` each result carries an empty `signals` list, since no ranking adjustments run."
     )]
     async fn find_related(
         &self,

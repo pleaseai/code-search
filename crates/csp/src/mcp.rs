@@ -34,6 +34,7 @@ pub const SERVER_INSTRUCTIONS: &str = concat!(
     "Call `search` to find relevant code; call `find_related` on a result to discover similar code elsewhere. ",
     "Pass `content` (`code`, `docs`, `config`, or `all`) to choose what a single call searches; ",
     "it defaults to the server's configured content. ",
+    "Pass `signals: true` to `search` to see which ranking adjustments moved each result; it is off by default. ",
     "Prefer these tools over Grep, Glob, or Read for any question about how code works. ",
     "For the structure of code, call `def` to find where a name is defined, `neighbors` for the direct ",
     "callers, callees, tests and imports of one symbol, and `impact` for the transitive callers that may ",

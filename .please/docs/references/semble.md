@@ -673,6 +673,16 @@ Clean two-layer split:
     0–1) up to `depth` (default 3, 1–10), listing each caller once at its shortest distance.
     Lists are capped by `limit` (default 50) and report `omitted`. The Node SDK does not expose
     the queries yet.
+16. **Search output signals** (#133, ADR-0012) — upstream semble has no output shaping, so the
+    opt-in `signals` list (`--signals` on `csp search` / `csp find-related`, `signals: true` on
+    the MCP tools) is a csp-only addition: each result names the ranking adjustments that changed
+    its score (nine stable names, in pipeline order). It is off by default, so the default output
+    and the ranking are unchanged. `file_coherence` fires on most results, path penalties appear
+    only when the sparse leg contributes, and `find_related` returns `[]`. Span merge and a
+    snippet budget were also built and measured under the FR-8 gate and rejected: merge was
+    split and failed at full code (+21.8 tokens/query), and the budget lost first-hit
+    containment at every pre-registered value. Both were removed. See ADR-0012 and
+    `benchmarks/results/shaping.json`.
 
 ### 6.2 Open stubs & gaps (verify before claiming runtime parity)
 
