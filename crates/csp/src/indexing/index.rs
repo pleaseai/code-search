@@ -321,8 +321,6 @@ impl CspIndex {
         )
     }
 
-    /// Find chunks similar to a seed, excluding the seed itself. Candidates are
-    /// limited to the seed's language when it has one.
     /// Where `name` is defined, across the whole index (exact match).
     pub fn definitions(&self, name: &str) -> DefResult {
         crate::graph::query::definitions(&self.call_graph, name)
@@ -346,6 +344,8 @@ impl CspIndex {
         crate::graph::query::impact(&self.call_graph, target, options)
     }
 
+    /// Find chunks similar to a seed, excluding the seed itself. Candidates are
+    /// limited to the seed's language when it has one.
     pub fn find_related(&self, seed: &Chunk, options: &QueryOptions) -> Vec<SearchResult> {
         let top_k = options.top_k.unwrap_or(DEFAULT_TOP_K);
         if top_k == 0 || self.chunks.is_empty() {

@@ -328,30 +328,50 @@ fn a_file_level_caller_is_listed_and_not_expanded() {
 }
 
 #[test]
-fn a_zero_confidence_floor_terminates_on_cycles() {
+fn a_zero_confidence_floor_walks_a_cycle_of_ambiguous_edges_once() {
+    // `ping` and `pong` are each defined in two files, so every call between
+    // them is a 1/2 edge. `ping`(a) calls `pong`, and `pong`(c) calls `ping`:
+    // a cycle that only a floor of 0 follows.
     let graph = build(
         vec![
             (
                 "a.py",
-                facts(
-                    vec![sym("dup", 1, 3), sym("x", 5, 8)],
-                    vec![call("dup", 6, Some(1))],
-                    &[],
-                ),
+                facts(vec![sym("ping", 1, 3)], vec![call("pong", 2, Some(0))], &[]),
             ),
+            ("b.py", facts(vec![sym("ping", 1, 3)], vec![], &[])),
             (
-                "b.py",
-                facts(
-                    vec![sym("dup", 1, 3), sym("y", 5, 8)],
-                    vec![call("dup", 6, Some(1)), call("x", 7, Some(1))],
-                    &[],
-                ),
+                "c.py",
+                facts(vec![sym("pong", 1, 3)], vec![call("ping", 2, Some(0))], &[]),
             ),
+            ("d.py", facts(vec![sym("pong", 1, 3)], vec![], &[])),
         ],
         false,
     );
-    let r = impact(&graph, &name("dup"), &opts(Some(10), Some(0.0), Some(100))).unwrap();
-    assert!(!r.groups.is_empty());
+    let target = at("d.py", 2);
+    assert!(run(&graph, &target).groups[0].callers.is_empty());
+    for depth in [3, 10] {
+        let r = impact(&graph, &target, &opts(Some(depth), Some(0.0), Some(100))).unwrap();
+        let found: Vec<(String, String, u32, f64)> = r.groups[0]
+            .callers
+            .iter()
+            .map(|c| {
+                (
+                    c.caller.name.clone().unwrap(),
+                    c.caller.file_path.clone(),
+                    c.distance,
+                    c.caller.confidence,
+                )
+            })
+            .collect();
+        assert_eq!(
+            found,
+            vec![
+                ("ping".to_string(), "a.py".to_string(), 1, 0.5),
+                ("pong".to_string(), "c.py".to_string(), 2, 0.5),
+            ],
+            "depth {depth}"
+        );
+    }
 }
 
 #[test]

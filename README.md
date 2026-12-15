@@ -376,7 +376,7 @@ By default the MCP server indexes only code files. To also index documentation, 
 
 #### Graph tools
 
-`def`, `neighbors` and `impact` read the call graph that `csp` builds while it indexes code. They take `repo` and `content` like `search`, and they reuse the same index cache, so no rebuild is needed.
+`def`, `neighbors` and `impact` read the call graph that `csp` builds while it indexes code. They take `repo` and `content` like `search`, and they reuse the same index cache, so no rebuild is needed. With several repos, the output carries a `repos` map from each prefix to its source, as `search` does.
 
 - **Target.** `neighbors` and `impact` take either `name`, or `file_path` and `line`, never both. A name matches exactly and is case-sensitive. A line selects the innermost symbol whose definition spans it, so a line inside a method targets the method, not its class. Passing neither form, or a mix, returns `Pass either name, or file_path and line.`
 - **Several definitions.** A name with more than one definition returns one group per definition, each with its own results.
@@ -598,7 +598,7 @@ csp impact --name authenticate ./my-project --depth 2 --min-confidence 0.5
 
 `csp search` and `csp find-related` print JSON with the same result fields as the MCP tools, including `covering_test` when a test reaches a result (see [Tools](#tools)).
 
-`csp def`, `csp neighbors` and `csp impact` print the same pretty-printed JSON as the MCP tools of the same names, byte for byte, so the examples under [Graph tools](#graph-tools) apply to both. They take `--content`, `--index` and `--ref` like `find-related`, and several paths merge into one corpus the same way. `neighbors` and `impact` need either `--name`, or `--file` with `--line`, and `impact` also accepts `--depth` (1 to 10), `--min-confidence` (0 to 1) and `--limit`. On a bad request, such as a depth out of range, the CLI prints the message to stderr and exits with status 1. A name or line that matches nothing is not an error: it prints an empty result with a `message`.
+`csp def`, `csp neighbors` and `csp impact` print the same pretty-printed JSON as the MCP tools of the same names, byte for byte, so the examples under [Graph tools](#graph-tools) apply to both. They take `--content`, `--index` and `--ref` like `find-related`, and several paths merge into one corpus the same way. `neighbors` and `impact` need either `--name`, or `--file` with `--line`, and `impact` also accepts `--depth` (1 to 10), `--min-confidence` (0 to 1) and `--limit`. On a bad request, such as a depth out of range, the CLI prints the message to stderr. Library validation failures, such as a `--depth` out of range, exit with status 1; argument-parsing errors, such as `--file` without `--line`, exit with status 2. With several paths, the output carries a `repos` map from each prefix to its source, as `search` does. A name or line that matches nothing is not an error: it prints an empty result with a `message`.
 
 For example, `csp def authenticate ./my-project` prints:
 

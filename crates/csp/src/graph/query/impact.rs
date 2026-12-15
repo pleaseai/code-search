@@ -96,9 +96,11 @@ fn validate(options: &ImpactOptions) -> Result<(u32, f64, usize), String> {
 }
 
 /// The sort key of a `via` candidate: (file path, line, name).
-fn via_key(graph: &CallGraph, id: SymbolId) -> (String, u32, String) {
-    let at = location(graph, id);
-    at.map_or_else(Default::default, |l| (l.file_path, l.line, l.name))
+fn via_key(graph: &CallGraph, id: SymbolId) -> (&str, u32, &str) {
+    match (graph.files.get(id.file as usize), graph.symbol(id)) {
+        (Some(file), Some(symbol)) => (file.as_str(), symbol.line, symbol.name.as_str()),
+        _ => ("", 0, ""),
+    }
 }
 
 fn walk(

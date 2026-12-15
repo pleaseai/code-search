@@ -83,16 +83,25 @@ pub fn format_results(
             .map(|r| result_to_dict(r, max_snippet_lines))
             .collect::<Vec<_>>(),
     });
-    if !repos.is_empty() {
-        // Built entry by entry: csp's indexmap has no serde feature.
-        out["repos"] = Value::Object(
-            repos
-                .iter()
-                .map(|(label, source)| (label.clone(), json!(source)))
-                .collect(),
-        );
+    if let Some(repos) = repos_value(repos) {
+        out["repos"] = repos;
     }
     out
+}
+
+/// A merged index's `repos` value (label → source, in merge order), or `None`
+/// for a single-source index. Shared by `search` output and the graph tools.
+pub fn repos_value(repos: &IndexMap<String, String>) -> Option<Value> {
+    if repos.is_empty() {
+        return None;
+    }
+    // Built entry by entry: csp's indexmap has no serde feature.
+    Some(Value::Object(
+        repos
+            .iter()
+            .map(|(label, source)| (label.clone(), json!(source)))
+            .collect(),
+    ))
 }
 
 const GIT_URL_SCHEMES: [&str; 6] = [

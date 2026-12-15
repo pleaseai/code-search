@@ -376,7 +376,7 @@ args = [
 
 #### 그래프 도구
 
-`def`, `neighbors`, `impact`는 `csp`가 코드를 인덱싱하면서 만든 호출 그래프를 읽습니다. `search`처럼 `repo`와 `content`를 받고 같은 인덱스 캐시를 쓰므로 다시 빌드할 필요가 없습니다.
+`def`, `neighbors`, `impact`는 `csp`가 코드를 인덱싱하면서 만든 호출 그래프를 읽습니다. `search`처럼 `repo`와 `content`를 받고 같은 인덱스 캐시를 쓰므로 다시 빌드할 필요가 없습니다. repo를 여러 개 주면 `search`처럼 출력에 접두사별 소스를 담은 `repos` 맵이 포함됩니다.
 
 - **대상.** `neighbors`와 `impact`는 `name`, 또는 `file_path`와 `line` 중 하나만 받으며 둘을 함께 쓸 수 없습니다. 이름은 정확히, 대소문자를 구분해 일치합니다. 라인은 그 라인을 정의 범위로 가진 가장 안쪽 심볼을 고르므로, 메서드 안의 라인은 클래스가 아니라 메서드를 가리킵니다. 두 형태 중 어느 쪽도 아니거나 섞어 쓰면 `Pass either name, or file_path and line.` 메시지를 돌려줍니다.
 - **정의가 여럿일 때.** 이름에 정의가 둘 이상이면 정의마다 그룹 하나를 반환하고, 각 그룹이 자기 결과를 가집니다.
@@ -598,7 +598,7 @@ csp impact --name authenticate ./my-project --depth 2 --min-confidence 0.5
 
 `csp search`와 `csp find-related`는 MCP 도구와 같은 결과 필드를 JSON으로 출력합니다. 테스트가 닿는 결과에는 `covering_test`도 포함됩니다([도구](#도구) 참고).
 
-`csp def`, `csp neighbors`, `csp impact`는 같은 이름의 MCP 도구와 바이트까지 똑같이 보기 좋게 정렬한 JSON을 출력하므로, [그래프 도구](#그래프-도구)의 예시가 둘 다에 적용됩니다. `find-related`처럼 `--content`, `--index`, `--ref`를 받고, 경로를 여러 개 넘기면 같은 방식으로 하나의 코퍼스로 합칩니다. `neighbors`와 `impact`에는 `--name`, 또는 `--file`과 `--line`이 필요하고, `impact`는 `--depth`(1~10), `--min-confidence`(0~1), `--limit`도 받습니다. 깊이가 범위를 벗어나는 것처럼 잘못된 요청이면 CLI는 메시지를 stderr에 출력하고 종료 코드 1로 끝납니다. 일치하는 이름이나 라인이 없는 것은 오류가 아니며, `message`가 붙은 빈 결과를 출력합니다.
+`csp def`, `csp neighbors`, `csp impact`는 같은 이름의 MCP 도구와 바이트까지 똑같이 보기 좋게 정렬한 JSON을 출력하므로, [그래프 도구](#그래프-도구)의 예시가 둘 다에 적용됩니다. `find-related`처럼 `--content`, `--index`, `--ref`를 받고, 경로를 여러 개 넘기면 같은 방식으로 하나의 코퍼스로 합칩니다. `neighbors`와 `impact`에는 `--name`, 또는 `--file`과 `--line`이 필요하고, `impact`는 `--depth`(1~10), `--min-confidence`(0~1), `--limit`도 받습니다. 깊이가 범위를 벗어나는 것처럼 잘못된 요청이면 CLI는 메시지를 stderr에 출력합니다. `--depth`가 범위를 벗어나는 것 같은 라이브러리 검증 실패는 종료 코드 1로, `--file`만 주고 `--line`을 빼는 것 같은 인자 파싱 오류는 종료 코드 2로 끝납니다. 경로를 여러 개 주면 `search`처럼 출력에 접두사별 소스를 담은 `repos` 맵이 포함됩니다. 일치하는 이름이나 라인이 없는 것은 오류가 아니며, `message`가 붙은 빈 결과를 출력합니다.
 
 예를 들어 `csp def authenticate ./my-project`는 다음을 출력합니다.
 

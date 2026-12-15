@@ -36,7 +36,7 @@ While chunking a file whose language has a call-graph query, `csp` also records 
 
 Each result reports its covering test: the nearest test that calls the result's function, directly or through one other function, over edges with confidence of at least 0.8 (a sure edge, or the one definition picked in the calling file or a file it imports). The covering test does not change the ranking.
 
-Three queries read the graph directly: `def` lists where a name is defined, `neighbors` lists the direct callers, callees, tests and imports of one symbol, and `impact` lists the transitive callers that may break when it changes. They are available as [MCP tools](/mcp-server#graph-tools) and [CLI commands](/cli). Because edges are resolved by name without types, they can miss a dynamic call or match a common name more widely than intended.
+Three queries read the graph directly: `def` lists where a name is defined, `neighbors` returns the callers, callees and test callers of one symbol, plus the imports and importers of its file, and `impact` lists the transitive callers that may break when it changes. They are available as [MCP tools](/mcp-server#graph-tools) and [CLI commands](/cli). Because edges are resolved by name without types, they can miss a dynamic call or match a common name more widely than intended.
 
 The call graph does not change the ranking. Two graph-based ranking signals were measured on the retrieval benchmark and left out. A boost for functions with many callers gained under 0.001 NDCG@10 at best, only at the smallest boost tried, and never improved recall. Pulling the callers of the top results into the list gained 0.00004 NDCG@10 at best, moving 2 queries up and 2 down.
 

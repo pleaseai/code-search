@@ -332,3 +332,50 @@ fn a_merged_selection_labels_locations_and_keeps_edges_inside_each_repo() {
     assert_eq!(callers[0]["file_path"], "web/web_entry.py");
     assert_eq!(callers[0]["via"]["file_path"], "web/svc.py");
 }
+
+#[test]
+fn merged_output_carries_repos_and_single_repo_output_does_not() {
+    let mut cache = IndexCache::with_seam(TwoRepos);
+    let repo = RepoSelection::Many(vec![WEB.to_string(), API.to_string()]);
+    let def = json(&def_tool(
+        &mut cache,
+        None,
+        None,
+        "handle",
+        Some(&repo),
+        CODE,
+    ));
+    assert_eq!(def["repos"], serde_json::json!({ "api": API, "web": WEB }));
+    let neighbors = json(&neighbors_tool(
+        &mut cache,
+        None,
+        None,
+        Some("handle"),
+        None,
+        None,
+        None,
+        Some(&repo),
+        CODE,
+    ));
+    assert_eq!(neighbors["repos"], def["repos"]);
+    let impact = json(&impact_tool(
+        &mut cache,
+        None,
+        None,
+        Some("handle"),
+        None,
+        None,
+        &ImpactOptions::default(),
+        Some(&repo),
+        CODE,
+    ));
+    assert_eq!(impact["repos"], def["repos"]);
+
+    let single = RepoSelection::from(API);
+    for out in [
+        def_tool(&mut cache, None, None, "handle", Some(&single), CODE),
+        run(|c| def_tool(c, Some("/tmp/x"), None, "parse", None, CODE)),
+    ] {
+        assert!(json(&out).get("repos").is_none(), "{out}");
+    }
+}

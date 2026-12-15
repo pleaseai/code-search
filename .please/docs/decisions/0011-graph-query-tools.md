@@ -8,7 +8,8 @@
 
 ## Context
 
-ADR 0010 gave every index per-file graph facts and a name-resolved call graph, but the graph only
+ADR 0010 gave per-file graph facts and a name-resolved call graph to every indexed code file whose
+language has a tags query; line-chunked files and languages without one have none. The graph only
 feeds one field on search results: the covering test. To answer "where is `X` defined", "what
 calls this" or "what might break if I change this", an agent still searches by text and reads
 files to rebuild relationships the index already holds. Upstream semble has no graph, so any
@@ -16,8 +17,9 @@ query surface over it is a csp-only extension.
 
 ## Decision
 
-1. **Three queries.** Each one targets a symbol by exact, case-sensitive name or by a file path
-   and line. A line selects the innermost symbol whose definition spans it.
+1. **Three queries.** `def` takes a name only. `neighbors` and `impact` target a symbol by exact,
+   case-sensitive name or by a file path and line. A line selects the innermost symbol whose
+   definition spans it.
    - `def` returns every definition of a name.
    - `neighbors` returns direct callers, callees, test callers, and the target file's imports
      and importers. Each call carries its location and confidence.
@@ -42,8 +44,9 @@ query surface over it is a csp-only extension.
    - The CLI subcommands (`csp def|neighbors|impact`) and the MCP tools of the same names
      render them through one function, so both print identical bytes for the same index and
      inputs.
-   - Results are ordered by distance, then path, line and name, and every list is capped by a
-     `limit` (default 50) that reports how many entries it left out.
+   - Results are ordered by distance, then path, line and name, and every `neighbors` and
+     `impact` list is capped by a `limit` (default 50) that reports how many entries it left out.
+     `def` returns every definition.
 6. **Ranking is untouched.** The queries read the graph and never feed search. The retrieval
    benchmark stays byte-identical.
 

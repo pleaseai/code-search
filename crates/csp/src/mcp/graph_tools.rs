@@ -2,10 +2,12 @@
 //! handlers they return the text the tool sends: rendered JSON, or a plain
 //! message for a bad request or a failed build. They record no savings stats.
 
+use serde::Serialize;
+
 use crate::graph::{ImpactOptions, SymbolTarget};
 use crate::indexing::index::CspIndex;
 use crate::types::ContentType;
-use crate::utils::render_graph;
+use crate::utils::{render_graph, repos_value};
 
 use super::{get_repo_index, IndexCache, LoadOrBuild, RepoSelection};
 
@@ -28,10 +30,27 @@ pub fn graph_target(
     }
 }
 
+/// An answer plus, for a merged index, its `repos` map (label → source) like
+/// `search` output. A single-repo answer has no `repos` key.
+#[derive(Serialize)]
+struct WithRepos<'a, T: Serialize> {
+    #[serde(flatten)]
+    answer: &'a T,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    repos: Option<serde_json::Value>,
+}
+
+fn render_for<T: Serialize>(index: &CspIndex, answer: &T) -> String {
+    render_graph(&WithRepos {
+        answer,
+        repos: repos_value(&index.sources),
+    })
+}
+
 /// The text of a `def` answer. Shared by the MCP tool and the CLI, so both
 /// print the same bytes.
 pub fn def_output(index: &CspIndex, name: &str) -> String {
-    render_graph(&index.definitions(name))
+    render_for(index, &index.definitions(name))
 }
 
 /// The text of a `neighbors` answer, or the error message (`limit` 0).
@@ -40,7 +59,9 @@ pub fn neighbors_output(
     target: &SymbolTarget,
     limit: Option<usize>,
 ) -> Result<String, String> {
-    index.neighbors(target, limit).map(|r| render_graph(&r))
+    index
+        .neighbors(target, limit)
+        .map(|r| render_for(index, &r))
 }
 
 /// The text of an `impact` answer, or the error message (an option out of
@@ -50,7 +71,7 @@ pub fn impact_output(
     target: &SymbolTarget,
     options: &ImpactOptions,
 ) -> Result<String, String> {
-    index.impact(target, options).map(|r| render_graph(&r))
+    index.impact(target, options).map(|r| render_for(index, &r))
 }
 
 /// `def` tool handler: where `name` is defined.

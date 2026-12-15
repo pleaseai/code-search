@@ -113,7 +113,7 @@ impl CallGraph {
             .filter(|(_, s)| s.start_line <= line && line <= s.end_line)
             .min_by_key(|(i, s)| {
                 (
-                    s.end_line - s.start_line,
+                    s.end_line.saturating_sub(s.start_line),
                     std::cmp::Reverse(s.start_line),
                     *i,
                 )

@@ -161,7 +161,7 @@ claude mcp add csp -s user -- bunx @pleaseai/csp mcp --content all
 
 ## Graph tools
 
-`def`, `neighbors` and `impact` read the [call graph](/how-it-works#call-graph) that `csp` builds while it indexes code. They take `repo` and `content` like `search`, and they reuse the same index cache, so no rebuild is needed.
+`def`, `neighbors` and `impact` read the [call graph](/how-it-works#call-graph) that `csp` builds while it indexes code. They take `repo` and `content` like `search`, and they reuse the same index cache, so no rebuild is needed. With several repos, the output carries a `repos` map from each prefix to its source, as `search` does.
 
 - **Target.** `neighbors` and `impact` take either `name`, or `file_path` and `line`, never both. A name matches exactly and is case-sensitive. A line selects the innermost symbol whose definition spans it, so a line inside a method targets the method, not its class. Passing neither form, or a mix, returns `Pass either name, or file_path and line.`
 - **Several definitions.** A name with more than one definition returns one group per definition, each with its own results.
