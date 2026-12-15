@@ -35,21 +35,14 @@ pub fn result_to_dict(result: &SearchResult, max_snippet_lines: Option<usize>) -
         "end_line": c.end_line,
         "score": result.score,
     });
-    match max_snippet_lines {
-        None => {
-            entry["content"] = json!(c.content);
-        }
-        Some(0) => {}
-        Some(n) => {
-            // Python `splitlines()` also breaks on bare `\r`; `str::lines()`
-            // does not, so reuse the chunker's splitter for line parity.
-            let snippet: Vec<&str> = split_lines_keep_ends(&c.content)
-                .into_iter()
-                .take(n)
-                .map(|l| l.trim_end_matches(['\r', '\n']))
-                .collect();
-            entry["content"] = json!(snippet.join("\n"));
-        }
+    // A location-only result (#133) omits `content` exactly like `Some(0)`.
+    let cap = if result.shape.location_only {
+        Some(0)
+    } else {
+        max_snippet_lines
+    };
+    if let Some(content) = capped_content(&c.content, cap) {
+        entry["content"] = json!(content);
     }
     // csp addition (#132): present only when a test reaches the result.
     if let Some(test) = &result.covering_test {
@@ -59,7 +52,40 @@ pub fn result_to_dict(result: &SearchResult, max_snippet_lines: Option<usize>) -
             "end_line": test.end_line,
         });
     }
+    // csp additions (#133): present only when requested / produced.
+    if let Some(signals) = &result.shape.signals {
+        entry["signals"] = json!(signals.iter().map(|s| s.name()).collect::<Vec<_>>());
+    }
+    if !result.shape.merged_from.is_empty() {
+        entry["merged_from"] = json!(result
+            .shape
+            .merged_from
+            .iter()
+            .map(|r| json!({ "start_line": r.start_line, "end_line": r.end_line }))
+            .collect::<Vec<_>>());
+    }
     entry
+}
+
+/// The `content` the wire carries under `max_snippet_lines`: `None` when the
+/// cap omits it (`Some(0)`), the whole content for `None`, else its first `n`
+/// lines. The one place the cap is applied, shared by the formatter and the
+/// snippet budget so both see the same bytes.
+pub fn capped_content(content: &str, max_snippet_lines: Option<usize>) -> Option<String> {
+    match max_snippet_lines {
+        None => Some(content.to_string()),
+        Some(0) => None,
+        Some(n) => {
+            // Python `splitlines()` also breaks on bare `\r`; `str::lines()`
+            // does not, so reuse the chunker's splitter for line parity.
+            let snippet: Vec<&str> = split_lines_keep_ends(content)
+                .into_iter()
+                .take(n)
+                .map(|l| l.trim_end_matches(['\r', '\n']))
+                .collect();
+            Some(snippet.join("\n"))
+        }
+    }
 }
 
 /// Build the `{ query, results }` payload the CLI prints and the MCP server
@@ -447,5 +473,58 @@ mod tests {
             crate::types::chunk_to_dict(&with_defs.chunk),
             crate::types::chunk_to_dict(&plain.chunk)
         );
+    }
+
+    #[test]
+    fn capped_content_matches_the_wire_and_omits_on_zero() {
+        let text = "a\r\nb\nc\n";
+        assert_eq!(capped_content(text, None).as_deref(), Some(text));
+        assert_eq!(capped_content(text, Some(0)), None);
+        assert_eq!(capped_content(text, Some(2)).as_deref(), Some("a\nb"));
+        let wire = result_to_dict(&result(text), Some(2));
+        assert_eq!(wire["content"], "a\nb");
+    }
+
+    #[test]
+    fn shaping_keys_appear_only_when_set_and_in_order() {
+        let plain = result("x\ny\n");
+        let dict = result_to_dict(&plain, None);
+        assert!(dict.get("signals").is_none() && dict.get("merged_from").is_none());
+
+        let mut shaped = result("x\ny\n");
+        shaped.shape.signals = Some(vec![crate::ranking::signals::Signal::Definition]);
+        shaped.shape.merged_from = vec![crate::search::LineRange {
+            start_line: 1,
+            end_line: 2,
+        }];
+        shaped.covering_test = Some(crate::graph::CoveringTest {
+            file_path: "t.ts".into(),
+            start_line: 1,
+            end_line: 2,
+        });
+        let text = result_to_dict(&shaped, None).to_string();
+        let pos = |k: &str| text.find(&format!("\"{k}\"")).unwrap();
+        assert!(pos("content") < pos("covering_test"));
+        assert!(pos("covering_test") < pos("signals"));
+        assert!(pos("signals") < pos("merged_from"));
+        assert!(text.contains(r#""signals":["definition"]"#));
+        assert!(text.contains(r#""merged_from":[{"start_line":1,"end_line":2}]"#));
+
+        // Requested but none fired: present and empty.
+        let mut empty = result("x");
+        empty.shape.signals = Some(vec![]);
+        assert_eq!(
+            result_to_dict(&empty, None)["signals"],
+            serde_json::json!([])
+        );
+    }
+
+    #[test]
+    fn a_location_only_result_omits_content_like_a_zero_cap() {
+        let mut r = result("code\n");
+        r.shape.location_only = true;
+        let dict = result_to_dict(&r, None);
+        assert!(dict.get("content").is_none());
+        assert_eq!(dict, result_to_dict(&result("code\n"), Some(0)));
     }
 }

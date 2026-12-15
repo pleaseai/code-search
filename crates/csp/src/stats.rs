@@ -124,7 +124,14 @@ pub fn save_search_stats(
 ) {
     let snippet_chars: u64 = results
         .iter()
-        .map(|r| delivered_chars(&r.chunk.content, max_snippet_lines))
+        .map(|r| {
+            // A location-only result (#133) delivers no code.
+            if r.shape.location_only {
+                0
+            } else {
+                delivered_chars(&r.chunk.content, max_snippet_lines)
+            }
+        })
         .sum();
     // Each source file is counted once, however many of its chunks ranked.
     let mut seen: HashSet<&str> = HashSet::new();
@@ -521,6 +528,34 @@ mod tests {
         assert_eq!(record.call, "search");
         assert_eq!(record.results, 2);
         assert_eq!(record.snippet_chars, 22);
+        assert_eq!(record.file_chars, 300);
+    }
+
+    #[test]
+    fn save_counts_location_only_results_as_zero_and_merged_content_in_full() {
+        let dir = tempdir().unwrap();
+        let file = dir.path().join("savings.jsonl");
+        let mut dropped = result("dropped code", "b.ts");
+        dropped.shape.location_only = true;
+        let mut merged = result("one\ntwo\nthree\n", "a.ts");
+        merged.shape.merged_from = vec![crate::search::LineRange {
+            start_line: 1,
+            end_line: 1,
+        }];
+        let results = vec![merged, dropped];
+        save_search_stats(
+            &file,
+            &results,
+            CallType::Search,
+            &sizes(&[("a.ts", 100), ("b.ts", 200)]),
+            None,
+        );
+        let content = std::fs::read_to_string(&file).unwrap();
+        let record: StatsRecord = serde_json::from_str(content.lines().next().unwrap()).unwrap();
+        // The merged content counts whole; the location-only result adds 0 but
+        // is still a result and its file still counts.
+        assert_eq!(record.snippet_chars, 14);
+        assert_eq!(record.results, 2);
         assert_eq!(record.file_chars, 300);
     }
 
