@@ -56,7 +56,7 @@ Rejected: inferring signals by diffing scores (ties and inserted non-candidates)
 - [x] T003 Apply the snippet budget and the shaped entry points (file: crates/csp/src/shape/budget.rs) (depends on T001) [FR-3, FR-4, FR-5, NFR-3, AC-007, AC-008, AC-009, AC-010, AC-015, AC-016]
   Validation: AC-007, AC-008, AC-015 and AC-016 hold. With merge and budget both on, the budget is spent on merged spans (AC-009). `find_related` with signals returns `[]` per result (AC-010). An all-off shape returns results equal to `search`. Savings stats count location-only results as 0.
   Method: `cargo test -p code-search-please shape:: stats::`
-- [ ] T004 Route CLI and MCP through one shared output function (file: crates/csp/src/mcp/shaped_output.rs) (depends on T002, T003) [FR-6, NFR-2, AC-011, AC-012]
+- [x] T004 Route CLI and MCP through one shared output function (file: crates/csp/src/mcp/shaped_output.rs) (depends on T002, T003) [FR-6, NFR-2, AC-011, AC-012]
   Validation: the T001 goldens still pass byte for byte (AC-012), and the CLI and MCP give identical text for the same index and options (AC-011), with the existing error messages unchanged.
   Method: `cargo test --workspace`
 - [ ] T005 Add the `csp-bench shape` report and pre-register the budget values (file: benchmarks/src/shaping.rs) (depends on T004) [FR-7]
@@ -108,6 +108,8 @@ Rejected: inferring signals by diffing scores (ties and inserted non-candidates)
   Evidence: `cargo test -p code-search-please --lib shape::merge` -> 14 passed; `cargo test --workspace` -> 596 lib, 98 bin, 28 bench, 3 node passed; clippy -D warnings clean; verify (index, search --index, auto-cache x2, missing index exit 1) as expected
 - [x] (2026-12-15 KST) T003 Apply the snippet budget and the shaped entry points
   Evidence: `cargo test -p code-search-please --lib -- shape:: stats::` -> 47 passed; `cargo test --workspace` -> 613 lib, 98 bin, 28 bench, 3 node passed (T001 goldens unchanged); clippy -D warnings clean; verify (index, search --index, auto-cache x2, missing index exit 1) as expected
+- [x] (2026-12-15 KST) T004 Route CLI and MCP through one shared output function
+  Evidence: `cargo test --workspace` -> 613 lib, 100 bin, 28 bench, 3 node passed (10 T001 goldens untouched and green; new AC-011 parity test over default and all-on shapes, capped and uncapped); clippy -D warnings clean; verify (index, search --index, auto-cache x2, missing index exit 1) as expected
 
 ## Decision Log
 
