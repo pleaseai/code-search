@@ -2,14 +2,11 @@
 
 use std::path::Path;
 
-use serde_json::json;
+use crate::shape::ShapeOptions;
+use crate::types::ContentType;
+use crate::utils::resolve_chunk;
 
-use crate::indexing::index::QueryOptions;
-use crate::stats::save_search_stats;
-use crate::types::{CallType, ContentType};
-use crate::utils::{format_results, resolve_chunk};
-
-use super::{get_repo_index, IndexCache, LoadOrBuild, RepoSelection};
+use super::{get_repo_index, shaped_output, IndexCache, LoadOrBuild, RepoSelection};
 
 /// `search` tool handler. Returns a JSON string (results or `{error}`), or an
 /// error message string on failure (mirroring upstream `mcp.py`, where
@@ -29,6 +26,7 @@ pub fn search_tool<S: LoadOrBuild>(
     repo: Option<&RepoSelection>,
     content: &[ContentType],
     top_k: usize,
+    shape: &ShapeOptions,
     max_snippet_lines: Option<usize>,
     stats_file: Option<&Path>,
 ) -> String {
@@ -36,27 +34,7 @@ pub fn search_tool<S: LoadOrBuild>(
         Ok(idx) => idx,
         Err(e) => return e,
     };
-    let results = index.search(
-        query,
-        &QueryOptions {
-            top_k: Some(top_k),
-            ..Default::default()
-        },
-    );
-    if let Some(stats_file) = stats_file {
-        save_search_stats(
-            stats_file,
-            &results,
-            CallType::Search,
-            &index.file_sizes,
-            max_snippet_lines,
-        );
-    }
-    if results.is_empty() {
-        json!({ "error": "No results found." }).to_string()
-    } else {
-        format_results(query, &results, max_snippet_lines, &index.sources).to_string()
-    }
+    shaped_output::search_output(&index, query, top_k, shape, max_snippet_lines, stats_file)
 }
 
 /// `find_related` tool handler.
@@ -72,6 +50,7 @@ pub fn find_related_tool<S: LoadOrBuild>(
     repo: Option<&RepoSelection>,
     content: &[ContentType],
     top_k: usize,
+    shape: &ShapeOptions,
     max_snippet_lines: Option<usize>,
     stats_file: Option<&Path>,
 ) -> String {
@@ -92,33 +71,16 @@ pub fn find_related_tool<S: LoadOrBuild>(
              Make sure the file is indexed and the line number is within a known chunk."
         );
     };
-    let results = index.find_related(
+    shaped_output::find_related_output(
+        &index,
         chunk,
-        &QueryOptions {
-            top_k: Some(top_k),
-            ..Default::default()
-        },
-    );
-    if let Some(stats_file) = stats_file {
-        save_search_stats(
-            stats_file,
-            &results,
-            CallType::FindRelated,
-            &index.file_sizes,
-            max_snippet_lines,
-        );
-    }
-    if results.is_empty() {
-        json!({ "error": format!("No related chunks found for {file_path}:{line}.") }).to_string()
-    } else {
-        format_results(
-            &format!("Chunks related to {file_path}:{line}"),
-            &results,
-            max_snippet_lines,
-            &index.sources,
-        )
-        .to_string()
-    }
+        file_path,
+        line,
+        top_k,
+        shape,
+        max_snippet_lines,
+        stats_file,
+    )
 }
 
 #[cfg(test)]

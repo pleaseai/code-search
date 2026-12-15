@@ -18,6 +18,7 @@ fn search(query: &str, max_snippet_lines: Option<usize>) -> String {
         None,
         CODE,
         5,
+        &ShapeOptions::default(),
         max_snippet_lines,
         None,
     )
@@ -33,6 +34,7 @@ fn related(file: &str, line: i64, max_snippet_lines: Option<usize>) -> String {
         None,
         CODE,
         3,
+        &ShapeOptions::default(),
         max_snippet_lines,
         None,
     )

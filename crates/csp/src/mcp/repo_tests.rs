@@ -7,6 +7,8 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
+use crate::shape::ShapeOptions;
+
 use serde_json::json;
 
 use super::cache::CACHE_MAX_SIZE;
@@ -96,7 +98,18 @@ fn many(repos: &[&str]) -> RepoSelection {
 }
 
 fn search(cache: &mut IndexCache<PerRepo>, repo: &RepoSelection) -> serde_json::Value {
-    let out = search_tool(cache, None, None, "fn", Some(repo), CODE, 5, None, None);
+    let out = search_tool(
+        cache,
+        None,
+        None,
+        "fn",
+        Some(repo),
+        CODE,
+        5,
+        &ShapeOptions::default(),
+        None,
+        None,
+    );
     serde_json::from_str(&out).unwrap_or_else(|_| json!({ "message": out }))
 }
 
@@ -383,6 +396,7 @@ fn find_related_accepts_a_prefixed_path_on_a_merged_index() {
         Some(&repos),
         CODE,
         5,
+        &ShapeOptions::default(),
         None,
         None,
     );

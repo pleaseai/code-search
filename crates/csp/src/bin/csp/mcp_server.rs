@@ -21,6 +21,7 @@ use csp::mcp::{
     search_tool, ContentSelection, DiskLoadOrBuild, IndexCache, LoadOrBuild, RepoSelection,
     SERVER_INSTRUCTIONS,
 };
+use csp::shape::ShapeOptions;
 use csp::stats::default_stats_file;
 use csp::types::ContentType;
 use csp::utils::resolve_snippet_lines;
@@ -204,6 +205,7 @@ impl CspMcpServer {
             p.repo.as_ref(),
             &content,
             p.top_k.unwrap_or(5) as usize,
+            &ShapeOptions::default(),
             resolve_snippet_lines(p.max_snippet_lines),
             self.stats_file.as_deref(),
         );
@@ -228,6 +230,7 @@ impl CspMcpServer {
             p.repo.as_ref(),
             &content,
             p.top_k.unwrap_or(5) as usize,
+            &ShapeOptions::default(),
             resolve_snippet_lines(p.max_snippet_lines),
             self.stats_file.as_deref(),
         );

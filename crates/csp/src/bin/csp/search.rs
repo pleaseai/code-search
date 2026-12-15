@@ -3,11 +3,12 @@
 
 use std::path::Path;
 
-use csp::indexing::index::{load_or_build_index, CspIndex, LoadOrBuildOptions, QueryOptions};
+use csp::indexing::index::{load_or_build_index, CspIndex, LoadOrBuildOptions};
 use csp::indexing::source::dedup_sources;
-use csp::stats::save_search_stats;
-use csp::types::{CallType, ContentType};
-use csp::utils::{format_results, resolve_chunk};
+use csp::mcp::shaped_output;
+use csp::shape::ShapeOptions;
+use csp::types::ContentType;
+use csp::utils::resolve_chunk;
 
 /// Load the index for a search/find-related call over `paths` (empty → the
 /// current directory): explicit `--index` loads verbatim; otherwise each path
@@ -83,31 +84,11 @@ pub(crate) fn search_output(
     index: &CspIndex,
     query: &str,
     top_k: usize,
+    shape: &ShapeOptions,
     max_snippet_lines: Option<usize>,
     stats_file: Option<&Path>,
 ) -> String {
-    let results = index.search(
-        query,
-        &QueryOptions {
-            top_k: Some(top_k),
-            ..Default::default()
-        },
-    );
-    if let Some(stats_file) = stats_file {
-        save_search_stats(
-            stats_file,
-            &results,
-            CallType::Search,
-            &index.file_sizes,
-            max_snippet_lines,
-        );
-    }
-    let out = if results.is_empty() {
-        serde_json::json!({ "error": "No results found." })
-    } else {
-        format_results(query, &results, max_snippet_lines, &index.sources)
-    };
-    out.to_string()
+    shaped_output::search_output(index, query, top_k, shape, max_snippet_lines, stats_file)
 }
 
 /// JSON output for `find-related`, or an error message string.
@@ -116,6 +97,7 @@ pub(crate) fn find_related_output(
     file: &str,
     line: &str,
     top_k: usize,
+    shape: &ShapeOptions,
     max_snippet_lines: Option<usize>,
     stats_file: Option<&Path>,
 ) -> Result<String, String> {
@@ -132,33 +114,16 @@ pub(crate) fn find_related_output(
     let Some(chunk) = chunk else {
         return Err(format!("No chunk found at {file}:{line_num}."));
     };
-    let related = index.find_related(
+    Ok(shaped_output::find_related_output(
+        index,
         chunk,
-        &QueryOptions {
-            top_k: Some(top_k),
-            ..Default::default()
-        },
-    );
-    if let Some(stats_file) = stats_file {
-        save_search_stats(
-            stats_file,
-            &related,
-            CallType::FindRelated,
-            &index.file_sizes,
-            max_snippet_lines,
-        );
-    }
-    let out = if related.is_empty() {
-        serde_json::json!({ "error": format!("No related chunks found for {file}:{line_num}.") })
-    } else {
-        format_results(
-            &format!("Chunks related to {file}:{line_num}"),
-            &related,
-            max_snippet_lines,
-            &index.sources,
-        )
-    };
-    Ok(out.to_string())
+        file,
+        line_num,
+        top_k,
+        shape,
+        max_snippet_lines,
+        stats_file,
+    ))
 }
 
 #[cfg(test)]
@@ -176,7 +141,7 @@ mod tests {
     fn search_output_shapes_results() {
         let dir = build_index_dir();
         let idx = CspIndex::from_path(dir.path(), &LoadOptions::default()).unwrap();
-        let out = search_output(&idx, "greet", 5, None, None);
+        let out = search_output(&idx, "greet", 5, &ShapeOptions::default(), None, None);
         let value: serde_json::Value = serde_json::from_str(&out).unwrap();
         assert!(value.get("results").is_some() || value.get("error").is_some());
         if let Some(results) = value.get("results").and_then(|r| r.as_array()) {
@@ -221,7 +186,14 @@ mod tests {
         let (root, paths, options) = two_repos();
         let idx = load_index_with(None, &paths, options).unwrap();
         let stats_file = root.path().join("savings.jsonl");
-        let out = search_output(&idx, "greet", 5, None, Some(&stats_file));
+        let out = search_output(
+            &idx,
+            "greet",
+            5,
+            &ShapeOptions::default(),
+            None,
+            Some(&stats_file),
+        );
         let value: serde_json::Value = serde_json::from_str(&out).unwrap();
 
         let mut files: Vec<&str> = value["results"]
@@ -261,7 +233,7 @@ mod tests {
             paths.push(dir.to_string_lossy().into_owned());
         }
         let idx = load_index_with(None, &paths, options).unwrap();
-        let out = search_output(&idx, "greet", 5, None, None);
+        let out = search_output(&idx, "greet", 5, &ShapeOptions::default(), None, None);
         let value: serde_json::Value = serde_json::from_str(&out).unwrap();
         let repos = value["repos"].as_object().unwrap();
         assert_eq!(repos.keys().collect::<Vec<_>>(), ["zeta", "alpha"]);
@@ -290,7 +262,16 @@ mod tests {
     fn find_related_takes_a_prefixed_path_on_a_merged_index() {
         let (_root, paths, options) = two_repos();
         let idx = load_index_with(None, &paths, options).unwrap();
-        let out = find_related_output(&idx, "web/web.ts", "1", 5, None, None).unwrap();
+        let out = find_related_output(
+            &idx,
+            "web/web.ts",
+            "1",
+            5,
+            &ShapeOptions::default(),
+            None,
+            None,
+        )
+        .unwrap();
         let value: serde_json::Value = serde_json::from_str(&out).unwrap();
         assert_eq!(value["query"], "Chunks related to web/web.ts:1");
         assert_eq!(value["results"][0]["file_path"], "api/api.ts");
@@ -310,7 +291,7 @@ mod tests {
     fn search_output_caps_snippet_lines() {
         let dir = build_index_dir();
         let idx = CspIndex::from_path(dir.path(), &LoadOptions::default()).unwrap();
-        let out = search_output(&idx, "greet", 5, Some(0), None);
+        let out = search_output(&idx, "greet", 5, &ShapeOptions::default(), Some(0), None);
         let value: serde_json::Value = serde_json::from_str(&out).unwrap();
         if let Some(first) = value["results"].as_array().and_then(|r| r.first()) {
             assert!(first.get("content").is_none());
@@ -330,7 +311,14 @@ mod tests {
 
         let stats = tempdir().unwrap();
         let stats_file = stats.path().join("savings.jsonl");
-        let _ = search_output(&idx, "greet", 5, None, Some(&stats_file));
+        let _ = search_output(
+            &idx,
+            "greet",
+            5,
+            &ShapeOptions::default(),
+            None,
+            Some(&stats_file),
+        );
 
         let content = std::fs::read_to_string(&stats_file).unwrap();
         let lines: Vec<&str> = content.lines().filter(|l| !l.is_empty()).collect();
@@ -347,7 +335,16 @@ mod tests {
     fn find_related_rejects_non_integer_line() {
         let dir = build_index_dir();
         let idx = CspIndex::from_path(dir.path(), &LoadOptions::default()).unwrap();
-        let err = find_related_output(&idx, "sample.ts", "abc", 5, None, None).unwrap_err();
+        let err = find_related_output(
+            &idx,
+            "sample.ts",
+            "abc",
+            5,
+            &ShapeOptions::default(),
+            None,
+            None,
+        )
+        .unwrap_err();
         assert!(err.contains("line must be an integer"));
     }
 
@@ -355,7 +352,16 @@ mod tests {
     fn find_related_no_chunk_at_location() {
         let dir = build_index_dir();
         let idx = CspIndex::from_path(dir.path(), &LoadOptions::default()).unwrap();
-        let err = find_related_output(&idx, "nope.ts", "1", 5, None, None).unwrap_err();
+        let err = find_related_output(
+            &idx,
+            "nope.ts",
+            "1",
+            5,
+            &ShapeOptions::default(),
+            None,
+            None,
+        )
+        .unwrap_err();
         assert!(err.contains("No chunk found"));
     }
 }

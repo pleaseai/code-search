@@ -15,6 +15,7 @@ mod grammars;
 mod graph_tools;
 mod models;
 mod repo;
+pub mod shaped_output;
 mod tools;
 
 pub use cache::{DiskLoadOrBuild, IndexCache, LoadOrBuild};

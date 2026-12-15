@@ -19,6 +19,7 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use csp::indexing::index::{CspIndex, LoadOptions};
+use csp::shape::ShapeOptions;
 use csp::stats::{default_stats_file, format_savings_report, now_secs};
 use csp::types::ContentType;
 use csp::utils::{is_git_url, resolve_snippet_lines};
@@ -288,8 +289,9 @@ fn dispatch_with_stats(command: Command, stats_file: &Path) -> u8 {
                             &idx,
                             &query,
                             top_k.unwrap_or(5),
+                            &ShapeOptions::default(),
                             resolve_snippet_lines(max_snippet_lines),
-                            Some(stats_file),
+                            Some(stats_file)
                         )
                     );
                     EXIT_SUCCESS
@@ -330,6 +332,7 @@ fn dispatch_with_stats(command: Command, stats_file: &Path) -> u8 {
                 &file,
                 &line,
                 top_k.unwrap_or(5),
+                &ShapeOptions::default(),
                 resolve_snippet_lines(max_snippet_lines),
                 Some(stats_file),
             ) {
