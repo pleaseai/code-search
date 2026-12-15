@@ -84,7 +84,7 @@ ADR-0010 is not contradicted; ADR-0011 records the public graph-query surface.
 - [x] T006 Route agents to the graph tools in the csp-search templates (file: crates/csp/src/bin/csp/agents/skill.md) [FR-10, AC-013]
   Validation: the skill and all agent templates and their plugin copies describe when to use def, neighbors and impact. The drift guards in `init.rs` and `init_skill.rs` pass (AC-013).
   Method: `cargo test -p code-search-please --bin csp init`
-- [ ] T007 Document the graph tools (file: README.md) (depends on T005) [FR-11]
+- [x] T007 Document the graph tools (file: README.md) (depends on T005) [FR-11]
   Validation: README EN/KO, docs-site MCP/CLI/library pages, plugin metadata, semble.md (a new intentional-adaptation item) and ADR-0011 describe the three queries. The two READMEs stay in sync.
   Method: `bun run lint` and `mise run docs:build`
 - [ ] T008 Final gate (file: benchmarks/results/csp-default.json) (depends on T007) [NFR-1, NFR-3]
@@ -128,6 +128,8 @@ ADR-0010 is not contradicted; ADR-0011 records the public graph-query surface.
   Evidence: `cargo test -p code-search-please mcp_server` -> 14 passed (2 new: tool list + descriptions, real-Python merged two-repo calls); `mcp::tools` -> 7 passed; `graph_tools` -> 5 passed (handlers, target validation, merged repo labels); full `cargo test --workspace` green (567 lib, 88 cli), clippy -D warnings clean; csp index + search verify ran. Files: new mcp/graph_tools.rs (+ graph_tools/graph_tools_tests.rs), mcp.rs, utils.rs (render_graph), bin/csp/mcp_server.rs (+ tests).
 - [x] (2026-12-15 KST) T005 Add the csp def, neighbors and impact subcommands
   Evidence: `cargo test -p code-search-please --bin csp` -> 93 passed (6 new in graph::graph_tests: clap parse + conflicts/requires, CLI answer == MCP tool text for def/neighbors/impact, depth 0/11/-1 range error, exit codes); full workspace green (567 lib, 93 bin), clippy -D warnings clean. Scratch-repo /verify: `csp def leaf <repo>` -> leaf.py:1 definition; `csp neighbors --name leaf` -> callers put (leaf.py) and mid (mid.py); `--file leaf.py --line 7` -> group put; `--line 4` -> groups [] + file.imported_by [mid.py] + "No symbol covers leaf.py:4."; `csp impact --name leaf` -> put d1, mid d1, test_mid d2 test=true; `--depth 0` -> stderr "depth must be between 1 and 10, got 0", exit 1; `csp neighbors <repo>` -> clap error exit 2; `csp search x --index <missing>` -> "Index not found: ..." exit 1; index crates/csp/src + search returned results.
+- [x] (2026-12-15 KST) T007 Document the graph tools
+  Evidence: `bun run lint` -> eslint exit 0, no findings; in docs/ `bun run typecheck && bun run build && bun run check` -> 0 errors, 13 pages built, nimbus-docs check all ok. README.md and README.ko.md both 812 lines with 84 code fences. Ran in a worktree based on main; cherry-picked onto the track branch (e1663ba). Also updated `.claude-plugin/marketplace.json` (names the MCP tools) and the README/agents-md snippets that mirror the csp-search skill.
 
 ## Decision Log
 
