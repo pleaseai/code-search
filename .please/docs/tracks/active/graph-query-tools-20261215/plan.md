@@ -120,6 +120,8 @@ ADR-0010 is not contradicted; ADR-0011 records the public graph-query surface.
   Evidence: `cargo test -p code-search-please graph::resolve` -> 20 passed (5 new in query_index_tests); full `cargo test --workspace` green (537 lib, 86 cli), clippy -D warnings clean. No serde struct or graph.json change. Files: new resolve/query_index.rs (QueryIndex + accessors, keeps resolve.rs < 500 LOC) and resolve/query_index_tests.rs; tests.rs helpers made pub(super) for reuse.
 - [x] (2026-12-15 KST) T006 Route agents to the graph tools in the csp-search templates
   Evidence: `cargo test -p code-search-please --bin csp init` -> 30 passed, 0 failed (drift guards included); `cargo fmt --all --check` ok; `bun run lint` exit 0. Ran in a worktree, cherry-picked onto the track branch.
+- [x] (2026-12-15 KST) T002 Answer def and neighbors from CspIndex
+  Evidence: `cargo test -p code-search-please graph_query` -> 14 passed (12 new in graph::query::graph_query_tests); full `cargo test --workspace` green (549 lib, 86 cli), clippy -D warnings clean; `csp index crates/csp/src` + `csp search "load_or_build_index cache" --top-k 3` returned 3 results. Files: new graph/query.rs + query/graph_query_tests.rs, graph/mod.rs re-exports, CspIndex::definitions/neighbors in indexing/index.rs.
 
 ## Decision Log
 
