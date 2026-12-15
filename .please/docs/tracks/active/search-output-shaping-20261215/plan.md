@@ -53,7 +53,7 @@ Rejected: inferring signals by diffing scores (ties and inserted non-candidates)
 - [x] T002 Merge same-file spans (file: crates/csp/src/shape/merge.rs) (depends on T001) [FR-2, AC-004, AC-005, AC-006]
   Validation: hits 30 lines apart within 80 lines merge into one span covering both (AC-004); spans over 80 lines or gaps over 40 stay separate (AC-005, AC-006); merged content holds every member's lines, with a shared boundary line once, minified identical-range chunks kept, and blank gap lines; merged results sit at their best member's rank; merging works on a merged (`label/path`) index and keeps CRLF and bare-`\r` lines intact.
   Method: `cargo test -p code-search-please shape::merge`
-- [ ] T003 Apply the snippet budget and the shaped entry points (file: crates/csp/src/shape/budget.rs) (depends on T001) [FR-3, FR-4, FR-5, NFR-3, AC-007, AC-008, AC-009, AC-010, AC-015, AC-016]
+- [x] T003 Apply the snippet budget and the shaped entry points (file: crates/csp/src/shape/budget.rs) (depends on T001) [FR-3, FR-4, FR-5, NFR-3, AC-007, AC-008, AC-009, AC-010, AC-015, AC-016]
   Validation: AC-007, AC-008, AC-015 and AC-016 hold. With merge and budget both on, the budget is spent on merged spans (AC-009). `find_related` with signals returns `[]` per result (AC-010). An all-off shape returns results equal to `search`. Savings stats count location-only results as 0.
   Method: `cargo test -p code-search-please shape:: stats::`
 - [ ] T004 Route CLI and MCP through one shared output function (file: crates/csp/src/mcp/shaped_output.rs) (depends on T002, T003) [FR-6, NFR-2, AC-011, AC-012]
@@ -106,6 +106,8 @@ Rejected: inferring signals by diffing scores (ties and inserted non-candidates)
   Evidence: `cargo test -p code-search-please --lib ranking:: ` -> 51 passed, `--lib search::` -> 24 passed (incl. 7 signal tests), `golden` -> 5 lib (MCP) + 5 bin (CLI) passed, `cargo test --workspace` green (582 lib, 98 bin); verify: built csp, index + search --index + auto-cache twice (HOME isolated) + missing-index (`Index not found`, exit 1) all as expected
 - [x] (2026-12-15 KST) T002 Merge same-file spans
   Evidence: `cargo test -p code-search-please --lib shape::merge` -> 14 passed; `cargo test --workspace` -> 596 lib, 98 bin, 28 bench, 3 node passed; clippy -D warnings clean; verify (index, search --index, auto-cache x2, missing index exit 1) as expected
+- [x] (2026-12-15 KST) T003 Apply the snippet budget and the shaped entry points
+  Evidence: `cargo test -p code-search-please --lib -- shape:: stats::` -> 47 passed; `cargo test --workspace` -> 613 lib, 98 bin, 28 bench, 3 node passed (T001 goldens unchanged); clippy -D warnings clean; verify (index, search --index, auto-cache x2, missing index exit 1) as expected
 
 ## Decision Log
 
@@ -118,6 +120,9 @@ Rejected: inferring signals by diffing scores (ties and inserted non-candidates)
   Date/Author: 2026-12-15 / luna-implementer
 - Decision: rules for a line already filled by another chunk: contained text is skipped, a more complete copy replaces, a partial line (no `\n`) is appended to, otherwise first writer wins; gap lines are `\n` (or `\r\n` after a `\r\n` line)
   Rationale: covers shared boundary lines, AST chunks that lose first-line indentation, and several chunks on one minified line, without reading disk.
+  Date/Author: 2026-12-15 / luna-implementer
+- Decision: savings stats needed no new signature; `save_search_stats` counts a `shape.location_only` result as 0 snippet chars
+  Rationale: default results have `location_only = false`, so default callers record the same numbers; a merged result's content is already the merged chunk content.
   Date/Author: 2026-12-15 / luna-implementer
 
 ## Surprises & Discoveries
