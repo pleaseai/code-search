@@ -6,6 +6,7 @@
 
 mod clear;
 mod file_types;
+mod graph;
 mod init;
 mod init_pointer;
 mod init_skill;
@@ -95,6 +96,74 @@ enum Command {
         /// body, 0 = no code.
         #[arg(long = "max-snippet-lines", value_name = "N")]
         max_snippet_lines: Option<i64>,
+        #[arg(long, value_enum, num_args = 1..)]
+        content: Vec<ContentFilter>,
+        #[arg(long)]
+        index: Option<String>,
+        #[arg(long = "ref")]
+        git_ref: Option<String>,
+    },
+    /// Show where a symbol name is defined.
+    Def {
+        /// Exact, case-sensitive symbol name.
+        name: String,
+        /// Local paths or git URLs to search together (default: current
+        /// directory).
+        paths: Vec<String>,
+        #[arg(long, value_enum, num_args = 1..)]
+        content: Vec<ContentFilter>,
+        #[arg(long)]
+        index: Option<String>,
+        #[arg(long = "ref")]
+        git_ref: Option<String>,
+    },
+    /// Show the direct callers, callees, tests and imports of a symbol.
+    Neighbors {
+        /// Exact symbol name (or use --file with --line).
+        #[arg(long, conflicts_with_all = ["file", "line"], required_unless_present = "file")]
+        name: Option<String>,
+        /// File path as shown in search results; needs --line.
+        #[arg(long, requires = "line")]
+        file: Option<String>,
+        /// Line inside the symbol; needs --file.
+        #[arg(long, requires = "file", allow_hyphen_values = true)]
+        line: Option<i64>,
+        /// Local paths or git URLs to search together (default: current
+        /// directory).
+        paths: Vec<String>,
+        /// Maximum entries per list (default 50).
+        #[arg(long)]
+        limit: Option<usize>,
+        #[arg(long, value_enum, num_args = 1..)]
+        content: Vec<ContentFilter>,
+        #[arg(long)]
+        index: Option<String>,
+        #[arg(long = "ref")]
+        git_ref: Option<String>,
+    },
+    /// Show what may break when a symbol changes: its transitive callers.
+    Impact {
+        /// Exact symbol name (or use --file with --line).
+        #[arg(long, conflicts_with_all = ["file", "line"], required_unless_present = "file")]
+        name: Option<String>,
+        /// File path as shown in search results; needs --line.
+        #[arg(long, requires = "line")]
+        file: Option<String>,
+        /// Line inside the symbol; needs --file.
+        #[arg(long, requires = "file", allow_hyphen_values = true)]
+        line: Option<i64>,
+        /// Local paths or git URLs to search together (default: current
+        /// directory).
+        paths: Vec<String>,
+        /// Call hops to follow, 1 to 10 (default 3).
+        #[arg(long, allow_hyphen_values = true)]
+        depth: Option<i64>,
+        /// Follow only edges at least this confident, 0 to 1 (default 0.8).
+        #[arg(long = "min-confidence", allow_hyphen_values = true)]
+        min_confidence: Option<f64>,
+        /// Maximum callers listed per definition (default 50).
+        #[arg(long)]
+        limit: Option<usize>,
         #[arg(long, value_enum, num_args = 1..)]
         content: Vec<ContentFilter>,
         #[arg(long)]
@@ -293,6 +362,73 @@ fn dispatch_with_stats(command: Command, stats_file: &Path) -> u8 {
                 }
             }
         }
+        Command::Def {
+            name,
+            paths,
+            content,
+            index,
+            git_ref,
+        } => graph::run(
+            graph::Source {
+                index: index.as_deref(),
+                paths: &paths,
+                content: resolve_content(&content),
+                git_ref,
+            },
+            &graph::Query::Def { name },
+        ),
+        Command::Neighbors {
+            name,
+            file,
+            line,
+            paths,
+            limit,
+            content,
+            index,
+            git_ref,
+        } => graph::run(
+            graph::Source {
+                index: index.as_deref(),
+                paths: &paths,
+                content: resolve_content(&content),
+                git_ref,
+            },
+            &graph::Query::Neighbors {
+                name,
+                file,
+                line,
+                limit,
+            },
+        ),
+        Command::Impact {
+            name,
+            file,
+            line,
+            paths,
+            depth,
+            min_confidence,
+            limit,
+            content,
+            index,
+            git_ref,
+        } => graph::run(
+            graph::Source {
+                index: index.as_deref(),
+                paths: &paths,
+                content: resolve_content(&content),
+                git_ref,
+            },
+            &graph::Query::Impact {
+                name,
+                file,
+                line,
+                options: csp::graph::ImpactOptions {
+                    depth,
+                    min_confidence,
+                    limit,
+                },
+            },
+        ),
         Command::FindRelated {
             file,
             line,

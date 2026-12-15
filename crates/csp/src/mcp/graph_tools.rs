@@ -3,6 +3,7 @@
 //! message for a bad request or a failed build. They record no savings stats.
 
 use crate::graph::{ImpactOptions, SymbolTarget};
+use crate::indexing::index::CspIndex;
 use crate::types::ContentType;
 use crate::utils::render_graph;
 
@@ -27,6 +28,31 @@ pub fn graph_target(
     }
 }
 
+/// The text of a `def` answer. Shared by the MCP tool and the CLI, so both
+/// print the same bytes.
+pub fn def_output(index: &CspIndex, name: &str) -> String {
+    render_graph(&index.definitions(name))
+}
+
+/// The text of a `neighbors` answer, or the error message (`limit` 0).
+pub fn neighbors_output(
+    index: &CspIndex,
+    target: &SymbolTarget,
+    limit: Option<usize>,
+) -> Result<String, String> {
+    index.neighbors(target, limit).map(|r| render_graph(&r))
+}
+
+/// The text of an `impact` answer, or the error message (an option out of
+/// range).
+pub fn impact_output(
+    index: &CspIndex,
+    target: &SymbolTarget,
+    options: &ImpactOptions,
+) -> Result<String, String> {
+    index.impact(target, options).map(|r| render_graph(&r))
+}
+
 /// `def` tool handler: where `name` is defined.
 pub fn def_tool<S: LoadOrBuild>(
     cache: &mut IndexCache<S>,
@@ -37,7 +63,7 @@ pub fn def_tool<S: LoadOrBuild>(
     content: &[ContentType],
 ) -> String {
     match get_repo_index(repo, default_source, default_ref, content, cache) {
-        Ok(index) => render_graph(&index.definitions(name)),
+        Ok(index) => def_output(&index, name),
         Err(e) => e,
     }
 }
@@ -59,12 +85,8 @@ pub fn neighbors_tool<S: LoadOrBuild>(
         Ok(target) => target,
         Err(e) => return e,
     };
-    let index = match get_repo_index(repo, default_source, default_ref, content, cache) {
-        Ok(index) => index,
-        Err(e) => return e,
-    };
-    match index.neighbors(&target, limit) {
-        Ok(result) => render_graph(&result),
+    match get_repo_index(repo, default_source, default_ref, content, cache) {
+        Ok(index) => neighbors_output(&index, &target, limit).unwrap_or_else(|e| e),
         Err(e) => e,
     }
 }
@@ -86,12 +108,8 @@ pub fn impact_tool<S: LoadOrBuild>(
         Ok(target) => target,
         Err(e) => return e,
     };
-    let index = match get_repo_index(repo, default_source, default_ref, content, cache) {
-        Ok(index) => index,
-        Err(e) => return e,
-    };
-    match index.impact(&target, options) {
-        Ok(result) => render_graph(&result),
+    match get_repo_index(repo, default_source, default_ref, content, cache) {
+        Ok(index) => impact_output(&index, &target, options).unwrap_or_else(|e| e),
         Err(e) => e,
     }
 }

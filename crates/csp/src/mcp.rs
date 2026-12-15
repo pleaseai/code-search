@@ -19,7 +19,10 @@ mod tools;
 
 pub use cache::{DiskLoadOrBuild, IndexCache, LoadOrBuild};
 pub use content::{normalize_content, resolve_content_selection, ContentSelection};
-pub use graph_tools::{def_tool, graph_target, impact_tool, neighbors_tool};
+pub use graph_tools::{
+    def_output, def_tool, graph_target, impact_output, impact_tool, neighbors_output,
+    neighbors_tool,
+};
 pub use models::ModelSignature;
 pub use repo::{get_index, get_repo_index, RepoSelection};
 pub use tools::{find_related_tool, search_tool};
