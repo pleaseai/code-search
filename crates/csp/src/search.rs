@@ -4,9 +4,7 @@
 //! rerank. The rerank stage mirrors the upstream `search.search` order:
 //! multi-chunk file boost (`boost_multi_chunk_files`), then query-type boost
 //! (`apply_query_boost`), then top-k with path penalties + file saturation
-//! (`rerank_top_k`, with `penalise_paths = alpha_weight < 1.0`). With a call
-//! graph in [`SearchOptions::graph`], csp's graph signals (#132,
-//! [`crate::ranking::graph`]) run between the query-type boost and the top-k.
+//! (`rerank_top_k`, with `penalise_paths = alpha_weight < 1.0`).
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -14,7 +12,6 @@ use std::sync::Arc;
 use crate::graph::{CallGraph, CoveringTest};
 use crate::indexing::sparse::selector_to_mask;
 use crate::ranking::boosting::{apply_query_boost, boost_multi_chunk_files};
-use crate::ranking::graph::{expand_seeds, GraphRanking};
 use crate::ranking::penalties::rerank_top_k;
 use crate::ranking::weighting::resolve_alpha;
 use crate::ranking::Scores;
@@ -178,12 +175,8 @@ pub struct SearchOptions {
     /// Apply code-tuned reranking. `None` defaults to `true`.
     pub rerank: Option<bool>,
     /// The index's resolved call graph; `None` leaves results without
-    /// covering tests and the ranking without graph signals (csp addition,
-    /// #132).
+    /// covering tests (csp addition, #132).
     pub graph: Option<Arc<CallGraph>>,
-    /// The graph signals to run when `graph` is set; the default is what
-    /// `CspIndex::search` ships.
-    pub graph_ranking: GraphRanking,
 }
 
 /// Hybrid search: alpha-weighted combination of RRF-normalised semantic and
@@ -248,12 +241,7 @@ pub fn search(
 
     let ranked: Vec<(usize, f64)> = if rerank {
         boost_multi_chunk_files(&mut combined, chunks);
-        let mut boosted = apply_query_boost(&combined, query, chunks);
-        if let (Some(graph), Some(params)) =
-            (options.graph.as_deref(), &options.graph_ranking.expansion)
-        {
-            expand_seeds(&mut boosted, graph, query, chunks, params);
-        }
+        let boosted = apply_query_boost(&combined, query, chunks);
         // Path penalties apply only when the sparse leg contributes (alpha_weight < 1.0).
         rerank_top_k(&boosted, chunks, top_k, alpha_weight < 1.0)
     } else {

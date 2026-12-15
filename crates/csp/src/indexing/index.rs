@@ -314,7 +314,6 @@ impl CspIndex {
                 selector,
                 rerank: None,
                 graph: Some(Arc::clone(&self.call_graph)),
-                ..Default::default()
             },
         )
     }

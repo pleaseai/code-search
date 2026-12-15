@@ -8,7 +8,6 @@
 use indexmap::IndexMap;
 
 pub mod boosting;
-pub mod graph;
 pub mod penalties;
 pub mod weighting;
 
