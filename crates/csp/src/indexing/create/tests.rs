@@ -184,6 +184,7 @@ fn into_previous(result: CreateIndexResult) -> PreviousIndex {
         result.semantic_index.vectors,
         result.files,
         result.sparse_index,
+        result.graph,
     )
     .unwrap()
 }
@@ -299,6 +300,51 @@ fn incremental_reindex_reuses_updates_and_prunes() {
 }
 
 #[test]
+fn incremental_reindex_carries_graph_facts_only_for_reused_files() {
+    use crate::graph::{CallSite, FileGraph};
+    let dir = tempdir().unwrap();
+    let root = dir.path().to_path_buf();
+    write_files(
+        &root,
+        &[
+            ("a.ts", "function stable_anchor() { return 1 }\n"),
+            ("b.ts", "function changed_value() { return 2 }\n"),
+            ("c.ts", "function unique_gone() { return 3 }\n"),
+        ],
+    );
+    let model = make_stub_model(4);
+    let before = create_index_from_path(&root, &opts(&model, Some(root.clone())), None).unwrap();
+
+    // Sentinel facts: only a reused (unchanged) file may carry its previous
+    // facts forward; a changed file gets fresh facts, a deleted one none.
+    let sentinel = |name: &str| FileGraph {
+        calls: vec![CallSite {
+            name: name.into(),
+            line: 1,
+            caller: None,
+        }],
+        ..FileGraph::default()
+    };
+    let mut previous = into_previous(before);
+    for path in ["a.ts", "b.ts", "c.ts"] {
+        previous.graph.insert(path.into(), sentinel(path));
+    }
+
+    write_files(
+        &root,
+        &[("b.ts", "function changed_value() { return 999 }\n")],
+    );
+    std::fs::remove_file(root.join("c.ts")).unwrap();
+    let after =
+        create_index_from_path(&root, &opts(&model, Some(root.clone())), Some(previous)).unwrap();
+
+    assert_eq!(after.graph.get("a.ts"), Some(&sentinel("a.ts")));
+    assert_ne!(after.graph.get("b.ts"), Some(&sentinel("b.ts")));
+    assert!(!after.graph.contains_key("c.ts"));
+    into_previous(after);
+}
+
+#[test]
 fn zero_chunk_file_does_not_break_manifest_tiling() {
     let dir = tempdir().unwrap();
     let root = dir.path().to_path_buf();
@@ -405,6 +451,7 @@ fn assert_same_index(serial: &CreateIndexResult, parallel: &CreateIndexResult) {
         parallel.semantic_index.vectors
     );
     assert_eq!(serial.files, parallel.files);
+    assert_eq!(serial.graph, parallel.graph);
     assert_eq!(
         serial.sparse_index.doc_order(),
         parallel.sparse_index.doc_order()
@@ -457,6 +504,7 @@ fn parallel_incremental_rebuild_matches_serial() {
             seed.semantic_index.vectors.clone(),
             seed.files.clone(),
             seed.sparse_index.clone(),
+            seed.graph.clone(),
         )
         .unwrap()
     };
@@ -492,3 +540,92 @@ fn parse_index_workers_accepts_only_positive_integers() {
 }
 
 mod retriever;
+
+/// Resolved edges as (caller path, caller name, callee path, callee name,
+/// confidence), so builds whose file ids differ still compare by meaning.
+fn named_edges(result: &CreateIndexResult) -> Vec<(String, String, String, String, String)> {
+    let graph = crate::graph::resolve(&result.graph, &result.chunks, false);
+    let name = |id: Option<crate::graph::SymbolId>| {
+        id.and_then(|id| graph.symbol(id))
+            .map_or(String::new(), |s| s.name.clone())
+    };
+    let mut edges: Vec<_> = graph
+        .edges()
+        .iter()
+        .map(|edge| {
+            (
+                graph.files[edge.caller_file as usize].clone(),
+                name(edge.caller_symbol()),
+                graph.files[edge.callee.file as usize].clone(),
+                name(Some(edge.callee)),
+                format!("{:.6}", edge.confidence),
+            )
+        })
+        .collect();
+    edges.sort();
+    edges
+}
+
+/// AC-006 (#132): an incremental rebuild after an edit, a delete and a rename
+/// holds the same graph facts and edges as a full rebuild, including edges
+/// from an unchanged file whose call targets moved, appeared or disappeared.
+#[test]
+#[ignore = "downloads a tree-sitter grammar from GitHub releases"]
+fn incremental_graph_matches_a_full_rebuild() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().to_path_buf();
+    write_files(
+        &root,
+        &[
+            (
+                "main.py",
+                "def main():\n    helper()\n    vanishing()\n    newcomer()\n    renamed_target()\n",
+            ),
+            ("b.py", "def helper():\n    return 1\n\ndef stays():\n    return 2\n"),
+            ("v.py", "def vanishing():\n    return 3\n"),
+            ("r.py", "def renamed_target():\n    return 4\n"),
+            ("tests/test_main.py", "def test_main():\n    main()\n"),
+        ],
+    );
+    let model = make_stub_model(4);
+    let before = create_index_from_path(&root, &opts(&model, Some(root.clone())), None).unwrap();
+    assert!(named_edges(&before)
+        .iter()
+        .any(|e| e.2 == "v.py" && e.3 == "vanishing"));
+
+    // Edit: helper moves from b.py to c.py. Delete: v.py. Rename: r.py → r2.py.
+    // Appear: newcomer gains a definition. main.py itself is unchanged.
+    write_files(&root, &[("b.py", "def stays():\n    return 2\n")]);
+    write_files(&root, &[("c.py", "def helper():\n    return 1\n")]);
+    std::fs::remove_file(root.join("v.py")).unwrap();
+    std::fs::rename(root.join("r.py"), root.join("r2.py")).unwrap();
+    write_files(&root, &[("n.py", "def newcomer():\n    return 5\n")]);
+
+    let incremental = create_index_from_path(
+        &root,
+        &opts(&model, Some(root.clone())),
+        Some(into_previous(before)),
+    )
+    .unwrap();
+    let full = create_index_from_path(&root, &opts(&model, Some(root.clone())), None).unwrap();
+
+    assert_eq!(incremental.graph, full.graph);
+    let edges = named_edges(&incremental);
+    assert_eq!(edges, named_edges(&full));
+    let callees: Vec<(&str, &str)> = edges
+        .iter()
+        .filter(|e| e.0 == "main.py")
+        .map(|e| (e.2.as_str(), e.3.as_str()))
+        .collect();
+    assert_eq!(
+        callees,
+        [
+            ("c.py", "helper"),
+            ("n.py", "newcomer"),
+            ("r2.py", "renamed_target")
+        ]
+    );
+    assert!(edges
+        .iter()
+        .any(|e| e.0 == "tests/test_main.py" && e.3 == "main"));
+}

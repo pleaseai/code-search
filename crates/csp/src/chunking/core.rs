@@ -19,6 +19,10 @@ use tree_sitter::{
     CaptureQuantifier, Language, Parser, Query, QueryCursor, StreamingIterator, Tree,
 };
 
+use super::graph::{
+    compile_graph_source, extract_graph, graph_query_source, GraphQuery, SymbolSpan,
+};
+use crate::graph::FileGraph;
 use crate::types::Definition;
 
 pub const RECURSION_DEPTH: usize = 500;
@@ -43,6 +47,9 @@ struct Grammar {
     /// not compile, or it marks no definition kind csp uses: then chunks of
     /// this language carry no extracted definitions (keyword-pattern fallback).
     tags: Option<Arc<TagsQuery>>,
+    /// The grammar's call-graph query (#132), or `None` when it has no call
+    /// or import captures: then its files record symbols but no calls.
+    graph: Option<Arc<GraphQuery>>,
 }
 
 /// The `@definition.<kind>` kinds that count as definitions (#131): types,
@@ -131,10 +138,12 @@ fn grammar_for(language: &str) -> Option<Grammar> {
         .or_default()
         .clone();
     let tags = compile_tags(language, &lock_key, &resolved).map(Arc::new);
+    let graph = compile_graph(language, &lock_key, &resolved).map(Arc::new);
     let grammar = Grammar {
         language: resolved,
         parse_lock,
         tags,
+        graph,
     };
     Some(
         lock(&GRAMMARS)
@@ -185,7 +194,7 @@ fn resolve_language(language: &str) -> Option<Language> {
 /// name, `grammar_name`, for an alias): the pack's bundled `tags.scm`, or for
 /// TypeScript and TSX the JavaScript query plus [`TYPESCRIPT_TAGS`], as
 /// tree-sitter-typescript composes them.
-fn tags_query_source(language: &str, grammar_name: &str) -> Option<Cow<'static, str>> {
+pub(super) fn tags_query_source(language: &str, grammar_name: &str) -> Option<Cow<'static, str>> {
     let names = [language, grammar_name];
     let base: Cow<'static, str> = if names.iter().any(|n| matches!(*n, "typescript" | "tsx")) {
         let javascript = tree_sitter_language_pack::get_tags_query("javascript")?;
@@ -211,17 +220,45 @@ fn compile_tags(language: &str, grammar_name: &str, grammar: &Language) -> Optio
     compile_tags_source(language, &source, grammar)
 }
 
+/// Print `message` to stderr the first time `key` is seen in this process.
+pub(super) fn warn_once(key: &str, message: &str) {
+    if lock(&WARNED_LANGUAGES).insert(key.to_string()) {
+        eprintln!("{message}");
+    }
+}
+
+/// Compile the call-graph query for `language` (#132): the bundled tags query
+/// (before csp's definition supplements) plus csp's graph supplement.
+fn compile_graph(language: &str, grammar_name: &str, grammar: &Language) -> Option<GraphQuery> {
+    let bundled = if [language, grammar_name]
+        .iter()
+        .any(|n| matches!(*n, "typescript" | "tsx"))
+    {
+        tree_sitter_language_pack::get_tags_query("javascript")
+    } else {
+        tree_sitter_language_pack::get_tags_query(language)
+            .or_else(|| tree_sitter_language_pack::get_tags_query(grammar_name))
+    };
+    let source = graph_query_source(language, grammar_name, bundled)?;
+    compile_graph_source(language, &source, grammar)
+}
+
 /// [`compile_tags`] for an explicit query `source`.
-fn compile_tags_source(language: &str, source: &str, grammar: &Language) -> Option<TagsQuery> {
+pub(super) fn compile_tags_source(
+    language: &str,
+    source: &str,
+    grammar: &Language,
+) -> Option<TagsQuery> {
     let mut query = match Query::new(grammar, source) {
         Ok(query) => query,
         Err(err) => {
-            if lock(&WARNED_LANGUAGES).insert(format!("tags:{language}")) {
-                eprintln!(
+            warn_once(
+                &format!("tags:{language}"),
+                &format!(
                     "csp: could not compile the tags query for '{language}': {err}. \
                      Definition boosts fall back to keyword matching for this language."
-                );
-            }
+                ),
+            );
             return None;
         }
     };
@@ -259,13 +296,26 @@ fn compile_tags_source(language: &str, source: &str, grammar: &Language) -> Opti
 /// Each byte-offset boundary's definitions: every match of `tags` whose
 /// `@name` starts inside the boundary, once per name node, ordered by line
 /// then name.
+#[cfg(test)]
 fn extract_definitions(
     tags: &TagsQuery,
     tree: &Tree,
     text: &str,
     byte_boundaries: &[ChunkBoundary],
 ) -> Vec<Vec<Definition>> {
+    extract_symbols(tags, tree, text, byte_boundaries).0
+}
+
+/// [`extract_definitions`], also returning each extracted definition with the
+/// range of its whole definition node, for the call graph (#132).
+pub(super) fn extract_symbols(
+    tags: &TagsQuery,
+    tree: &Tree,
+    text: &str,
+    byte_boundaries: &[ChunkBoundary],
+) -> (Vec<Vec<Definition>>, Vec<SymbolSpan>) {
     let mut per_chunk: Vec<Vec<Definition>> = vec![Vec::new(); byte_boundaries.len()];
+    let mut spans: Vec<SymbolSpan> = Vec::new();
     let mut seen: HashSet<usize> = HashSet::new();
     let mut cursor = QueryCursor::new();
     let mut matches = cursor.matches(&tags.query, tree.root_node(), text.as_bytes());
@@ -276,10 +326,10 @@ fn extract_definitions(
             if capture.index == tags.name {
                 name = Some(capture.node);
             } else if let Some(Some(k)) = tags.kinds.get(capture.index as usize) {
-                kind = Some(*k);
+                kind = Some((*k, capture.node));
             }
         }
-        let (Some(kind), Some(node)) = (kind, name) else {
+        let (Some((kind, def_node)), Some(node)) = (kind, name) else {
             continue;
         };
         let start = node.start_byte();
@@ -295,6 +345,7 @@ fn extract_definitions(
         let Ok(name) = node.utf8_text(text.as_bytes()) else {
             continue;
         };
+        spans.push(SymbolSpan::new(name.to_string(), kind, node, def_node));
         per_chunk[slot].push(Definition {
             name: name.to_string(),
             kind: kind.to_string(),
@@ -304,7 +355,7 @@ fn extract_definitions(
     for definitions in &mut per_chunk {
         definitions.sort_by(|a, b| a.line.cmp(&b.line).then_with(|| a.name.cmp(&b.name)));
     }
-    per_chunk
+    (per_chunk, spans)
 }
 
 /// A half-open `[start, end)` boundary in character offsets.
@@ -564,6 +615,10 @@ pub struct AstChunks {
     /// One list per boundary, or `None` when the language has no usable tags
     /// query (the definitions were not extracted).
     pub definitions: Option<Vec<Vec<Definition>>>,
+    /// The file's call-graph facts (#132), extracted with the definitions;
+    /// `None` exactly when `definitions` is. [`FileGraph::test`] is left
+    /// `false`: only the caller knows the file's path.
+    pub graph: Option<FileGraph>,
 }
 
 /// [`try_chunk`], also extracting each chunk's definitions from the same parse
@@ -587,6 +642,7 @@ fn chunk_tree(
         return Ok(AstChunks {
             boundaries: Vec::new(),
             definitions: None,
+            graph: None,
         });
     }
     let grammar = grammar_for(language).ok_or(AstFailure::NoGrammar)?;
@@ -603,9 +659,20 @@ fn chunk_tree(
             .ok_or(AstFailure::Parse)?
     };
     let byte_boundaries = merge_node(&TsNode(tree.root_node()), desired_length);
-    let definitions = match (&grammar.tags, extract) {
-        (Some(tags), true) => Some(extract_definitions(tags, &tree, text, &byte_boundaries)),
-        _ => None,
+    let (definitions, graph) = match (&grammar.tags, extract) {
+        (Some(tags), true) => {
+            let (definitions, spans) = extract_symbols(tags, &tree, text, &byte_boundaries);
+            let (symbols, calls, imports) =
+                extract_graph(grammar.graph.as_deref(), &tree, text, spans);
+            let graph = FileGraph {
+                test: false,
+                symbols,
+                calls,
+                imports,
+            };
+            (Some(definitions), Some(graph))
+        }
+        _ => (None, None),
     };
     let boundaries = byte_boundaries
         .iter()
@@ -617,6 +684,7 @@ fn chunk_tree(
     Ok(AstChunks {
         boundaries,
         definitions,
+        graph,
     })
 }
 

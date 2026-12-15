@@ -66,12 +66,19 @@ static EXAMPLES_DIR_RE: LazyLock<Regex> =
 /// TypeScript declaration files.
 static TYPE_DEFS_RE: LazyLock<Regex> = LazyLock::new(|| compile(r"\.d\.ts$"));
 
+/// Whether `file_path` is a test file or lies in a test directory: the rule
+/// behind the strong test-path penalty, shared with the call graph (#132).
+pub fn is_test_path(file_path: &str) -> bool {
+    let normalised = file_path.replace('\\', "/");
+    TEST_FILE_RE.is_match(&normalised) || TEST_DIR_RE.is_match(&normalised)
+}
+
 /// Return a combined multiplicative penalty for all applicable path patterns.
 pub fn file_path_penalty(file_path: &str) -> f64 {
     let normalised = file_path.replace('\\', "/");
     let mut penalty = 1.0;
 
-    if TEST_FILE_RE.is_match(&normalised) || TEST_DIR_RE.is_match(&normalised) {
+    if is_test_path(file_path) {
         penalty *= STRONG_PENALTY;
     }
     // Match Python's `Path(file_path).name` (POSIX): only `/` is a separator,
@@ -215,6 +222,21 @@ mod tests {
     #[test]
     fn test_dir_and_test_file_share_one_strong_branch() {
         assert!((file_path_penalty("tests/test_foo.py") - STRONG_PENALTY).abs() < 1e-10);
+    }
+
+    #[test]
+    fn test_paths_match_the_strong_penalty_rule() {
+        for path in [
+            "tests/a.py",
+            "pkg/test_x.py",
+            "src\\__tests__\\a.js",
+            "a_test.go",
+        ] {
+            assert!(is_test_path(path), "{path}");
+        }
+        for path in ["src/a.py", "src/testing_utils.py", "contest/a.rs"] {
+            assert!(!is_test_path(path), "{path}");
+        }
     }
 
     #[test]

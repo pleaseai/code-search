@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 use rayon::prelude::*;
 
 use crate::chunking::source::chunk_source_detailed;
+use crate::graph::{FileGraph, FileGraphs};
 use crate::indexing::cache::sha256_hex;
 use crate::indexing::dense::{Model, SelectableBasicBackend};
 use crate::indexing::file_walker::walk_files;
@@ -108,6 +109,8 @@ pub struct CreateIndexResult {
     pub chunks: Vec<Chunk>,
     /// Per-file content hash + chunk range, for the next incremental reindex.
     pub files: FileManifest,
+    /// Per-file call-graph facts (#132), keyed like `files`.
+    pub graph: FileGraphs,
 }
 
 /// Replace a file's sparse postings: remove its old slots (if any), then add
@@ -135,6 +138,8 @@ struct FreshChunks {
     docs: Vec<LexicalDoc>,
     /// The grammar that could not be loaded, when the file fell back to lines.
     missing_grammar: Option<String>,
+    /// The file's call-graph facts, when its definitions were extracted.
+    graph: Option<FileGraph>,
 }
 
 /// Chunk a file and encode every chunk for the sparse retriever. Lossy UTF-8
@@ -157,6 +162,7 @@ fn chunk_and_encode(
         chunks: chunked.chunks,
         docs,
         missing_grammar: chunked.missing_grammar,
+        graph: chunked.graph,
     }
 }
 
@@ -249,6 +255,7 @@ type PreviousParts = (
     FileManifest,
     Vec<Option<Chunk>>,
     Vec<Option<Vec<f32>>>,
+    FileGraphs,
 );
 
 /// A previous index built by another retriever or Shimmer model is discarded
@@ -261,12 +268,14 @@ fn open_previous(previous: Option<PreviousIndex>, retriever: &Retriever) -> Prev
             prev.files,
             prev.chunks.into_iter().map(Some).collect(),
             prev.vectors.into_iter().map(Some).collect(),
+            prev.graph,
         ),
         None => (
             retriever.empty_index(),
             FileManifest::new(),
             Vec::new(),
             Vec::new(),
+            FileGraphs::new(),
         ),
     }
 }
@@ -320,8 +329,13 @@ fn create_index_with_grammars(
             &loaded
         }
     };
-    let (mut sparse_index, previous_files, mut previous_chunks, mut previous_vectors) =
-        open_previous(previous, retriever);
+    let (
+        mut sparse_index,
+        previous_files,
+        mut previous_chunks,
+        mut previous_vectors,
+        mut previous_graph,
+    ) = open_previous(previous, retriever);
     let rechunk = files_to_rechunk(&previous_files, grammar_available);
 
     let mut chunks: Vec<Chunk> = Vec::new();
@@ -332,6 +346,7 @@ fn create_index_with_grammars(
     let mut vectors: Vec<Option<Vec<f32>>> = Vec::new();
     let mut fresh_rows: Vec<usize> = Vec::new();
     let mut files = FileManifest::new();
+    let mut graph = FileGraphs::new();
     let mut skipped_large: Vec<String> = Vec::new();
 
     let workers = options.index_workers.or_else(get_index_workers);
@@ -398,11 +413,11 @@ fn create_index_with_grammars(
                 &mut previous_vectors,
             );
             let start = chunks.len();
-            let (file_chunks, missing_grammar) = match reused {
+            let (file_chunks, missing_grammar, file_graph) = match reused {
                 Some((file_chunks, file_vectors)) => {
                     vectors.extend(file_vectors.into_iter().map(Some));
                     let missing = previous_entry.and_then(|e| e.missing_grammar.clone());
-                    (file_chunks, missing)
+                    (file_chunks, missing, previous_graph.remove(&indexed_path))
                 }
                 None => {
                     let fresh = match payload {
@@ -419,9 +434,12 @@ fn create_index_with_grammars(
                     reindex_file(&mut sparse_index, &indexed_path, fresh.docs, previous_entry)?;
                     fresh_rows.extend(start..start + fresh.chunks.len());
                     vectors.extend(std::iter::repeat_n(None, fresh.chunks.len()));
-                    (fresh.chunks, fresh.missing_grammar)
+                    (fresh.chunks, fresh.missing_grammar, fresh.graph)
                 }
             };
+            if let Some(file_graph) = file_graph {
+                graph.insert(indexed_path.clone(), file_graph);
+            }
 
             let count = file_chunks.len();
             chunk_ids.extend((0..count).map(|slot| make_chunk_id(&indexed_path, slot)));
@@ -471,6 +489,7 @@ fn create_index_with_grammars(
         semantic_index,
         chunks,
         files,
+        graph,
     })
 }
 

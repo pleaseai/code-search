@@ -25,6 +25,7 @@ fn empty_index() -> CspIndex {
         root: None,
         content: vec![ContentType::Code],
         files: Default::default(),
+        graph: Default::default(),
     })
 }
 

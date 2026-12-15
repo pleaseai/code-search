@@ -42,6 +42,7 @@ fn previous_with_fallback(root: &Path, model: &Model) -> PreviousIndex {
         built.semantic_index.vectors,
         files,
         built.sparse_index,
+        built.graph,
     )
     .unwrap()
 }

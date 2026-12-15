@@ -8,6 +8,8 @@
 use super::core::{
     chunk_lines, is_supported_language, try_chunk_with_definitions, AstFailure, ChunkBoundary,
 };
+use crate::graph::FileGraph;
+use crate::ranking::penalties::is_test_path;
 use crate::types::{Chunk, Definition};
 
 /// The desired length of chunks in characters (semble `_DESIRED_CHUNK_LENGTH_CHARS`).
@@ -18,9 +20,11 @@ pub const DESIRED_CHUNK_LENGTH_CHARS: usize = 750;
 /// input can chunk differently**: the AST merge in `core.rs`, the line
 /// fallback, the line numbering below, the extension → language map in
 /// `indexing/files.rs`, or which definitions are extracted (the tags queries,
-/// `DEFINITION_KINDS`, the attribution to chunks). A bump makes every cached index rebuild in full
-/// (ADR-0005). `DESIRED_CHUNK_LENGTH_CHARS` is recorded separately.
-pub const CHUNKER_VERSION: u32 = 1;
+/// `DEFINITION_KINDS`, the attribution to chunks), or which call-graph facts
+/// are extracted (the graph queries in `chunking/graph.rs`). A bump makes every
+/// cached index rebuild in full (ADR-0005). `DESIRED_CHUNK_LENGTH_CHARS` is
+/// recorded separately. v2: call-graph facts (#132).
+pub const CHUNKER_VERSION: u32 = 2;
 
 /// The chunks of one file, plus why it was line-chunked when it had a grammar.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,6 +34,9 @@ pub struct SourceChunks {
     /// back to line chunking. `None` when the file was AST-chunked, has no
     /// pack language, or its grammar loaded but the parse failed.
     pub missing_grammar: Option<String>,
+    /// The file's call-graph facts (#132): `None` when its definitions were
+    /// not extracted (line-chunked, or no usable tags query).
+    pub graph: Option<FileGraph>,
 }
 
 /// Chunk pre-read source text.
@@ -47,11 +54,13 @@ pub fn chunk_source_detailed(
         return SourceChunks {
             chunks: Vec::new(),
             missing_grammar: None,
+            graph: None,
         };
     }
 
     let mut boundaries: Option<Vec<ChunkBoundary>> = None;
     let mut definitions = None;
+    let mut graph = None;
     let mut missing_grammar = None;
     if let Some(lang) = language {
         if is_supported_language(lang) {
@@ -59,6 +68,10 @@ pub fn chunk_source_detailed(
                 Ok(found) => {
                     boundaries = Some(found.boundaries);
                     definitions = found.definitions;
+                    graph = found.graph.map(|graph| FileGraph {
+                        test: is_test_path(file_path),
+                        ..graph
+                    });
                 }
                 Err(AstFailure::NoGrammar) => missing_grammar = Some(lang.to_string()),
                 Err(AstFailure::Parse) => {}
@@ -71,6 +84,7 @@ pub fn chunk_source_detailed(
     SourceChunks {
         chunks: to_chunks(source, file_path, language, boundaries, definitions),
         missing_grammar,
+        graph,
     }
 }
 
@@ -232,6 +246,28 @@ mod tests {
         assert_eq!(chunks[0].definitions, None);
         let chunks = chunk_source("hello\n", "foo.txt", None);
         assert_eq!(chunks[0].definitions, None);
+    }
+
+    #[test]
+    fn line_fallback_files_carry_no_graph() {
+        let detailed = chunk_source_detailed("a\nb\n", "foo.xyz", Some("not-a-real-language"));
+        assert_eq!(detailed.graph, None);
+        assert_eq!(
+            chunk_source_detailed("hello\n", "foo.txt", None).graph,
+            None
+        );
+    }
+
+    #[test]
+    #[ignore = "downloads a tree-sitter grammar from GitHub releases"]
+    fn graph_facts_carry_the_test_flag_of_their_path() {
+        let src = "def test_f():\n    f()\n";
+        let test = chunk_source_detailed(src, "tests/test_a.py", Some("python"));
+        let plain = chunk_source_detailed(src, "src/a.py", Some("python"));
+        assert!(test.graph.expect("extracted").test);
+        let plain = plain.graph.expect("extracted");
+        assert!(!plain.test);
+        assert_eq!(plain.calls.len(), 1);
     }
 
     #[test]

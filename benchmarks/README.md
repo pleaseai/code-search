@@ -29,9 +29,14 @@ the models stay in that cache. `sync --check` verifies the checkouts (pinned
 revision, no local edits) and both models without touching the network.
 
 `run` prints a per-repo table, then the overall, per-language and per-category
-NDCG@10. A full run writes `benchmarks/results/csp-<variant>.json`. Filtered
-runs (`--repo`, `--language`) only print unless you pass `--output`.
+NDCG@10 and recall@10. A full run writes `benchmarks/results/csp-<variant>.json`.
+Filtered runs (`--repo`, `--language`) only print unless you pass `--output`.
 `--verbose` prints each query's matched ranks and top-5 files.
+
+`--per-query <path>` writes a side file with one record per query (repo,
+language, category, query text, `ndcg10`, `recall10` and the matched ranks),
+ordered by repo name and then annotation order. The results file never carries
+per-query data, so it stays byte-reproducible.
 
 None of this runs in `cargo test --workspace`; the crate's unit tests cover the
 metric and the dataset parsing offline.
@@ -58,13 +63,32 @@ cargo run --release -p csp-bench -- compare \
 | `regex-defs` | The shipped ranking with extracted definitions dropped, so every chunk takes upstream's keyword pattern for the definition boosts: the ranking before #131, on the current build. |
 | `alpha=<x>` | Alpha fixed to any `x` in `[0, 1]`, reranking on. |
 
-`compare` prints overall, per-category and per-language deltas, and with
-`--fail-on-regression` exits non-zero when the candidate's overall NDCG@10 is
-lower than the base (compared unrounded). It refuses to compare reports that
+`compare` prints overall, per-category and per-language deltas of NDCG@10 and
+recall@10 (overall rounded and unrounded), plus the unrounded symbol-category
+NDCG@10. With `--fail-on-regression` it exits non-zero when the candidate's
+unrounded overall NDCG@10, unrounded overall recall@10 or unrounded
+symbol-category NDCG@10 is lower than the base. The comparison is exact, with
+no tolerance. When either report predates recall@10 (no recall fields), the
+recall check is skipped and `compare` prints a note saying so. It refuses to compare reports that
 cover different repos or query counts, different annotations, or a different
 model, so a filtered run cannot pass a full-corpus gate. The lexical retriever
 is recorded in each report (`retriever`) but does not block a comparison:
 comparing retrievers is what the gate is for.
+
+To see which queries moved, pass the two `--per-query` files:
+
+```bash
+cargo run --release -p csp-bench -- run --variant bm25 --per-query /tmp/base.json
+cargo run --release -p csp-bench -- run --per-query /tmp/cand.json
+cargo run --release -p csp-bench -- compare \
+  benchmarks/results/csp-bm25.json benchmarks/results/csp-default.json \
+  --base-queries /tmp/base.json --candidate-queries /tmp/cand.json
+```
+
+`--base-queries` and `--candidate-queries` go together. Queries are matched by
+(repo, query) and counted as up, down or unchanged in NDCG@10 and recall@10,
+overall, per category and per language. `compare` fails when the two files do
+not cover the same queries.
 
 To evaluate another retriever, implement the `Variant` trait in
 `src/variant.rs`. A variant builds its own index from the checkout and answers
@@ -77,14 +101,27 @@ same.
 and `minishlab/shimmer@5340bba` (#142), with definition boosts driven by
 extracted definitions (#131, ADR-0009):
 
-| Scope | NDCG@10 |
-|-------|--------:|
-| **Overall** | **0.8572** |
-| architecture | 0.8036 |
-| semantic | 0.8552 |
-| symbol | 0.9533 |
+| Scope | NDCG@10 | Recall@10 |
+|-------|--------:|----------:|
+| **Overall** | **0.8572** | **0.9657** |
+| architecture | 0.8036 | 0.9426 |
+| semantic | 0.8552 | 0.9698 |
+| symbol | 0.9533 | 0.9933 |
+
+Unrounded, the overall NDCG@10 is 0.857166, the overall recall@10 is 0.965691
+and the symbol NDCG@10 is 0.953265. Recall@10 is gold-file recall (see
+[Scoring](#scoring)); the results files recorded before it carry no recall
+fields, and re-recording added only those fields (no NDCG, token or chunk value
+changed).
 
 Two consecutive runs produce byte-identical results files.
+
+The call graph (#132, ADR-0010) leaves these files unchanged: it feeds only the
+`covering_test` result field, and the two graph ranking signals tried (a caller
+boost and seed expansion) were measured and not shipped. Building it takes
+about 1.06× the index time and grows the saved index 5.5% (537.4 vs 509.6 MiB).
+`run` prints each language's call-graph counts after the index cost, including
+the share of edges resolved ambiguously.
 
 `results/csp-regex-defs.json` (`--variant regex-defs`) is the pre-#131 ranking
 on the same build; apart from the variant name it is byte-identical to the
@@ -172,6 +209,13 @@ The port follows semble's code, file by file:
   annotated target, primary or secondary, counts as 1. A rank shared by several
   targets counts once, ranks beyond `k` are ignored, and the ideal DCG uses
   `min(k, n_relevant)` ones.
+- **Gold-file recall@10** (`src/metrics.rs`, csp-bench's own; upstream has no
+  recall metric). For one query, the gold files are the distinct target paths
+  over the primary and secondary targets, the same targets NDCG scores. A gold
+  file is found when any of the top 10 results' `chunk.file_path` matches it
+  with the target-matching path rule below, at file level: a target's line span
+  is ignored. The query's recall@10 is `found / distinct gold files`, and 0 for
+  a query with no gold file. It is aggregated exactly like NDCG@10.
 - **Target matching** (`src/data.rs` ← `data.py`). A result covers a target
   when either path is a `/`-suffix of the other, and, for span targets, the
   chunk's lines overlap the span.

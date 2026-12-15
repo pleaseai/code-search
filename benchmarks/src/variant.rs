@@ -12,9 +12,11 @@
 //! its own retriever implements [`Variant`] and registers in [`resolve`];
 //! nothing else in the harness changes.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use anyhow::{bail, Result};
+use csp::graph::LanguageGraphStats;
 use csp::indexing::index::{CspIndex, LoadOptions, QueryOptions};
 use csp::indexing::lexical::Retriever;
 use csp::search::{search, SearchOptions, SearchResult};
@@ -42,6 +44,11 @@ pub trait Searcher {
     /// Bytes the index takes on disk once saved (reported, never recorded in
     /// the results file).
     fn index_bytes(&self) -> Result<u64>;
+    /// Call-graph extraction and resolution counts per language (reported,
+    /// never recorded in the results file).
+    fn graph_stats(&self) -> BTreeMap<String, LanguageGraphStats> {
+        BTreeMap::new()
+    }
 }
 
 /// The shipped csp pipeline with optional overrides of its existing knobs.
@@ -122,6 +129,10 @@ impl Searcher for CspSearcher {
         self.index.sparse_index.kind()
     }
 
+    fn graph_stats(&self) -> BTreeMap<String, LanguageGraphStats> {
+        self.index.call_graph.stats.clone()
+    }
+
     fn index_bytes(&self) -> Result<u64> {
         let dir = tempfile::tempdir()?;
         self.index
@@ -161,6 +172,7 @@ impl Searcher for CspSearcher {
                 alpha: self.alpha,
                 selector: None,
                 rerank: Some(self.rerank),
+                graph: None,
             },
         )
     }

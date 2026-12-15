@@ -48,6 +48,7 @@ impl LoadOrBuild for GrammarSeam {
             root: None,
             content: CODE.to_vec(),
             files,
+            graph: Default::default(),
         }))
     }
 

@@ -7,7 +7,9 @@
 //! (`rerank_top_k`, with `penalise_paths = alpha_weight < 1.0`).
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
+use crate::graph::{CallGraph, CoveringTest};
 use crate::indexing::sparse::selector_to_mask;
 use crate::ranking::boosting::{apply_query_boost, boost_multi_chunk_files};
 use crate::ranking::penalties::rerank_top_k;
@@ -23,6 +25,9 @@ pub const RRF_K: usize = 60;
 pub struct SearchResult {
     pub chunk: Chunk,
     pub score: f64,
+    /// The test reaching this result through the call graph, when one does
+    /// (csp addition, #132). Never affects ranking.
+    pub covering_test: Option<CoveringTest>,
 }
 
 /// Embedding model (parallels `model2vec.StaticModel`).
@@ -169,6 +174,9 @@ pub struct SearchOptions {
     pub selector: Option<Vec<u32>>,
     /// Apply code-tuned reranking. `None` defaults to `true`.
     pub rerank: Option<bool>,
+    /// The index's resolved call graph; `None` leaves results without
+    /// covering tests (csp addition, #132).
+    pub graph: Option<Arc<CallGraph>>,
 }
 
 /// Hybrid search: alpha-weighted combination of RRF-normalised semantic and
@@ -248,6 +256,10 @@ pub fn search(
         .map(|(idx, score)| SearchResult {
             chunk: chunks[idx].clone(),
             score,
+            covering_test: options
+                .graph
+                .as_ref()
+                .and_then(|graph| graph.covering_test(idx, chunks)),
         })
         .collect()
 }

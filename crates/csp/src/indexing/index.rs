@@ -4,10 +4,12 @@
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use std::process::Command;
+use std::sync::Arc;
 
 use indexmap::IndexMap;
 
 use crate::chunking::source::DESIRED_CHUNK_LENGTH_CHARS;
+use crate::graph::{resolve, CallGraph, FileGraphs};
 use crate::indexing::cache::sha256_hex;
 use crate::indexing::cache_orchestrator::load_previous_for_incremental;
 use crate::indexing::create::{create_index_from_path, CreateIndexOptions};
@@ -15,7 +17,7 @@ use crate::indexing::dense::{load_model, make_stub_model, Model, SelectableBasic
 use crate::indexing::file_sizes::FileSizes;
 use crate::indexing::grammars::chunker_fingerprint;
 use crate::indexing::lexical::{load_retriever, retriever_for_manifest, LexicalIndex, Retriever};
-use crate::indexing::types::{validate_layout, FileManifest, PreviousIndex};
+use crate::indexing::types::{validate_graph_keys, validate_layout, FileManifest, PreviousIndex};
 use crate::search::{search as run_search, SearchOptions as RunSearchOptions, SearchResult};
 use crate::types::{Chunk, ContentType, IndexStats};
 
@@ -26,8 +28,9 @@ use crate::types::{Chunk, ContentType, IndexStats};
 /// v4: `chunkerFingerprint` and per-file `missingGrammar` (#94). v5: a per-file
 /// `slot` on every `chunks.json` entry, so a load detects swapped chunks that
 /// share a `startLine` (#168). v6: each chunk's extracted `definitions` in
-/// `chunks.json`, read by the definition boosts (#131).
-pub const INDEX_SCHEMA_VERSION: u32 = 6;
+/// `chunks.json`, read by the definition boosts (#131). v7: per-file call-graph
+/// facts in `graph.json` (#132).
+pub const INDEX_SCHEMA_VERSION: u32 = 7;
 
 /// Default content selection (code-only).
 pub const DEFAULT_CONTENT: &[ContentType] = &[ContentType::Code];
@@ -36,6 +39,7 @@ pub const DEFAULT_CONTENT: &[ContentType] = &[ContentType::Code];
 const DEFAULT_TOP_K: usize = 5;
 
 mod chunks_file;
+mod graph_file;
 mod manifest;
 mod merge;
 mod model_kind;
@@ -69,6 +73,9 @@ pub struct CspIndexState {
     pub content: Vec<ContentType>,
     /// Per-file content hash + chunk range (empty for hand-built fixtures).
     pub files: FileManifest,
+    /// Per-file call-graph facts (#132), keyed like `files` (empty for
+    /// hand-built fixtures: then the index has no call graph).
+    pub graph: FileGraphs,
 }
 
 /// Hybrid (dense + sparse) code search index.
@@ -94,6 +101,11 @@ pub struct CspIndex {
     /// Set only on an index built by [`merge`](Self::merge), whose chunk paths
     /// are `"{label}/{path}"`; empty otherwise.
     pub sources: IndexMap<String, String>,
+    /// Per-file call-graph facts (#132), persisted as `graph.json`.
+    pub graph: FileGraphs,
+    /// The call graph resolved from [`graph`](Self::graph) over the whole
+    /// index. Derived: rebuilt whenever the index is built, loaded or merged.
+    pub call_graph: Arc<CallGraph>,
 }
 
 /// The caller's content selection, or [`DEFAULT_CONTENT`] when none was given.
@@ -106,6 +118,7 @@ pub(crate) fn content_or_default(content: Option<Vec<ContentType>>) -> Vec<Conte
 impl CspIndex {
     pub fn new(state: CspIndexState) -> Self {
         let file_sizes = FileSizes::from_manifest(&state.files);
+        let call_graph = Arc::new(resolve(&state.graph, &state.chunks, false));
         Self {
             model: state.model,
             sparse_index: state.sparse_index,
@@ -118,6 +131,8 @@ impl CspIndex {
             files: state.files,
             file_sizes,
             sources: IndexMap::new(),
+            graph: state.graph,
+            call_graph,
         }
     }
 
@@ -217,6 +232,7 @@ impl CspIndex {
             root: Some(root.to_string_lossy().into_owned()),
             content,
             files: result.files,
+            graph: result.graph,
         }))
     }
 
@@ -250,6 +266,7 @@ impl CspIndex {
             root: Some(url.to_string()),
             content: index.content,
             files: index.files,
+            graph: index.graph,
         }))
     }
 
@@ -296,6 +313,7 @@ impl CspIndex {
                 alpha: None,
                 selector,
                 rerank: None,
+                graph: Some(Arc::clone(&self.call_graph)),
             },
         )
     }
@@ -344,6 +362,7 @@ impl CspIndex {
             results.push(SearchResult {
                 chunk: chunk.clone(),
                 score: 1.0 - distance,
+                covering_test: self.call_graph.covering_test(index, &self.chunks),
             });
             if results.len() >= top_k {
                 break;
@@ -406,6 +425,7 @@ impl CspIndex {
 
         let chunks_json = chunks_file::to_json(&self.chunks)?;
         std::fs::write(dir.join("chunks.json"), &chunks_json).map_err(|e| e.to_string())?;
+        graph_file::write(dir, &self.graph)?;
 
         self.sparse_index.save(dir).map_err(|e| e.to_string())?;
         self.semantic_index.save(dir).map_err(|e| e.to_string())?;
@@ -479,6 +499,7 @@ impl CspIndex {
         let kind = manifest.retriever.as_deref().unwrap_or("undefined");
         for name in [
             "chunks.json",
+            graph_file::FILE_NAME,
             LexicalIndex::file_name(kind),
             "vectors.bin",
             "args.json",
@@ -495,8 +516,10 @@ impl CspIndex {
         if chunks.len() != sparse_index.num_docs() || chunks.len() != semantic_index.vectors.len() {
             return Err("Persisted index components have inconsistent document counts".to_string());
         }
+        let graph = graph_file::read(dir)?;
         validate_layout(&chunks, &manifest.files, sparse_index.doc_order())
             .and_then(|()| chunks_file::validate_slots(&chunks, &slots))
+            .and_then(|()| validate_graph_keys(&manifest.files, &graph))
             .map_err(|e| {
             format!(
                 "Persisted index at {} has an inconsistent layout: {e}. Rebuild it with `csp index`.",
@@ -530,6 +553,7 @@ impl CspIndex {
             root: manifest.source_id,
             content: manifest.content,
             files: manifest.files,
+            graph,
         }))
     }
 }
@@ -539,6 +563,11 @@ pub(crate) fn read_chunks(dir: &Path) -> Result<Vec<Chunk>, String> {
     let (chunks, slots) = chunks_file::read(dir)?;
     chunks_file::validate_slots(&chunks, &slots)?;
     Ok(chunks)
+}
+
+/// Read `<dir>/graph.json`.
+pub(crate) fn read_graph(dir: &Path) -> Result<FileGraphs, String> {
+    graph_file::read(dir)
 }
 
 /// Shallow-clone `url` into `dir`, non-interactively. Rejects a ref starting

@@ -4,4 +4,5 @@
 //! `source` is the public entry point producing [`crate::types::Chunk`] values.
 
 pub mod core;
+mod graph;
 pub mod source;

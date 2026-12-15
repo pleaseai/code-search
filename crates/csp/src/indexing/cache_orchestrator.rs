@@ -16,8 +16,8 @@ use crate::indexing::files::get_extensions;
 use crate::indexing::files::get_max_file_bytes;
 use crate::indexing::grammars::{chunker_fingerprint, files_to_rechunk, grammar_available_offline};
 use crate::indexing::index::{
-    content_or_default, ensure_dir, parse_manifest, read_chunks, CacheKeyInputs, CspIndex,
-    IndexManifest, LoadOptions, INDEX_SCHEMA_VERSION,
+    content_or_default, ensure_dir, parse_manifest, read_chunks, read_graph, CacheKeyInputs,
+    CspIndex, IndexManifest, LoadOptions, INDEX_SCHEMA_VERSION,
 };
 use crate::indexing::lexical::{load_retriever, LexicalIndex, Retriever};
 use crate::indexing::source::source_key;
@@ -241,7 +241,8 @@ pub(crate) fn load_previous_for_incremental(
     }
     let vectors = backend.vectors;
     let sparse_index = LexicalIndex::load(cache_dir, retriever).ok()?;
-    PreviousIndex::try_new(chunks, vectors, manifest.files, sparse_index).ok()
+    let graph = read_graph(cache_dir).ok()?;
+    PreviousIndex::try_new(chunks, vectors, manifest.files, sparse_index, graph).ok()
 }
 
 /// Reuse a cached index when present and valid, else `None`.

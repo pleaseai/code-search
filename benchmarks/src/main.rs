@@ -12,6 +12,7 @@
 
 mod data;
 mod metrics;
+mod perquery;
 mod run;
 mod strict;
 mod sync;
@@ -69,6 +70,10 @@ enum Command {
         /// Print per-query ranks and top-5 files.
         #[arg(long)]
         verbose: bool,
+        /// Write one record per query (ndcg10, recall10, matched ranks) to
+        /// this side file. The results file never carries per-query data.
+        #[arg(long)]
+        per_query: Option<PathBuf>,
     },
     /// List the built-in ranking variants.
     Variants,
@@ -76,9 +81,16 @@ enum Command {
     Compare {
         base: PathBuf,
         candidate: PathBuf,
-        /// Exit non-zero when the candidate's overall NDCG@10 is lower.
+        /// Exit non-zero when the candidate's overall NDCG@10, overall
+        /// recall@10 or symbol-category NDCG@10 is lower (all unrounded).
         #[arg(long)]
         fail_on_regression: bool,
+        /// `run --per-query` file of the base run (needs --candidate-queries).
+        #[arg(long, requires = "candidate_queries")]
+        base_queries: Option<PathBuf>,
+        /// `run --per-query` file of the candidate run (needs --base-queries).
+        #[arg(long, requires = "base_queries")]
+        candidate_queries: Option<PathBuf>,
     },
 }
 
@@ -138,6 +150,7 @@ fn real_main() -> Result<ExitCode> {
             variant,
             output,
             verbose,
+            per_query,
         } => {
             let name = variant
                 .or_else(|| std::env::var(VARIANT_ENV).ok().filter(|v| !v.is_empty()))
@@ -163,7 +176,8 @@ fn real_main() -> Result<ExitCode> {
             if variant.uses_shimmer() {
                 strict::load_pinned_sparse_model(&sync::require_model(&root, sync::SPARSE)?)?;
             }
-            let report = run::run(variant.as_ref(), &groups, &specs, &root, &options, verbose)?;
+            let (report, queries) =
+                run::run(variant.as_ref(), &groups, &specs, &root, &options, verbose)?;
             run::print_summary(&report);
 
             let filtered = !repos.is_empty() || !languages.is_empty();
@@ -173,6 +187,14 @@ fn real_main() -> Result<ExitCode> {
                     dir.join("results").join(file)
                 })
             });
+            if let Some(path) = per_query {
+                let file = perquery::PerQueryFile {
+                    variant: report.variant.clone(),
+                    queries,
+                };
+                perquery::write(&path, &file)?;
+                eprintln!("Per-query records saved to {}", path.display());
+            }
             if let Some(path) = output {
                 let json = serde_json::to_string_pretty(&report)? + "\n";
                 std::fs::write(&path, json)
@@ -193,12 +215,35 @@ fn real_main() -> Result<ExitCode> {
             base,
             candidate,
             fail_on_regression,
+            base_queries,
+            candidate_queries,
         } => {
             let (base, candidate) = (read_report(&base)?, read_report(&candidate)?);
             run::check_comparable(&base, &candidate)?;
-            let regressed = run::print_comparison(&base, &candidate);
-            if regressed && fail_on_regression {
-                eprintln!("csp-bench: candidate NDCG@10 is lower than the base");
+            run::print_comparison(&base, &candidate);
+            if let Some((a, b)) = base_queries.zip(candidate_queries) {
+                let (base_file, candidate_file) = (perquery::read(&a)?, perquery::read(&b)?);
+                if base_file.variant != base.variant || candidate_file.variant != candidate.variant
+                {
+                    bail!(
+                        "per-query files ({}, {}) do not match the compared reports ({}, {})",
+                        base_file.variant,
+                        candidate_file.variant,
+                        base.variant,
+                        candidate.variant
+                    );
+                }
+                let moves = perquery::count_moves(&base_file.queries, &candidate_file.queries)?;
+                perquery::print_moves(&moves);
+            }
+            let verdict = run::regressions(&base, &candidate);
+            for note in &verdict.notes {
+                println!("note: {note}");
+            }
+            if fail_on_regression && !verdict.failures.is_empty() {
+                for failure in &verdict.failures {
+                    eprintln!("csp-bench: {failure}");
+                }
                 return Ok(ExitCode::FAILURE);
             }
         }

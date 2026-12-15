@@ -354,6 +354,8 @@ args = [
 
 두 도구 모두 결과당 반환 코드를 제한하는 `max_snippet_lines`를 받습니다. 기본값은 `10`으로, 시그니처+본문 앞부분 미리보기라 에이전트가 위치를 싸게 확인한 뒤 전체 맥락은 파일로 이동해 봅니다. 위치만 필요하면 `0`, 미리보기로 부족하면 `null`로 전체 청크를 받습니다.
 
+각 결과에는 `file_path`, `start_line`, `end_line`, `score`가 들어 있고, `max_snippet_lines`가 `0`이 아니면 `content`도 함께 옵니다. 신뢰도 0.8 이상인 호출 그래프 간선을 따라 어떤 테스트가 그 결과에 닿으면 `covering_test`도 붙습니다. 결과의 함수를 직접, 또는 다른 함수 하나를 거쳐 호출하는 그런 테스트 중 가장 가까운 것의 `file_path`, `start_line`, `end_line`입니다. 그렇게 닿는 테스트가 없으면 이 키는 아예 빠지고, 테스트 파일 안에 있는 결과에는 붙지 않습니다. 순위에는 영향을 주지 않습니다.
+
 또한 두 도구 모두 호출 단위로 검색 대상을 고르는 `content`(`code`, `docs`, `config`, `all`)를 받습니다. 예를 들어 서버가 코드만 인덱싱하는 저장소에서 가이드 문서를 찾고 싶다면 `content: "docs"`를 넘기면 됩니다. 생략하면 아래의 서버 설정 값을 따르며, 서로 다른 `content` 선택은 세션 안에서 각각 별도로 인덱싱·캐시됩니다.
 
 기본적으로 MCP 서버는 코드 파일만 인덱싱합니다. 문서/설정/전체를 함께 인덱싱하려면 명령에 `--content docs`, `--content config`, `--content all` 또는 조합(예: `--content code docs`)을 추가하세요. 예를 들어 Claude Code에서는 `claude mcp add csp -s user -- bunx @pleaseai/csp mcp --content all`.
@@ -504,6 +506,8 @@ csp find-related src/auth.ts 42 ./my-project
 ```
 
 `--content`는 `code` (기본), `docs`, `config`, `all`을 받습니다. `path`를 생략하면 현재 디렉터리를 사용합니다. git URL도 받습니다. `csp`가 `$PATH`에 없다면 `bunx @pleaseai/csp`로 대체하세요.
+
+`csp search`와 `csp find-related`는 MCP 도구와 같은 결과 필드를 JSON으로 출력합니다. 테스트가 닿는 결과에는 `covering_test`도 포함됩니다([도구](#도구) 참고).
 
 경로나 URL을 여러 개 넘기면 하나의 코퍼스로 검색하므로, A 리포지토리에서 던진 쿼리로 B 리포지토리에 정의된 엔드포인트를 찾을 수 있습니다. 인덱스는 리포지토리마다 따로 캐시하고 검색할 때 합치며, 합친 인덱스는 저장하지 않습니다. 결과 경로 앞에는 리포지토리 이름이 붙고(`service-b/src/invoices.ts`, 이름이 겹치면 `service-b-2`), 출력에는 이름에서 절대 경로나 URL로 가는 `repos` 맵이 들어갑니다. 알려진 위치에서 출발해 모든 리포지토리를 검색하려면 이름이 붙은 경로와 함께 같은 경로들을 `find-related`에 넘기세요(`csp find-related service-b/src/invoices.ts 12 ./service-a ./service-b`). 같은 리포지토리를 다르게 쓴 경로(`./r`와 `r/`, 끝의 `/`나 `.git` 유무만 다른 git URL)는 처음 쓴 표기로 한 번만 검색합니다. `--index`와 `--ref`는 각각 소스 하나만 가리키므로, 경로 여러 개와 함께 쓰면 오류입니다.
 

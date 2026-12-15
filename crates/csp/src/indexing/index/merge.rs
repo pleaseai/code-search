@@ -3,10 +3,12 @@
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::Arc;
 
 use indexmap::IndexMap;
 
 use super::{CspIndex, CspIndexState};
+use crate::graph::{resolve, FileGraphs};
 use crate::indexing::dense::SelectableBasicBackend;
 use crate::indexing::file_sizes::FileSizes;
 use crate::indexing::lexical::LexicalIndex;
@@ -100,6 +102,13 @@ impl CspIndex {
             .collect();
         let sparse_index = LexicalIndex::merge(&sparse_parts)?;
         let files = merge_files(&labels, &resolved);
+        // Graph facts are re-keyed like the manifest; edges resolve per repo.
+        let mut graph = FileGraphs::new();
+        for (label, (_, index)) in labels.iter().zip(&resolved) {
+            for (path, facts) in &index.graph {
+                graph.insert(format!("{label}/{path}"), facts.clone());
+            }
+        }
 
         let (model, model_path, sparse_model_id, content) = {
             let first = &resolved[0].1;
@@ -137,7 +146,10 @@ impl CspIndex {
             root: None,
             content,
             files,
+            graph: FileGraphs::new(),
         });
+        merged.call_graph = Arc::new(resolve(&graph, &merged.chunks, true));
+        merged.graph = graph;
         merged.sources = sources;
         merged.file_sizes = FileSizes::merged(file_sizes);
         Ok(merged)

@@ -21,6 +21,10 @@ fn make_chunk(
 }
 
 fn build_index(chunks: Vec<Chunk>) -> CspIndex {
+    build_index_with_graph(chunks, FileGraphs::new())
+}
+
+fn build_index_with_graph(chunks: Vec<Chunk>, graph: FileGraphs) -> CspIndex {
     let model = make_stub_model(4);
     let vectors: Vec<Vec<f32>> = (0..chunks.len())
         .map(|i| {
@@ -42,6 +46,7 @@ fn build_index(chunks: Vec<Chunk>) -> CspIndex {
         root: None,
         content: DEFAULT_CONTENT.to_vec(),
         files: Default::default(),
+        graph,
     })
 }
 
@@ -285,7 +290,7 @@ fn save_writes_manifest_fields() {
     idx.save(dir.path(), None).unwrap();
     let raw = std::fs::read_to_string(dir.path().join("manifest.json")).unwrap();
     let value: serde_json::Value = serde_json::from_str(&raw).unwrap();
-    assert_eq!(value["schemaVersion"], 6);
+    assert_eq!(value["schemaVersion"], 7);
     assert_eq!(value["modelId"], "test-model");
     assert_eq!(value["retriever"], "bm25");
     assert!(value["sparseModelId"].is_null());
@@ -696,7 +701,156 @@ fn load_rejects_a_schema_5_index() {
     value["schemaVersion"] = serde_json::json!(5);
     std::fs::write(&manifest_path, value.to_string()).unwrap();
     let err = CspIndex::load_from_disk(dir.path()).unwrap_err();
-    assert_eq!(err, "Index schema version mismatch: expected 6, got 5");
+    assert_eq!(err, "Index schema version mismatch: expected 7, got 5");
+}
+
+#[test]
+fn load_rejects_a_schema_6_index() {
+    // An explicit index written before call-graph facts (schema 6) keeps the
+    // mismatch error rather than loading without edges (#132).
+    let idx = build_index(vec![make_chunk("a.ts", 1, 10, Some("typescript"), "A")]);
+    let dir = tempdir().unwrap();
+    idx.save(dir.path(), None).unwrap();
+    let manifest_path = dir.path().join("manifest.json");
+    let mut value: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&manifest_path).unwrap()).unwrap();
+    value["schemaVersion"] = serde_json::json!(6);
+    std::fs::write(&manifest_path, value.to_string()).unwrap();
+    std::fs::remove_file(dir.path().join("graph.json")).unwrap();
+    let err = CspIndex::load_from_disk(dir.path()).unwrap_err();
+    assert_eq!(err, "Index schema version mismatch: expected 7, got 6");
+}
+
+/// Two files: `a.py` defines `main`, which calls `helper` from `b.py`.
+fn graph_fixture() -> (Vec<Chunk>, FileGraphs) {
+    use crate::graph::{CallSite, FileGraph, GraphSymbol};
+    let symbol = |name: &str| GraphSymbol {
+        name: name.into(),
+        kind: "function".into(),
+        line: 1,
+        start_line: 1,
+        end_line: 3,
+        parent: None,
+    };
+    let chunks = vec![
+        with_definitions(
+            make_chunk("a.py", 1, 3, Some("python"), "def main():\n    helper()\n"),
+            Some(vec![("main", "function", 1)]),
+        ),
+        with_definitions(
+            make_chunk("b.py", 1, 3, Some("python"), "def helper():\n    pass\n"),
+            Some(vec![("helper", "function", 1)]),
+        ),
+    ];
+    let graph: FileGraphs = [
+        (
+            "a.py".to_string(),
+            FileGraph {
+                symbols: vec![symbol("main")],
+                calls: vec![CallSite {
+                    name: "helper".into(),
+                    line: 2,
+                    caller: Some(0),
+                }],
+                imports: vec!["b".into()],
+                ..FileGraph::default()
+            },
+        ),
+        (
+            "b.py".to_string(),
+            FileGraph {
+                symbols: vec![symbol("helper")],
+                ..FileGraph::default()
+            },
+        ),
+    ]
+    .into();
+    (chunks, graph)
+}
+
+#[test]
+fn a_built_index_resolves_its_graph_and_a_fixture_has_none() {
+    let (chunks, graph) = graph_fixture();
+    let idx = build_index_with_graph(chunks.clone(), graph);
+    assert_eq!(idx.call_graph.edges().len(), 1);
+    assert!(build_index(chunks).call_graph.is_empty());
+}
+
+#[test]
+fn search_attaches_covering_tests_without_changing_the_ranking() {
+    use crate::graph::{CallSite, FileGraph, GraphSymbol};
+    let (mut chunks, mut graph) = graph_fixture();
+    // `a.py` becomes a test file whose `main` calls `helper` in `b.py`.
+    let test_chunk = Chunk {
+        file_path: "tests/test_a.py".into(),
+        ..chunks.remove(0)
+    };
+    chunks.insert(0, test_chunk);
+    let mut facts = graph.remove("a.py").unwrap();
+    facts.test = true;
+    graph.insert("tests/test_a.py".into(), facts);
+    let _ = (CallSite::clone, GraphSymbol::clone, FileGraph::default);
+
+    let with_graph = build_index_with_graph(chunks.clone(), graph);
+    let without = build_index(chunks);
+    let options = QueryOptions {
+        top_k: Some(5),
+        ..Default::default()
+    };
+    let ranked = with_graph.search("helper main", &options);
+    let plain = without.search("helper main", &options);
+    let strip = |results: &[SearchResult]| -> Vec<(String, f64)> {
+        results
+            .iter()
+            .map(|r| (r.chunk.file_path.clone(), r.score))
+            .collect()
+    };
+    assert_eq!(strip(&ranked), strip(&plain));
+    assert!(plain.iter().all(|r| r.covering_test.is_none()));
+    let covered: Vec<_> = ranked
+        .iter()
+        .map(|r| (r.chunk.file_path.as_str(), r.covering_test.clone()))
+        .collect();
+    for (path, test) in covered {
+        match path {
+            "b.py" => {
+                let test = test.expect("b.py is reached by test_a.py");
+                assert_eq!(
+                    (test.file_path.as_str(), test.start_line, test.end_line),
+                    ("tests/test_a.py", 1, 3)
+                );
+            }
+            _ => assert!(test.is_none(), "{path}"),
+        }
+    }
+}
+
+#[test]
+fn save_load_roundtrip_preserves_graph_facts_and_edges() {
+    let (chunks, graph) = graph_fixture();
+    let idx = build_index_with_graph(chunks, graph.clone());
+    let dir = tempdir().unwrap();
+    idx.save(dir.path(), None).unwrap();
+    let loaded = CspIndex::load_from_disk(dir.path()).unwrap();
+    assert_eq!(loaded.graph, graph);
+    assert_eq!(loaded.call_graph.edges(), idx.call_graph.edges());
+}
+
+#[test]
+fn load_rejects_a_missing_or_malformed_graph_file() {
+    let (chunks, graph) = graph_fixture();
+    let idx = build_index_with_graph(chunks, graph);
+    let dir = tempdir().unwrap();
+    idx.save(dir.path(), None).unwrap();
+    std::fs::write(dir.path().join("graph.json"), "[1]").unwrap();
+    let err = CspIndex::load_from_disk(dir.path()).unwrap_err();
+    assert!(err.contains("graph.json"), "{err}");
+    std::fs::remove_file(dir.path().join("graph.json")).unwrap();
+    let err = CspIndex::load_from_disk(dir.path()).unwrap_err();
+    assert!(
+        err.starts_with("Missing:") && err.contains("graph.json"),
+        "{err}"
+    );
 }
 
 #[test]
