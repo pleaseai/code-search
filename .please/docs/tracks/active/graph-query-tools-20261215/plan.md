@@ -65,7 +65,7 @@ ADR-0010 is not contradicted; ADR-0011 records the public graph-query surface.
 
 ## Tasks
 
-- [ ] T001 Derive the name index and import sets in the resolved call graph (file: crates/csp/src/graph/resolve.rs) [FR-1, FR-3, NFR-2, AC-010]
+- [x] T001 Derive the name index and import sets in the resolved call graph (file: crates/csp/src/graph/resolve.rs) [FR-1, FR-3, NFR-2, AC-010]
   Validation: for a fixture graph, every symbol is found under its name across files and repos, and `imports`/`imported_by` match the resolved file imports both ways. A merged two-repo index never maps a name or import across repos. graph.json bytes are unchanged.
   Method: `cargo test -p code-search-please graph::resolve`
   STOP: the import sets cannot be filled without storing extra facts in graph.json.
@@ -81,7 +81,7 @@ ADR-0010 is not contradicted; ADR-0011 records the public graph-query surface.
 - [ ] T005 Add the csp def, neighbors and impact subcommands (file: crates/csp/src/bin/csp/main.rs) (depends on T004) [FR-7, FR-8, AC-009, AC-011]
   Validation: each subcommand prints exactly the bytes its MCP tool returns for the same index and inputs (AC-011). An out-of-range `--depth` exits non-zero with the allowed range.
   Method: `cargo test -p code-search-please --bin csp` plus a /verify run of all three subcommands on a scratch repo
-- [ ] T006 Route agents to the graph tools in the csp-search templates (file: crates/csp/src/bin/csp/agents/skill.md) [FR-10, AC-013]
+- [x] T006 Route agents to the graph tools in the csp-search templates (file: crates/csp/src/bin/csp/agents/skill.md) [FR-10, AC-013]
   Validation: the skill and all agent templates and their plugin copies describe when to use def, neighbors and impact. The drift guards in `init.rs` and `init_skill.rs` pass (AC-013).
   Method: `cargo test -p code-search-please --bin csp init`
 - [ ] T007 Document the graph tools (file: README.md) (depends on T005) [FR-11]
@@ -118,6 +118,8 @@ ADR-0010 is not contradicted; ADR-0011 records the public graph-query surface.
 
 - [x] (2026-12-15 KST) T001 Derive the name index and import sets in the resolved call graph
   Evidence: `cargo test -p code-search-please graph::resolve` -> 20 passed (5 new in query_index_tests); full `cargo test --workspace` green (537 lib, 86 cli), clippy -D warnings clean. No serde struct or graph.json change. Files: new resolve/query_index.rs (QueryIndex + accessors, keeps resolve.rs < 500 LOC) and resolve/query_index_tests.rs; tests.rs helpers made pub(super) for reuse.
+- [x] (2026-12-15 KST) T006 Route agents to the graph tools in the csp-search templates
+  Evidence: `cargo test -p code-search-please --bin csp init` -> 30 passed, 0 failed (drift guards included); `cargo fmt --all --check` ok; `bun run lint` exit 0. Ran in a worktree, cherry-picked onto the track branch.
 
 ## Decision Log
 
