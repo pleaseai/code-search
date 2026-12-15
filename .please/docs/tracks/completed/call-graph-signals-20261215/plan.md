@@ -285,3 +285,29 @@ _No ADR in force is contradicted: ADR-0009 keeps the #131 definition boosts unch
 
 - Both graph ranking signals were tiny on this benchmark: the caller boost's best gain (+0.000909) appeared only at the smallest scale tried and grew as the boost shrank, and seed expansion's best (+0.000039) moved 2 queries each way. Name-only resolution leaves most edges ambiguous (49.8%–99.6% per language), so few confident edges exist to rank with.
 - Summed index time is noisy at corpus scale: the same base build measured 16.9 s and 17.1 s in two sessions, and the graph build 18–22 s.
+
+## Outcomes & Retrospective
+
+### What Was Shipped
+
+- Call-graph facts (symbols, call sites, imports) extracted while chunking for 15 of 19 benchmark languages. They persist per file in `graph.json` (index schema 7, chunker version 2), and name-based call and test edges are resolved index-wide at build, incremental rebuild, load and merge.
+- `covering_test` on search results: the nearest test within two hops over edges ≥ 0.8, deterministic. It is an additive key in CLI and MCP output and does not change the ranking.
+- csp-bench: gold-file recall@10, `--per-query`, moved-query counts, `--fail-on-regression` over unrounded NDCG@10, recall@10 and symbol NDCG@10, and per-language call-graph statistics.
+- Neither ranking signal ships. The caller boost (+0.000909 at best, edge of range) and seed expansion (+0.000039) were both removed by user decision, with their sweeps in ADR-0010.
+
+### What Went Well
+
+- Building the recall harness and the unrounded regression gate first (T002) made each signal decision mechanical and reproducible. The final build reproduces the baseline byte for byte.
+- Resolving edges from stored per-file facts, instead of persisting edges, made incremental rebuilds match full rebuilds without extra invalidation logic (AC-006).
+
+### What Could Improve
+
+- Both signals were small enough that a quick prototype sweep before full implementation would have shown it. Measuring the signal on a throwaway branch first would have saved two build-then-remove cycles.
+- Index time is noisy at corpus scale: the same build measured 16.9–17.1 s and the graph build 18–22 s across sessions. Reporting a median of several runs would make the 2× budget check sturdier.
+- Commit signing hung twice on ssh-agent, which stalled the commit chain until the agent was restarted.
+
+### Tech Debt Created
+
+- Name-only resolution leaves 49.8%–97.2% of edges ambiguous per language, which limits the covering test today and any future graph signal.
+- bash, haskell, php and zig produce no graph facts (no tags query).
+- The Node SDK does not expose `covering_test`.
