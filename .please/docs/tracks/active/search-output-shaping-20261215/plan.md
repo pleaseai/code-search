@@ -62,7 +62,7 @@ Rejected: inferring signals by diffing scores (ties and inserted non-candidates)
 - [x] T005 Add the `csp-bench shape` report and pre-register the budget values (file: benchmarks/src/shaping.rs) (depends on T004) [FR-7]
   Validation: `csp-bench shape` writes `results/shaping.json` and a table with tokens per query and the containment share for every row. ADR-0012 (Proposed), which records the budget values and the definitions, is committed before the first measured run. `csp-default.json` stays byte-identical after a full default run.
   Method: `cargo run -p csp-bench -- shape` and a default run compared with `cmp`
-- [ ] T006 Measure, gate, and remove failing options (file: .please/docs/decisions/0012-search-output-shaping.md) (depends on T005) [FR-8, AC-013, AC-014]
+- [x] T006 Measure, gate, and remove failing options (file: .please/docs/decisions/0012-search-output-shaping.md) (depends on T005) [FR-8, AC-013, AC-014]
   Validation: ADR-0012 holds every measured row and a pass/fail verdict for span merge and the budget under the FR-8 rule, plus the tokens that signals add per query (AC-014). Code for any failed option is gone, including its field, module and tests (AC-013), and the ADR is Accepted.
   Method: `cargo run -p csp-bench -- shape --gate`, then `cargo test --workspace`
   STOP: both span merge and the budget fail. Report the numbers before removing them.
@@ -112,6 +112,8 @@ Rejected: inferring signals by diffing scores (ties and inserted non-candidates)
   Evidence: `cargo test --workspace` -> 613 lib, 100 bin, 28 bench, 3 node passed (10 T001 goldens untouched and green; new AC-011 parity test over default and all-on shapes, capped and uncapped); clippy -D warnings clean; verify (index, search --index, auto-cache x2, missing index exit 1) as expected
 - [x] (2026-12-15 KST) T005 Add the `csp-bench shape` report and pre-register the budget values
   Evidence: `cargo test --workspace` green (39 bench tests incl. 11 shaping); `csp-bench shape --rows baseline` -> C 3584.1, F 7865.0 B/query; ADR-0012 (Proposed) committed cc5674e before `csp-bench shape --budgets 1800,2000,3600,3900 --gate` wrote shaping.json (cd342ee); full `csp-bench run` -> `git diff --exit-code csp-default.json` clean, shasum c47d46fa8e85ce5b27c13cda9dd4b20f4a08df93
+- [x] (2026-12-15 KST) T006 Measure, gate, and remove failing options
+  Evidence: `csp-bench shape --gate` (T005 run, shaping.json cd342ee): merge FAIL (full +21.8 tokens/query; cap -34.6), budget FAIL at 1800/2000/3600/3900; after removal `cargo test --workspace` -> 587 lib, 100 bin, 28 bench, 3 node passed, clippy -D warnings clean; `/tmp/csp133-baseline/compare.sh` -> ALL 22 BYTE-IDENTICAL; csp-default.json sha c47d46fa...; verify (index, search --index, auto-cache x2, missing index exit 1) as expected
 
 ## Decision Log
 
@@ -131,6 +133,15 @@ Rejected: inferring signals by diffing scores (ties and inserted non-candidates)
 
 - Decision: `csp-bench shape` writes the default results file only for unfiltered runs that include every row; `--rows baseline` and filtered runs only print unless `--output` is given
   Rationale: a baseline-only run must not overwrite the full shaping.json.
+  Date/Author: 2026-12-15 / implement-executor
+- Decision: ship signals only; span merge and the snippet budget removed after both failed FR-8 (user decision, ADR-0012 Accepted)
+  Rationale: merge fails at full code (+21.8 tokens/query), every budget value lowers containment at both settings.
+  Date/Author: 2026-12-15 / implement-executor
+- Decision: `csp-bench shape` writes a file only with `--output`; `--budgets`, `--gate` and the merge/budget rows and gate logic were dropped
+  Rationale: those rows cannot run without the removed library code, and shaping.json (cd342ee) is the ADR evidence and must not be clobbered.
+  Date/Author: 2026-12-15 / implement-executor
+- Decision: removed tests (for the PR body) -- all cover deleted code
+  Rationale: `shape/merge_tests.rs` (whole file, 14 tests: hits_thirty_lines_apart_merge_into_one_span, a_span_over_eighty_lines_stays_separate, a_gap_over_forty_lines_stays_separate, overlapping_hits_merge, a_shared_boundary_line_appears_once, a_boundary_line_seen_without_indentation_appears_once, minified_chunks_sharing_one_line_are_all_kept, lines_no_chunk_covers_are_blank, the_merged_result_sits_at_its_best_members_rank_and_takes_its_data, merged_index_paths_merge_per_repo, crlf_and_bare_cr_survive, a_chunk_ending_without_a_newline_does_not_run_into_the_next_line, merging_is_deterministic_and_leaves_unmergeable_lists_equal, rebuilds_a_real_chunked_file_verbatim) and `shape/budget_tests.rs` (whole file, 8 tests: the_top_result_keeps_its_code_and_cuts_everything_below_ac007_ac016, a_zero_budget_still_keeps_the_top_result, no_backfill_after_a_result_that_does_not_fit_ac015, a_budget_larger_than_everything_changes_nothing_ac008, the_cost_is_utf8_bytes_after_the_line_cap, a_zero_line_cap_costs_nothing, the_budget_is_charged_for_merged_spans_not_their_members_ac009, all_off_shape_leaves_results_untouched; the all-off equality stays covered by shaped_tests::all_off_equals_search_and_find_related); in `shape/shaped_tests.rs`: a_budget_cuts_later_results_through_the_entry_point, merging_through_the_entry_point_combines_same_file_hits; in `stats.rs`: save_counts_location_only_results_as_zero_and_merged_content_in_full; in `utils.rs`: a_location_only_result_omits_content_like_a_zero_cap; in bench `shaping_tests.rs`: gate_needs_fewer_tokens_and_no_lost_containment_at_both_settings, gate_is_absent_without_the_rows, budget_fails_when_no_value_passes (gate logic removed), rows_cover_baseline_options_and_every_budget (replaced by rows_are_the_baseline_and_signals). Edited, not removed: utils::shaping_keys_appear_only_when_set_and_in_order (merged_from assertions dropped, signals/covering_test order kept), search_golden_tests AC-011 parity (default + signals-on kept, caps kept; `every_option_on` renamed `signals_on` and its test `signals_change_the_text_but_the_default_does_not`), bench containment tests (location-only assertions dropped), content_bytes test (renamed, expectations updated for the added row).
   Date/Author: 2026-12-15 / implement-executor
 
 ## Surprises & Discoveries
