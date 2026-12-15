@@ -15,3 +15,4 @@
 | [0009](0009-ast-definition-detection.md) | Detect symbol definitions from the parse tree, with the keyword pattern as fallback | 2026-12-11 | Accepted |
 | [0010](0010-call-graph-edges-and-signals.md) | Persist call-graph edges and report covering tests; ship no graph-based ranking signal | 2026-12-15 | Accepted |
 | [0011](0011-graph-query-tools.md) | Expose the call graph as def, neighbors and impact queries | 2026-12-15 | Accepted |
+| [0012](0012-search-output-shaping.md) | Search output shaping: signals, span merge and snippet budget | 2026-12-15 | Proposed |
