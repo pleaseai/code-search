@@ -344,6 +344,9 @@ The heart of ranking. `search(query, model, semantic_index, sparse_index, chunks
    `ranking::penalties::rerank_top_k(.., penalise_paths = alpha_weight < 1.0)` — the real
    ranking functions, matching the upstream `search.search` order (path penalties apply only
    when the sparse leg contributes). Else plain sort + truncate.
+   **csp addition (#132, [ADR-0010](../decisions/0010-call-graph-edges-and-signals.md))**: when
+   `options.graph` carries the index's `CallGraph`, each final result gets `covering_test` from
+   `CallGraph::covering_test`. The ranking itself is upstream's with or without a graph.
 
 **Rust idioms / structure**:
 - **Trait seams** for testability: `EmbeddingModel`, `VectorBackend`, `SparseBackend`,
@@ -356,7 +359,8 @@ The heart of ranking. `search(query, model, semantic_index, sparse_index, chunks
   `sorted` is stable). Rust can't hash `Chunk` cheaply, so it indexes instead.
 - **Error degradation**: a backend `query` failure prints to stderr and returns empty rather
   than panicking — matters for the long-running MCP server.
-- `SearchOptions` struct (`alpha`, `selector`, `rerank`) instead of Python kwargs.
+- `SearchOptions` struct (`alpha`, `selector`, `rerank`, plus csp's `graph`) instead of Python
+  kwargs.
 
 > **TD-002 (resolved)**: `ranking::boosting::apply_query_boost` and
 > `ranking::penalties::rerank_top_k` are now wired into `search.rs`, so the full ranking
@@ -392,6 +396,9 @@ Ported faithfully (`LazyLock<Regex>` for the static patterns, `RefCell<HashMap>`
   Multipliers (×3, ×1.5 stem, ×0.5 embedded) are unchanged.
 - `boost_multi_chunk_files` (**wired** into search): top chunk per file boosted by
   `max_score * FILE_COHERENCE_BOOST_FRAC` (=0.3 since #341; was 0.2) × (file score sum / max file sum).
+- **No graph-based boost (#132, ADR-0010).** A caller boost (best +0.000909 NDCG@10, at the edge
+  of its range) and seed expansion along callers (best +0.000039, 2 queries up / 2 down) were
+  tuned on the full benchmark and **not shipped**, by user decision; the sweeps are in ADR-0010.
 
 ### 4.13 `ranking/penalties.rs` — path penalties & saturation rerank (wired)
 
@@ -593,6 +600,8 @@ Clean two-layer split:
 | max file bytes | `1_000_000` | `1_000_000` | `index/files.py` / `indexing/create.rs` |
 | default model | `minishlab/blink-code-16M-int8` (semble#332/#333; was `potion-code-16M-v2` from semble#219) | same (real + stub); cache keyed on model_id | `utils.py` / `indexing/dense.rs` |
 | MCP in-mem LRU | `10` | `10` | `mcp.py` / `csp::mcp` |
+| edge confidence: unique / local-or-imported among several / otherwise | — | `1.0` / `0.8` / `1/k` (csp #132) | `graph/resolve.rs` |
+| covering test max hops / min edge confidence | — | `2` / `0.8` (csp #132) | `graph/resolve/covering.rs` |
 | cache dir mode | — | `0o700` | `indexing/cache.rs` |
 
 ---
@@ -635,6 +644,14 @@ Clean two-layer split:
     not extracted. Multipliers are unchanged. Full corpus: overall NDCG@10 0.857166 vs 0.857212
     with the regex (−0.000046, accepted), symbol +0.0034. Definitions persist in `chunks.json`
     outside `ChunkDict` (schema 6), so wire output is unchanged.
+14. **Call-graph edges and covering tests** (#132, ADR-0010) — upstream has no
+    relations. csp extracts symbols, call sites and imports with each file's tags query plus
+    `csp-graph-<lang>.scm` supplements, stores them per file in `graph.json` (schema 7), and
+    resolves name-based call/test edges index-wide at build and load. Each result reports an
+    optional `covering_test` (nearest test within two hops over edges ≥ 0.8), an additive
+    snake_case key in CLI/MCP output that upstream does not have. No ranking signal reads the
+    graph: a caller boost and seed expansion were measured and removed, so ranking parity holds.
+    The benchmark gained gold-file recall@10, which upstream's harness does not report.
 
 ### 6.2 Open stubs & gaps (verify before claiming runtime parity)
 

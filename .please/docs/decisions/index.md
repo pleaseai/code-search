@@ -13,3 +13,4 @@
 | [0007](0007-static-grammars-in-musl-binary.md) | The musl release binary statically links a curated set of tree-sitter grammars | 2026-12-08 | Accepted |
 | [0008](0008-napi-sdk-separate-package.md) | Ship the napi-rs SDK as a separate npm package, `@pleaseai/csp-sdk` | 2026-12-10 | Accepted |
 | [0009](0009-ast-definition-detection.md) | Detect symbol definitions from the parse tree, with the keyword pattern as fallback | 2026-12-11 | Accepted |
+| [0010](0010-call-graph-edges-and-signals.md) | Persist call-graph edges and report covering tests; ship no graph-based ranking signal | 2026-12-15 | Accepted |

@@ -116,6 +116,13 @@ changed).
 
 Two consecutive runs produce byte-identical results files.
 
+The call graph (#132, ADR-0010) leaves these files unchanged: it feeds only the
+`covering_test` result field, and the two graph ranking signals tried (a caller
+boost and seed expansion) were measured and not shipped. Building it takes
+about 1.06× the index time and grows the saved index 5.5% (537.4 vs 509.6 MiB).
+`run` prints each language's call-graph counts after the index cost, including
+the share of edges resolved ambiguously.
+
 `results/csp-regex-defs.json` (`--variant regex-defs`) is the pre-#131 ranking
 on the same build; apart from the variant name it is byte-identical to the
 baseline recorded before #131. Against it the AST boost scores 0.857166 vs

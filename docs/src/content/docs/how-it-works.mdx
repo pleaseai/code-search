@@ -30,6 +30,14 @@ After fusing, results are reranked with a set of code-aware signals:
 - **Noise penalties.** Test files, `compat/`/`legacy/` shims, example code, and `.d.ts` declaration stubs are down-ranked so canonical implementations surface first.
 - **File saturation.** Beyond the first chunk per file, each additional chunk from the same file decays so the top-k spans several files instead of one.
 
+## Call graph
+
+While chunking, `csp` also records each file's functions and classes, the calls inside them and the files they import, and resolves every call by name against the definitions in the index. A name defined once gives a sure edge. When several definitions share the name, the one in the calling file or in a file it imports wins, and otherwise the edge is split among them and treated as uncertain. Calls from test files become test edges.
+
+Each result reports its covering test: the nearest test that calls the result's function, directly or through one other function, over sure edges only. The covering test does not change the ranking.
+
+The call graph does not change the ranking. Two graph-based ranking signals were measured on the retrieval benchmark and left out. A boost for functions with many callers gained under 0.001 NDCG@10 at best, only at the smallest boost tried, and never improved recall. Pulling the callers of the top results into the list gained 0.00004 NDCG@10 at best, moving 2 queries up and 2 down.
+
 ## Parity with semble
 
 The Rust port targets behavioral equivalence with the upstream Python implementation. The constants above (chunk length, RRF `k`, alpha weights, penalties) are ported from [MinishLab/semble](https://github.com/MinishLab/semble), which remains the source of truth for the algorithm.

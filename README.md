@@ -354,6 +354,8 @@ With a list as `repo`, the repos are searched as one corpus: each is indexed and
 
 Both tools accept `max_snippet_lines` to cap the code returned per result. It defaults to `10` — a signature-plus-first-lines preview that lets an agent confirm a location cheaply, then navigate to the file for full context. Pass `0` for the location only, or `null` for the full chunk when the preview lacks context.
 
+Each result carries `file_path`, `start_line`, `end_line` and `score`, plus `content` unless `max_snippet_lines` is `0`. When a test reaches the result through the call graph, the result also carries `covering_test`: the `file_path`, `start_line` and `end_line` of the nearest test that calls the result's function, directly or through one other function. The key is omitted when no test reaches the result, and a result that is itself in a test file never has one. It does not change the ranking.
+
 Both tools also accept `content` (`code`, `docs`, `config`, or `all`) to choose what a single call searches, e.g. `content: "docs"` to look up a guide in a repo the server otherwise indexes as code. It defaults to the server's configured content (below). Each distinct content selection is indexed and cached separately for the session.
 
 By default the MCP server indexes only code files. To also index documentation, config, or everything, append `--content docs`, `--content config`, or `--content all` to the server command, or a combination, e.g. `--content code docs`. For example, in Claude Code: `claude mcp add csp -s user -- bunx @pleaseai/csp mcp --content all`.
@@ -504,6 +506,8 @@ csp find-related src/auth.ts 42 ./my-project
 ```
 
 `--content` accepts `code` (default), `docs`, `config`, or `all`. `path` defaults to the current directory when omitted; git URLs are accepted. If `csp` is not on `$PATH`, use `bunx @pleaseai/csp` in its place.
+
+`csp search` and `csp find-related` print JSON with the same result fields as the MCP tools, including `covering_test` when a test reaches a result (see [Tools](#tools)).
 
 Passing several paths or URLs searches them as one corpus, so a query from repo A can find an endpoint defined in repo B. Each index is cached per repo and merged at query time; the merged index is never saved. Result paths are prefixed with the repo name (`service-b/src/invoices.ts`; a repeated name becomes `service-b-2`) and the output includes a `repos` map from prefix to absolute path or URL. To search across all repos from a known location, pass the prefixed path to `find-related` along with the same paths (`csp find-related service-b/src/invoices.ts 12 ./service-a ./service-b`). Spellings of the same repo (`./r` and `r/`, or a git URL with and without a trailing `/` or `.git`) are searched once, under the first spelling given. `--index` and `--ref` each name a single source, so combining either with several paths is an error.
 
