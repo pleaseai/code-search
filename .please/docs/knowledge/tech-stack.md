@@ -52,7 +52,7 @@ The napi SDK is a separate channel and package (see the SDK packaging decision i
 | Node SDK | `@pleaseai/csp-sdk` (`crates/csp-node`), an in-process native addon | Kept separate from the `npm/` launcher so the launcher stays a standalone-binary shim ([ADR-0008](../decisions/0008-napi-sdk-separate-package.md)). Built and published by `.github/workflows/release-sdk.yml` via npm Trusted Publishing. |
 
 These names are **load-bearing**: `CspIndex` and its methods, the `csp` CLI subcommands and flags, and the MCP tools
-`search` and `find_related` appear in the README's setup snippets and in `CLAUDE.md`'s "Public API surface" section.
+`search`, `find_related`, `def`, `neighbors` and `impact` appear in the README's setup snippets and in `CLAUDE.md`'s "Public API surface" section.
 Renaming any of them requires updating both READMEs.
 
 ## Quality Tooling

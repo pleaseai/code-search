@@ -549,11 +549,16 @@ Clean two-layer split:
   rebuild per call and trip clippy `dead_code`). `run_mcp(path, ref, content)` serves on a tokio
   runtime with `content` as the per-call default. Verified on the wire (initialize / tools/list /
   tools/call).
+- **Graph tools** (csp-only, #134, ADR-0011): `def`, `neighbors` and `impact` handlers in
+  `mcp/graph_tools.rs`, with the matching `#[tool]` methods in `mcp_server.rs`. They take
+  `repo` and `content` like `search`, record no savings stats, and a bad request returns the
+  message as the tool text. `SERVER_INSTRUCTIONS` and the tool descriptions say the edges are
+  resolved by name without types. Upstream's MCP has only `search` and `find_related`.
 
 ### 4.17 `csp/src/bin/csp/main.rs` — CLI (clap)
 
 - `#[derive(Parser)]` with a `Command` `#[derive(Subcommand)]` enum: **search**, **find-related**,
-  **index** (build + persist a standalone index), **savings**, **clear** (`all|index|savings|orphans`),
+  **index** (build + persist a standalone index), **def** / **neighbors** / **impact** (csp-only graph queries), **savings**, **clear** (`all|index|savings|orphans`),
   **init** (write an agent file), **mcp** (run the stdio server).
 - `search` / `find-related` route through `load_or_build_index` (or an explicit `--index` via
   `LoadOptions`). Output is the snake_case wire JSON (`utils::format_results`).
@@ -561,6 +566,10 @@ Clean two-layer split:
   loaded through the auto-cache (so each part is cached under its own key, upstream
   `_maybe_save_index`) and merged with `CspIndex::merge`; the merge is never saved. csp-only:
   `--index` or `--ref` with several paths exits 1 (both name a single source).
+- csp-only (#134, ADR-0011): **def**, **neighbors**, **impact** query the call graph. Each loads
+  the index like `find-related` (`--content`, `--index`, `--ref`, several paths merged) and
+  prints the pretty JSON the MCP tool of the same name returns; an error goes to stderr with
+  exit 1.
 - **Divergence from upstream**: csp keeps **`init`** (not `install`/`uninstall`), exposes the MCP
   server under an explicit **`mcp`** subcommand (semble starts it from the bare binary), and adds
   `index` / `clear`.
@@ -652,6 +661,18 @@ Clean two-layer split:
     snake_case key in CLI/MCP output that upstream does not have. No ranking signal reads the
     graph: a caller boost and seed expansion were measured and removed, so ranking parity holds.
     The benchmark gained gold-file recall@10, which upstream's harness does not report.
+15. **Graph query tools** (#134, ADR-0011) — upstream has no graph, so `def`, `neighbors` and
+    `impact` are a csp-only extension over the ADR-0010 call graph. They exist as MCP tools, as
+    CLI subcommands of the same names and as `CspIndex::definitions` / `neighbors` / `impact`.
+    They read the graph and never feed search, so ranking parity holds. Names match exactly and
+    case-sensitively, and a line selects the innermost symbol that spans it. `resolve()` also
+    builds a name → symbols map and per-file import sets, so `graph.json` and the schema (7) are
+    unchanged. The CLI and the MCP tool render the same serde structs through
+    `utils::render_graph`, so both print the same pretty JSON (snake_case, like the search
+    wire). `impact` walks callers breadth-first over edges ≥ `min_confidence` (default 0.8,
+    0–1) up to `depth` (default 3, 1–10), listing each caller once at its shortest distance.
+    Lists are capped by `limit` (default 50) and report `omitted`. The Node SDK does not expose
+    the queries yet.
 
 ### 6.2 Open stubs & gaps (verify before claiming runtime parity)
 

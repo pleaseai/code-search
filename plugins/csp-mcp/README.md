@@ -4,7 +4,7 @@ Registers the `csp` MCP server for Claude Code. It is the MCP half of the [`csp`
 
 ## What this plugin installs
 
-- **MCP server `csp`** — exposes the `search` and `find_related` tools, launched via `bunx @pleaseai/csp mcp`. Repos are cloned and indexed on demand; local paths are watched and re-indexed automatically.
+- **MCP server `csp`** — exposes the `search`, `find_related`, `def`, `neighbors` and `impact` tools, launched via `bunx @pleaseai/csp mcp`. Repos are cloned and indexed on demand; local paths are watched and re-indexed automatically.
 
 The `csp-search` sub-agent and skill live in the [`csp`](../csp/README.md) plugin. Install both for the full setup.
 

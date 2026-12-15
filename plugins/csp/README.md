@@ -4,8 +4,8 @@ Fast, local, token-efficient hybrid code search for agents, packaged as both a [
 
 ## What this plugin installs
 
-- **`csp-search` helper** — a dedicated sub-agent (`agents/csp-search.md`, Claude Code) and skill (`skills/csp-search/SKILL.md`, Claude Code and Codex) that run `csp search` / `csp find-related` through the CLI with the right flags.
-- **MCP server `csp`** (Codex only) — exposes the `search` and `find_related` tools, launched via `bunx @pleaseai/csp mcp`.
+- **`csp-search` helper** — a dedicated sub-agent (`agents/csp-search.md`, Claude Code) and skill (`skills/csp-search/SKILL.md`, Claude Code and Codex) that run `csp search`, `csp find-related` and the graph commands (`csp def`, `csp neighbors`, `csp impact`) through the CLI with the right flags.
+- **MCP server `csp`** (Codex only) — exposes the `search`, `find_related`, `def`, `neighbors` and `impact` tools, launched via `bunx @pleaseai/csp mcp`.
 
 On Claude Code the MCP server ships as a separate plugin, [`csp-mcp`](../csp-mcp/README.md), so you can choose whether to run it. Install both for the full setup.
 

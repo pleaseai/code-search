@@ -15,9 +15,11 @@ use rmcp::transport::stdio;
 use rmcp::{tool, tool_handler, tool_router, ErrorData as McpError, ServerHandler, ServiceExt};
 use tokio::sync::Mutex;
 
+use csp::graph::ImpactOptions;
 use csp::mcp::{
-    find_related_tool, resolve_content_selection, search_tool, ContentSelection, DiskLoadOrBuild,
-    IndexCache, LoadOrBuild, RepoSelection, SERVER_INSTRUCTIONS,
+    def_tool, find_related_tool, impact_tool, neighbors_tool, resolve_content_selection,
+    search_tool, ContentSelection, DiskLoadOrBuild, IndexCache, LoadOrBuild, RepoSelection,
+    SERVER_INSTRUCTIONS,
 };
 use csp::stats::default_stats_file;
 use csp::types::ContentType;
@@ -71,6 +73,64 @@ pub struct FindRelatedParams {
     pub max_snippet_lines: Option<i64>,
     /// Content containing the related file: `code`, `docs`, `config`, or
     /// `all`. Defaults to the MCP server's configured content (`--content`).
+    pub content: Option<ContentSelection>,
+}
+
+/// Parameters for the `def` tool.
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+pub struct DefParams {
+    /// The exact, case-sensitive symbol name to look up (not a pattern).
+    pub name: String,
+    /// The repo (or list of repos) to search, as passed to `search`. For
+    /// several repos, locations carry the repo-name prefix on `file_path`.
+    pub repo: Option<RepoSelection>,
+    /// Content to search: `code`, `docs`, `config`, or `all`. Defaults to the
+    /// MCP server's configured content (`--content`).
+    pub content: Option<ContentSelection>,
+}
+
+/// Parameters for the `neighbors` tool.
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+pub struct NeighborsParams {
+    /// Exact symbol name. Pass this, or `file_path` with `line`, not both.
+    pub name: Option<String>,
+    /// Path of the file as stored in the index (use `file_path` from a search
+    /// result). Pass with `line` instead of `name`.
+    pub file_path: Option<String>,
+    /// Line inside the symbol; the innermost symbol covering it is used.
+    pub line: Option<i64>,
+    /// Maximum entries per list (default 50); longer lists report `omitted`.
+    pub limit: Option<u32>,
+    /// The repo (or list of repos) to search, as passed to `search`. For
+    /// several repos, pass `file_path` with its repo-name prefix, as returned.
+    pub repo: Option<RepoSelection>,
+    /// Content to search: `code`, `docs`, `config`, or `all`. Defaults to the
+    /// MCP server's configured content (`--content`).
+    pub content: Option<ContentSelection>,
+}
+
+/// Parameters for the `impact` tool.
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+pub struct ImpactParams {
+    /// Exact symbol name. Pass this, or `file_path` with `line`, not both.
+    pub name: Option<String>,
+    /// Path of the file as stored in the index (use `file_path` from a search
+    /// result). Pass with `line` instead of `name`.
+    pub file_path: Option<String>,
+    /// Line inside the symbol; the innermost symbol covering it is used.
+    pub line: Option<i64>,
+    /// How many call hops to follow, 1 to 10 (default 3).
+    pub depth: Option<i64>,
+    /// Follow only edges at least this confident, 0 to 1 (default 0.8). An
+    /// ambiguous name match scores 1/k; pass a lower value to include them.
+    pub min_confidence: Option<f64>,
+    /// Maximum callers listed per definition, nearest first (default 50).
+    pub limit: Option<u32>,
+    /// The repo (or list of repos) to search, as passed to `search`. For
+    /// several repos, pass `file_path` with its repo-name prefix, as returned.
+    pub repo: Option<RepoSelection>,
+    /// Content to search: `code`, `docs`, `config`, or `all`. Defaults to the
+    /// MCP server's configured content (`--content`).
     pub content: Option<ContentSelection>,
 }
 
@@ -170,6 +230,73 @@ impl CspMcpServer {
             p.top_k.unwrap_or(5) as usize,
             resolve_snippet_lines(p.max_snippet_lines),
             self.stats_file.as_deref(),
+        );
+        Ok(CallToolResult::success(vec![Content::text(out)]))
+    }
+
+    #[tool(
+        description = "Find where a symbol name is defined (exact, case-sensitive name; every definition across the index). Use instead of `search` when you already know the name. Names are resolved by name with no types, so it can miss or over-match; code only."
+    )]
+    async fn def(&self, Parameters(p): Parameters<DefParams>) -> Result<CallToolResult, McpError> {
+        let content = resolve_content_selection(p.content, &self.default_content);
+        let mut cache = self.cache.lock().await;
+        let out = def_tool(
+            &mut cache,
+            self.default_source.as_deref(),
+            self.default_ref.as_deref(),
+            &p.name,
+            p.repo.as_ref(),
+            &content,
+        );
+        Ok(CallToolResult::success(vec![Content::text(out)]))
+    }
+
+    #[tool(
+        description = "Show the direct callers, callees, tests and imports of one symbol, given its name or a file_path and line. Use after `search` or `def` to see how a symbol is used; prefer `impact` for what a change may break. Call edges are resolved by name with no types, so they can miss or over-match; code only."
+    )]
+    async fn neighbors(
+        &self,
+        Parameters(p): Parameters<NeighborsParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let content = resolve_content_selection(p.content, &self.default_content);
+        let mut cache = self.cache.lock().await;
+        let out = neighbors_tool(
+            &mut cache,
+            self.default_source.as_deref(),
+            self.default_ref.as_deref(),
+            p.name.as_deref(),
+            p.file_path.as_deref(),
+            p.line,
+            p.limit.map(|l| l as usize),
+            p.repo.as_ref(),
+            &content,
+        );
+        Ok(CallToolResult::success(vec![Content::text(out)]))
+    }
+
+    #[tool(
+        description = "List what may break when a symbol changes: its transitive callers, nearest first, with distance, confidence and whether the caller is a test. Pass a name or a file_path and line. Use before editing a function. Edges are resolved by name with no types, so they can miss or over-match; code only."
+    )]
+    async fn impact(
+        &self,
+        Parameters(p): Parameters<ImpactParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let content = resolve_content_selection(p.content, &self.default_content);
+        let mut cache = self.cache.lock().await;
+        let out = impact_tool(
+            &mut cache,
+            self.default_source.as_deref(),
+            self.default_ref.as_deref(),
+            p.name.as_deref(),
+            p.file_path.as_deref(),
+            p.line,
+            &ImpactOptions {
+                depth: p.depth,
+                min_confidence: p.min_confidence,
+                limit: p.limit.map(|l| l as usize),
+            },
+            p.repo.as_ref(),
+            &content,
         );
         Ok(CallToolResult::success(vec![Content::text(out)]))
     }

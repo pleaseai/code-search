@@ -2,7 +2,7 @@
   "name": "csp",
   "displayName": "Code Search (csp)",
   "version": "0.0.0",
-  "description": "Fast, local, token-efficient hybrid code search for agents. Adds a csp-search sub-agent and skill that call the csp CLI. Install csp-mcp for the MCP server.",
+  "description": "Fast, local, token-efficient hybrid code search for agents. Adds a csp-search sub-agent and skill that call the csp CLI, including the def, neighbors and impact graph commands. Install csp-mcp for the MCP server.",
   "author": {
     "name": "Minsu Lee",
     "email": "minsu.lee@dietfriends.kr",

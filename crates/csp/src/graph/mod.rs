@@ -15,8 +15,14 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 mod imports;
+pub(crate) mod query;
 mod resolve;
 
+pub use query::{
+    CallEntry, DefResult, FileNeighbors, ImpactEntry, ImpactGroup, ImpactOptions, ImpactResult,
+    NeighborsGroup, NeighborsResult, SymbolLocation, SymbolTarget, Via, DEFAULT_IMPACT_DEPTH,
+    DEFAULT_IMPACT_LIMIT, DEFAULT_IMPACT_MIN_CONFIDENCE, DEFAULT_NEIGHBOR_LIMIT,
+};
 pub use resolve::{
     resolve, CallGraph, CoveringTest, Edge, EdgeKind, LanguageGraphStats, SymbolId,
     AMBIGUOUS_LOCAL_CONFIDENCE, COVERING_MAX_HOPS, COVERING_MIN_CONFIDENCE,

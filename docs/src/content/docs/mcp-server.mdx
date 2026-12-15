@@ -139,14 +139,17 @@ The server is launched with `bunx @pleaseai/csp mcp`. Note the `mcp` subcommand:
 |------|-------------|
 | `search` | Search a codebase with a natural-language or code query. Pass `repo` as a local directory path or an https:// git URL, or a list of them to search several repos together. |
 | `find_related` | Given a file path and line number, return chunks semantically similar to the code at that location. |
+| `def` | Return every definition of a symbol name (exact, case-sensitive) with its file, line and kind. Takes `name`. |
+| `neighbors` | Return the direct callers, callees, test callers and file imports of one symbol. Takes `name`, or `file_path` and `line`, plus an optional `limit`. |
+| `impact` | Return the transitive callers of one symbol, nearest first, with a test flag on each. Takes `name`, or `file_path` and `line`, plus optional `depth`, `min_confidence` and `limit`. See [Graph tools](#graph-tools). |
 
 With a list as `repo`, the repos are searched as one corpus: each is indexed and cached on its own, and the most recent merge is reused until one of its indexes is rebuilt or leaves the cache. Local paths are rebuilt when their files change; git URLs are not fetched again. Result paths are prefixed with the repo name (`service-b/src/invoices.ts`) and the output includes a `repos` map from prefix to absolute path or URL. Pass the same list and a prefixed path to `find_related`. Duplicate entries are ignored, including other spellings of the same repo (`./r` and `r/`, or a git URL with and without a trailing `/` or `.git`), and an empty list is an error. The server's `--ref` applies only when `repo` is omitted, so it never applies to a list entry.
 
-Both tools accept `max_snippet_lines` to cap the code returned per result. It defaults to `10`, a signature-plus-first-lines preview that lets an agent confirm a location cheaply, then navigate to the file for full context. Pass `0` for the location only, or `null` for the full chunk when the preview lacks context.
+`search` and `find_related` accept `max_snippet_lines` to cap the code returned per result. It defaults to `10`, a signature-plus-first-lines preview that lets an agent confirm a location cheaply, then navigate to the file for full context. Pass `0` for the location only, or `null` for the full chunk when the preview lacks context.
 
 Each result carries `file_path`, `start_line`, `end_line` and `score`, plus `content` unless `max_snippet_lines` is `0`. When a test reaches the result through call-graph edges with confidence of at least 0.8, the result also carries `covering_test`: the `file_path`, `start_line` and `end_line` of the nearest such test that calls the result's function, directly or through one other function. The key is omitted when no such test reaches the result, and a result that is itself in a test file never has one. It does not change the ranking.
 
-Both tools also accept `content` (`code`, `docs`, `config`, or `all`) to choose what a single call searches, for example `content: "docs"` to look up a guide in a repo the server otherwise indexes as code. It defaults to the server's configured content (below). Each distinct content selection is indexed and cached separately for the session.
+Every tool also accepts `content` (`code`, `docs`, `config`, or `all`) to choose what a single call searches, for example `content: "docs"` to look up a guide in a repo the server otherwise indexes as code. It defaults to the server's configured content (below). Each distinct content selection is indexed and cached separately for the session.
 
 ## Content selection
 
@@ -154,6 +157,71 @@ By default the MCP server indexes only code files. To also index documentation, 
 
 ```bash
 claude mcp add csp -s user -- bunx @pleaseai/csp mcp --content all
+```
+
+## Graph tools
+
+`def`, `neighbors` and `impact` read the [call graph](/how-it-works#call-graph) that `csp` builds while it indexes code. They take `repo` and `content` like `search`, and they reuse the same index cache, so no rebuild is needed. With several repos, the output carries a `repos` map from each prefix to its source, as `search` does.
+
+- **Target.** `neighbors` and `impact` take either `name`, or `file_path` and `line`, never both. A name matches exactly and is case-sensitive. A line selects the innermost symbol whose definition spans it, so a line inside a method targets the method, not its class. Passing neither form, or a mix, returns `Pass either name, or file_path and line.`
+- **Several definitions.** A name with more than one definition returns one group per definition, each with its own results.
+- **`neighbors`** returns `callers` (non-test), `callees`, `tests` (test callers), and the file's `imports` and `imported_by` paths. Each call entry has its location, `call_line` and `confidence`. A call at file level has a null `name` and `kind`. Each list holds at most `limit` entries (default 50) and an `omitted` object reports how many a truncated list left out.
+- **`impact`** lists transitive callers breadth-first, each once at its shortest `distance`, with the `confidence` of the edge that reached it, a `test` flag and `via`, the symbol it calls. It follows only edges at or above `min_confidence` (0 to 1, default 0.8) up to `depth` hops (1 to 10, default 3), and lists the nearest `limit` callers (default 50) with the rest counted in `omitted`. File-level callers are listed but not followed further. Pass a lower `min_confidence` to include ambiguous name matches, which score 1/k for k candidates.
+- **Order.** Entries sort by distance, then path, line and name, so two calls on the same index return identical output.
+- **No match is not an error.** An unknown name, or a line outside every symbol, returns an empty result with a `message`. For a line outside every symbol, `neighbors` still returns the file's imports in a `file` object. A depth, confidence or limit outside its range is rejected with a message that names the range.
+- **Several repos.** Paths carry the repo label, and edges never cross repos.
+
+Edges are resolved by name with no type information, so they can miss a dynamic call or match a common name more widely than intended. These tools cover code only: bash, haskell, php and zig have no symbols. They do not change search ranking.
+
+For example, `impact` with `{"name": "authenticate", "depth": 2}` returns:
+
+```json
+{
+  "target": { "name": "authenticate" },
+  "depth": 2,
+  "min_confidence": 0.8,
+  "limit": 50,
+  "groups": [
+    {
+      "definition": {
+        "name": "authenticate",
+        "kind": "function",
+        "file_path": "src/auth.ts",
+        "line": 12,
+        "start_line": 12,
+        "end_line": 30
+      },
+      "callers": [
+        {
+          "name": "login",
+          "kind": "function",
+          "file_path": "src/routes.ts",
+          "line": 8,
+          "start_line": 8,
+          "end_line": 20,
+          "call_line": 11,
+          "confidence": 1.0,
+          "distance": 1,
+          "test": false,
+          "via": { "name": "authenticate", "file_path": "src/auth.ts", "line": 12 }
+        },
+        {
+          "name": "loginTest",
+          "kind": "function",
+          "file_path": "tests/routes.test.ts",
+          "line": 4,
+          "start_line": 4,
+          "end_line": 9,
+          "call_line": 6,
+          "confidence": 1.0,
+          "distance": 2,
+          "test": true,
+          "via": { "name": "login", "file_path": "src/routes.ts", "line": 8 }
+        }
+      ]
+    }
+  ]
+}
 ```
 
 ## Shared server (HTTP)

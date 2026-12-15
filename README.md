@@ -71,7 +71,7 @@ codex plugin marketplace add pleaseai/claude-code-plugins
 codex plugin add csp@pleaseai
 ```
 
-On Claude Code, `csp` adds a `csp-search` sub-agent and skill that call the `csp` CLI, and `csp-mcp` registers the `csp` MCP server (`search`, `find_related`). The Codex plugin bundles both the MCP server and the `csp-search` skill. Requires [Bun](https://bun.sh) on your `PATH` so `bunx` can launch the server (the helper also works with a Homebrew-installed `csp`). See [plugins/csp](plugins/csp/README.md) and [plugins/csp-mcp](plugins/csp-mcp/README.md) for details.
+On Claude Code, `csp` adds a `csp-search` sub-agent and skill that call the `csp` CLI, and `csp-mcp` registers the `csp` MCP server (`search`, `find_related`, `def`, `neighbors`, `impact`). The Codex plugin bundles both the MCP server and the `csp-search` skill. Requires [Bun](https://bun.sh) on your `PATH` so `bunx` can launch the server (the helper also works with a Homebrew-installed `csp`). See [plugins/csp](plugins/csp/README.md) and [plugins/csp-mcp](plugins/csp-mcp/README.md) for details.
 
 ### AGENTS.md
 
@@ -133,6 +133,16 @@ Use `csp find-related` to discover code similar to a known location (pass `file_
 csp find-related src/auth.ts 42 ./my-project
 ```
 
+Use the graph commands when the question names a symbol instead of describing intent. Names are exact and case-sensitive:
+
+```bash
+csp def CspIndex ./my-project                                    # where is CspIndex defined
+csp neighbors --name search ./my-project                         # direct callers, callees, test callers, file imports and importers
+csp impact --file src/auth.ts --line 42 ./my-project --depth 2   # what might break: transitive callers, test callers flagged
+```
+
+`neighbors` and `impact` take a `--name`, or a `--file` and `--line` from a prior result. `impact` follows callers up to `--depth` (default 3) and skips edges below `--min-confidence` (default 0.8). Edges are resolved by name without types, so they can miss or over-match a call, and they cover code only. Use `csp search` for questions about intent.
+
 `path` defaults to the current directory when omitted; git URLs are accepted. Pass several paths or URLs to search related repos together, e.g. when this project calls a service defined in a sibling repo. Result paths are then prefixed with the repo name and the output includes a `repos` map from prefix to location:
 
 ```bash
@@ -146,11 +156,12 @@ If `csp` is not on `$PATH`, use `bunx @pleaseai/csp` in its place.
 ### Workflow
 
 1. Start with `csp search` to find relevant chunks. The index is built and cached automatically.
-2. Use `--content docs` for documentation, `--content config` for config files, or `--content all` for everything.
-3. Navigate directly to the returned `file_path` at `start_line`. `file_path` is relative to the searched path (e.g. `./my-project/<file_path>`); git URL results have no local checkout, so open them in your own clone or on the remote. Do not re-search or grep for the same content.
-4. Optionally use `csp find-related` with a promising result's `file_path` and `start_line` to discover related implementations.
-5. If the answer may live in a dependent or sibling repo, pass all relevant repo paths to one `csp search` call.
-6. Use grep only when you need every occurrence of a literal string across the whole repo (e.g., all callers of a renamed function).
+2. If the question names a symbol, use `csp def` to find where it is defined, `csp neighbors` for its direct callers and callees, or `csp impact` for what a change might break.
+3. Use `--content docs` for documentation, `--content config` for config files, or `--content all` for everything.
+4. Navigate directly to the returned `file_path` at `start_line`. `file_path` is relative to the searched path (e.g. `./my-project/<file_path>`); git URL results have no local checkout, so open them in your own clone or on the remote. Do not re-search or grep for the same content.
+5. Optionally use `csp find-related` with a promising result's `file_path` and `start_line` to discover related implementations.
+6. If the answer may live in a dependent or sibling repo, pass all relevant repo paths to one `csp search` call.
+7. Use grep only when you need every occurrence of a literal string across the whole repo (e.g., all callers of a renamed function).
 ````
 
 </details>
@@ -349,16 +360,84 @@ Add to `~/.config/zed/settings.json` (or `.zed/settings.json` in your project):
 |------|-------------|
 | `search` | Search a codebase with a natural-language or code query. Pass `repo` as a local directory path or an https:// git URL, or a list of them to search several repos together. |
 | `find_related` | Given a file path and line number, return chunks semantically similar to the code at that location. |
+| `def` | Return every definition of a symbol name (exact, case-sensitive) with its file, line and kind. Takes `name`. |
+| `neighbors` | Return the direct callers, callees, test callers and file imports of one symbol. Takes `name`, or `file_path` and `line`, plus an optional `limit`. |
+| `impact` | Return the transitive callers of one symbol, nearest first, with a test flag on each. Takes `name`, or `file_path` and `line`, plus optional `depth`, `min_confidence` and `limit`. |
 
 With a list as `repo`, the repos are searched as one corpus: each is indexed and cached on its own, and the most recent merge is reused until one of its indexes is rebuilt or leaves the cache. Local paths are rebuilt when their files change; git URLs are not fetched again. Result paths are prefixed with the repo name (`service-b/src/invoices.ts`) and the output includes a `repos` map from prefix to absolute path or URL. Pass the same list and a prefixed path to `find_related`. Duplicate entries are ignored, including other spellings of the same repo (`./r` and `r/`, or a git URL with and without a trailing `/` or `.git`), and an empty list is an error. The server's `--ref` applies only when `repo` is omitted, so it never applies to a list entry.
 
-Both tools accept `max_snippet_lines` to cap the code returned per result. It defaults to `10` — a signature-plus-first-lines preview that lets an agent confirm a location cheaply, then navigate to the file for full context. Pass `0` for the location only, or `null` for the full chunk when the preview lacks context.
+`search` and `find_related` accept `max_snippet_lines` to cap the code returned per result. It defaults to `10` — a signature-plus-first-lines preview that lets an agent confirm a location cheaply, then navigate to the file for full context. Pass `0` for the location only, or `null` for the full chunk when the preview lacks context.
 
 Each result carries `file_path`, `start_line`, `end_line` and `score`, plus `content` unless `max_snippet_lines` is `0`. When a test reaches the result through call-graph edges with confidence of at least 0.8, the result also carries `covering_test`: the `file_path`, `start_line` and `end_line` of the nearest such test that calls the result's function, directly or through one other function. The key is omitted when no such test reaches the result, and a result that is itself in a test file never has one. It does not change the ranking.
 
-Both tools also accept `content` (`code`, `docs`, `config`, or `all`) to choose what a single call searches, e.g. `content: "docs"` to look up a guide in a repo the server otherwise indexes as code. It defaults to the server's configured content (below). Each distinct content selection is indexed and cached separately for the session.
+Every tool also accepts `content` (`code`, `docs`, `config`, or `all`) to choose what a single call searches, e.g. `content: "docs"` to look up a guide in a repo the server otherwise indexes as code. It defaults to the server's configured content (below). Each distinct content selection is indexed and cached separately for the session.
 
 By default the MCP server indexes only code files. To also index documentation, config, or everything, append `--content docs`, `--content config`, or `--content all` to the server command, or a combination, e.g. `--content code docs`. For example, in Claude Code: `claude mcp add csp -s user -- bunx @pleaseai/csp mcp --content all`.
+
+#### Graph tools
+
+`def`, `neighbors` and `impact` read the call graph that `csp` builds while it indexes code. They take `repo` and `content` like `search`, and they reuse the same index cache, so no rebuild is needed. With several repos, the output carries a `repos` map from each prefix to its source, as `search` does.
+
+- **Target.** `neighbors` and `impact` take either `name`, or `file_path` and `line`, never both. A name matches exactly and is case-sensitive. A line selects the innermost symbol whose definition spans it, so a line inside a method targets the method, not its class. Passing neither form, or a mix, returns `Pass either name, or file_path and line.`
+- **Several definitions.** A name with more than one definition returns one group per definition, each with its own results.
+- **`neighbors`** returns `callers` (non-test), `callees`, `tests` (test callers), and the file's `imports` and `imported_by` paths. Each call entry has its location, `call_line` and `confidence`. A call at file level has a null `name` and `kind`. Each list holds at most `limit` entries (default 50) and an `omitted` object reports how many a truncated list left out.
+- **`impact`** lists transitive callers breadth-first, each once at its shortest `distance`, with the `confidence` of the edge that reached it, a `test` flag and `via`, the symbol it calls. It follows only edges at or above `min_confidence` (0 to 1, default 0.8) up to `depth` hops (1 to 10, default 3), and lists the nearest `limit` callers (default 50) with the rest counted in `omitted`. File-level callers are listed but not followed further. Pass a lower `min_confidence` to include ambiguous name matches, which score 1/k for k candidates.
+- **Order.** Entries sort by distance, then path, line and name, so two calls on the same index return identical output.
+- **No match is not an error.** An unknown name, or a line outside every symbol, returns an empty result with a `message`. For a line outside every symbol, `neighbors` still returns the file's imports in a `file` object. A depth, confidence or limit outside its range is rejected with a message that names the range.
+- **Several repos.** Paths carry the repo label, and edges never cross repos.
+
+Edges are resolved by name with no type information, so they can miss a dynamic call or match a common name more widely than intended. These tools cover code only: bash, haskell, php and zig have no symbols. They do not change search ranking.
+
+For example, `impact` with `{"name": "authenticate", "depth": 2}` returns:
+
+```json
+{
+  "target": { "name": "authenticate" },
+  "depth": 2,
+  "min_confidence": 0.8,
+  "limit": 50,
+  "groups": [
+    {
+      "definition": {
+        "name": "authenticate",
+        "kind": "function",
+        "file_path": "src/auth.ts",
+        "line": 12,
+        "start_line": 12,
+        "end_line": 30
+      },
+      "callers": [
+        {
+          "name": "login",
+          "kind": "function",
+          "file_path": "src/routes.ts",
+          "line": 8,
+          "start_line": 8,
+          "end_line": 20,
+          "call_line": 11,
+          "confidence": 1.0,
+          "distance": 1,
+          "test": false,
+          "via": { "name": "authenticate", "file_path": "src/auth.ts", "line": 12 }
+        },
+        {
+          "name": "loginTest",
+          "kind": "function",
+          "file_path": "tests/routes.test.ts",
+          "line": 4,
+          "start_line": 4,
+          "end_line": 9,
+          "call_line": 6,
+          "confidence": 1.0,
+          "distance": 2,
+          "test": true,
+          "via": { "name": "login", "file_path": "src/routes.ts", "line": 8 }
+        }
+      ]
+    }
+  ]
+}
+```
 
 ### Shared server (HTTP)
 
@@ -503,11 +582,41 @@ csp search "deployment guide" ./my-project --content docs   # or: config, all
 
 # Find code similar to a known location
 csp find-related src/auth.ts 42 ./my-project
+
+# Where is a name defined?
+csp def authenticate ./my-project
+
+# Direct callers, callees, tests and imports of a symbol, by name or by file and line
+csp neighbors --name authenticate ./my-project
+csp neighbors --file src/auth.ts --line 42 ./my-project --limit 20
+
+# Transitive callers that may break when a symbol changes
+csp impact --name authenticate ./my-project --depth 2 --min-confidence 0.5
 ```
 
 `--content` accepts `code` (default), `docs`, `config`, or `all`. `path` defaults to the current directory when omitted; git URLs are accepted. If `csp` is not on `$PATH`, use `bunx @pleaseai/csp` in its place.
 
 `csp search` and `csp find-related` print JSON with the same result fields as the MCP tools, including `covering_test` when a test reaches a result (see [Tools](#tools)).
+
+`csp def`, `csp neighbors` and `csp impact` print the same pretty-printed JSON as the MCP tools of the same names, byte for byte, so the examples under [Graph tools](#graph-tools) apply to both. They take `--content`, `--index` and `--ref` like `find-related`, and several paths merge into one corpus the same way. `neighbors` and `impact` need either `--name`, or `--file` with `--line`, and `impact` also accepts `--depth` (1 to 10), `--min-confidence` (0 to 1) and `--limit`. On a bad request, such as a depth out of range, the CLI prints the message to stderr. Library validation failures, such as a `--depth` out of range, exit with status 1; argument-parsing errors, such as `--file` without `--line`, exit with status 2. With several paths, the output carries a `repos` map from each prefix to its source, as `search` does. A name or line that matches nothing is not an error: it prints an empty result with a `message`.
+
+For example, `csp def authenticate ./my-project` prints:
+
+```json
+{
+  "name": "authenticate",
+  "definitions": [
+    {
+      "name": "authenticate",
+      "kind": "function",
+      "file_path": "src/auth.ts",
+      "line": 12,
+      "start_line": 12,
+      "end_line": 30
+    }
+  ]
+}
+```
 
 Passing several paths or URLs searches them as one corpus, so a query from repo A can find an endpoint defined in repo B. Each index is cached per repo and merged at query time; the merged index is never saved. Result paths are prefixed with the repo name (`service-b/src/invoices.ts`; a repeated name becomes `service-b-2`) and the output includes a `repos` map from prefix to absolute path or URL. To search across all repos from a known location, pass the prefixed path to `find-related` along with the same paths (`csp find-related service-b/src/invoices.ts 12 ./service-a ./service-b`). Spellings of the same repo (`./r` and `r/`, or a git URL with and without a trailing `/` or `.git`) are searched once, under the first spelling given. `--index` and `--ref` each name a single source, so combining either with several paths is an error.
 
@@ -596,7 +705,7 @@ Explicit index paths written with `csp index -o <path>` are not part of the auto
 
 `csp` is usable as a library two ways: the **Rust crate**, or a **JavaScript/TypeScript SDK** (`@pleaseai/csp-sdk`) that binds the same core natively via napi-rs.
 
-**Rust** — published on crates.io as [**`code-search-please`**](https://crates.io/crates/code-search-please) (the short name `csp` was already taken). The library name stays `csp`, so you depend on `code-search-please` but still write `use csp::...`. It exposes `CspIndex` with `from_path` / `from_git` / `search` / `find_related`, plus the `ContentType` enum and the ranking pipeline.
+**Rust** — published on crates.io as [**`code-search-please`**](https://crates.io/crates/code-search-please) (the short name `csp` was already taken). The library name stays `csp`, so you depend on `code-search-please` but still write `use csp::...`. It exposes `CspIndex` with `from_path` / `from_git` / `search` / `find_related` / `definitions` / `neighbors` / `impact`, plus the `ContentType` enum and the ranking pipeline.
 
 The crate ships the `csp` CLI too (behind the default-on `cli` feature). As a **library** dependency, disable default features to skip the CLI stack (`clap` / `tokio` / `rmcp`):
 
@@ -617,6 +726,8 @@ for r in &results {
     println!("{}:{}-{}", r.chunk.file_path, r.chunk.start_line, r.chunk.end_line);
 }
 ```
+
+`CspIndex::definitions(name)`, `neighbors(&SymbolTarget, limit)` and `impact(&SymbolTarget, &ImpactOptions)` answer the graph queries from the same index and return serializable structs (`csp::graph::DefResult`, `NeighborsResult`, `ImpactResult`). A `SymbolTarget` is `Name(String)` or `Location { file_path, line }`. `neighbors` and `impact` return `Err` with a message naming the range when an option is out of range. The `@pleaseai/csp-sdk` bindings do not expose these queries yet.
 
 `CspIndex::from_path_incremental(path, &options, index_dir)` builds the same index but reuses the unchanged files of one saved in `index_dir` with `save`. A file that was split by lines only because its grammar couldn't be loaded is re-chunked once that grammar loads. When `index_dir` holds no index, or one built with other settings, it builds in full.
 

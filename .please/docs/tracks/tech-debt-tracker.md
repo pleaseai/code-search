@@ -10,6 +10,7 @@
 | TD-005 | ast-definition-symbols-20261211 | A definition tree-sitter wraps in an `ERROR` node (C++ `struct` after an unexpanded macro line) is invisible to the tags query, so its chunk counts as parsed with no definitions and loses the definition boost. Whole-chunk regex fallback was measured and reverted (ADR-0009) | Low | 2026-12-11 |
 | TD-006 | call-graph-signals-20261215 | Call edges resolve by name only, so 51.4% (javascript) to 99.6% (sourcepawn) of edges are ambiguous and only unique or locally resolved names feed `covering_test`. Type- or import-aware resolution is the prerequisite for retrying a graph ranking signal (ADR-0010) | Low | 2026-12-15 |
 | TD-007 | call-graph-signals-20261215 | bash, haskell, php and zig have no tags query, so they produce no graph facts and no `covering_test`; the Node SDK does not expose `covering_test` | Low | 2026-12-15 |
+| TD-008 | graph-query-tools-20261215 | `impact` validates `depth`/`min_confidence`/`limit` only after loading the index, so a bad value on a cold cache builds the index before failing; the Node SDK does not expose `def`/`neighbors`/`impact` (ADR-0011) | Low | 2026-12-15 |
 
 ## Resolved
 

@@ -6,6 +6,7 @@
 
 mod clear;
 mod file_types;
+mod graph;
 mod init;
 mod init_pointer;
 mod init_skill;
@@ -30,7 +31,7 @@ struct Cli {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-enum ContentFilter {
+pub(crate) enum ContentFilter {
     Code,
     Docs,
     Config,
@@ -102,6 +103,12 @@ enum Command {
         #[arg(long = "ref")]
         git_ref: Option<String>,
     },
+    /// Show where a symbol name is defined.
+    Def(graph::DefArgs),
+    /// Show the direct callers, callees, tests and imports of a symbol.
+    Neighbors(graph::NeighborsArgs),
+    /// Show what may break when a symbol changes: its transitive callers.
+    Impact(graph::ImpactArgs),
     /// Build a pre-built index and write it to a directory.
     Index {
         path: Option<String>,
@@ -175,7 +182,7 @@ const EXIT_FAILURE: u8 = 1;
 
 /// Resolve `--content` flags to content types (empty → code-only; `all` → all),
 /// in [`ContentType::normalize`]'s canonical form.
-fn resolve_content(filters: &[ContentFilter]) -> Vec<ContentType> {
+pub(crate) fn resolve_content(filters: &[ContentFilter]) -> Vec<ContentType> {
     if filters.is_empty() {
         return vec![ContentType::Code];
     }
@@ -293,6 +300,9 @@ fn dispatch_with_stats(command: Command, stats_file: &Path) -> u8 {
                 }
             }
         }
+        Command::Def(args) => graph::run_def(args),
+        Command::Neighbors(args) => graph::run_neighbors(args),
+        Command::Impact(args) => graph::run_impact(args),
         Command::FindRelated {
             file,
             line,
