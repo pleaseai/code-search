@@ -11,8 +11,9 @@ use std::sync::Arc;
 
 use crate::graph::{CallGraph, CoveringTest};
 use crate::indexing::sparse::selector_to_mask;
-use crate::ranking::boosting::{apply_query_boost, boost_multi_chunk_files};
-use crate::ranking::penalties::rerank_top_k;
+use crate::ranking::boosting::{apply_query_boost_traced, boost_multi_chunk_files_traced};
+use crate::ranking::penalties::rerank_top_k_traced;
+use crate::ranking::signals::{Signal, SignalLog};
 use crate::ranking::weighting::resolve_alpha;
 use crate::ranking::Scores;
 use crate::types::Chunk;
@@ -190,6 +191,57 @@ pub fn search(
     top_k: usize,
     options: &SearchOptions,
 ) -> Vec<SearchResult> {
+    search_impl(
+        query,
+        model,
+        semantic_index,
+        sparse_index,
+        chunks,
+        top_k,
+        options,
+        false,
+    )
+    .into_iter()
+    .map(|(result, _)| result)
+    .collect()
+}
+
+/// [`search`] that also reports, per result, the ranking signals that changed
+/// its score (pipeline order; empty when no stage touched it). Same code path
+/// as `search`, so order and scores are identical.
+pub fn search_traced(
+    query: &str,
+    model: &impl EmbeddingModel,
+    semantic_index: &impl VectorBackend,
+    sparse_index: &impl SparseBackend,
+    chunks: &[Chunk],
+    top_k: usize,
+    options: &SearchOptions,
+) -> Vec<(SearchResult, Vec<Signal>)> {
+    search_impl(
+        query,
+        model,
+        semantic_index,
+        sparse_index,
+        chunks,
+        top_k,
+        options,
+        true,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn search_impl(
+    query: &str,
+    model: &impl EmbeddingModel,
+    semantic_index: &impl VectorBackend,
+    sparse_index: &impl SparseBackend,
+    chunks: &[Chunk],
+    top_k: usize,
+    options: &SearchOptions,
+    record_signals: bool,
+) -> Vec<(SearchResult, Vec<Signal>)> {
+    let mut signal_log = record_signals.then(SignalLog::new);
     let alpha_weight = resolve_alpha(query, options.alpha);
     let rerank = options.rerank.unwrap_or(true);
     let selector = options.selector.as_deref();
@@ -240,10 +292,16 @@ pub fn search(
     combined.retain(|_, &mut score| score != 0.0);
 
     let ranked: Vec<(usize, f64)> = if rerank {
-        boost_multi_chunk_files(&mut combined, chunks);
-        let boosted = apply_query_boost(&combined, query, chunks);
+        boost_multi_chunk_files_traced(&mut combined, chunks, signal_log.as_mut());
+        let boosted = apply_query_boost_traced(&combined, query, chunks, signal_log.as_mut());
         // Path penalties apply only when the sparse leg contributes (alpha_weight < 1.0).
-        rerank_top_k(&boosted, chunks, top_k, alpha_weight < 1.0)
+        rerank_top_k_traced(
+            &boosted,
+            chunks,
+            top_k,
+            alpha_weight < 1.0,
+            signal_log.as_mut(),
+        )
     } else {
         let mut entries: Vec<(usize, f64)> = combined.iter().map(|(&i, &s)| (i, s)).collect();
         entries.sort_by(|a, b| b.1.total_cmp(&a.1));
@@ -253,16 +311,25 @@ pub fn search(
 
     ranked
         .into_iter()
-        .map(|(idx, score)| SearchResult {
-            chunk: chunks[idx].clone(),
-            score,
-            covering_test: options
-                .graph
+        .map(|(idx, score)| {
+            let result = SearchResult {
+                chunk: chunks[idx].clone(),
+                score,
+                covering_test: options
+                    .graph
+                    .as_ref()
+                    .and_then(|graph| graph.covering_test(idx, chunks)),
+            };
+            let signals = signal_log
                 .as_ref()
-                .and_then(|graph| graph.covering_test(idx, chunks)),
+                .map(|log| log.signals_for(idx))
+                .unwrap_or_default();
+            (result, signals)
         })
         .collect()
 }
 
+#[cfg(test)]
+mod signals_tests;
 #[cfg(test)]
 mod tests;

@@ -7,12 +7,13 @@
 //! rejects.)
 
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
 use indexmap::IndexMap;
 use regex::Regex;
 
+use super::signals::{Signal, SignalLog};
 use crate::types::Chunk;
 
 pub const STRONG_PENALTY: f64 = 0.3;
@@ -73,33 +74,70 @@ pub fn is_test_path(file_path: &str) -> bool {
     TEST_FILE_RE.is_match(&normalised) || TEST_DIR_RE.is_match(&normalised)
 }
 
-/// Return a combined multiplicative penalty for all applicable path patterns.
-pub fn file_path_penalty(file_path: &str) -> f64 {
-    let normalised = file_path.replace('\\', "/");
-    let mut penalty = 1.0;
+/// The named multiplicative components of a path's penalty; `1.0` = not applicable.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PathPenalties {
+    pub test_file: f64,
+    pub reexport: f64,
+    pub compat: f64,
+    pub examples: f64,
+    pub declaration_file: f64,
+}
 
-    if is_test_path(file_path) {
-        penalty *= STRONG_PENALTY;
+impl PathPenalties {
+    /// Product of the components, multiplied in the historical order (test,
+    /// re-export, compat, examples, declaration) so the float is bit-identical.
+    pub fn product(&self) -> f64 {
+        let mut penalty = 1.0;
+        penalty *= self.test_file;
+        penalty *= self.reexport;
+        penalty *= self.compat;
+        penalty *= self.examples;
+        penalty *= self.declaration_file;
+        penalty
     }
+
+    /// Signals for the components that changed the score, in pipeline order.
+    pub fn signals(&self) -> Vec<Signal> {
+        let mut out = Vec::new();
+        if self.test_file != 1.0 {
+            out.push(Signal::TestFilePenalty);
+        }
+        if self.reexport != 1.0 {
+            out.push(Signal::ReexportPenalty);
+        }
+        if self.declaration_file != 1.0 {
+            out.push(Signal::DeclarationFilePenalty);
+        }
+        if self.compat != 1.0 || self.examples != 1.0 {
+            out.push(Signal::CompatExamplePenalty);
+        }
+        out
+    }
+}
+
+/// Break the path penalty into its named components.
+pub fn path_penalties(file_path: &str) -> PathPenalties {
+    let normalised = file_path.replace('\\', "/");
     // Match Python's `Path(file_path).name` (POSIX): only `/` is a separator,
     // so backslashes in the raw path are part of the filename.
     let basename = match file_path.rfind('/') {
         Some(i) => &file_path[i + 1..],
         None => file_path,
     };
-    if REEXPORT_FILENAMES.contains(&basename) {
-        penalty *= MODERATE_PENALTY;
+    let factor = |applies: bool, penalty: f64| if applies { penalty } else { 1.0 };
+    PathPenalties {
+        test_file: factor(is_test_path(file_path), STRONG_PENALTY),
+        reexport: factor(REEXPORT_FILENAMES.contains(&basename), MODERATE_PENALTY),
+        compat: factor(COMPAT_DIR_RE.is_match(&normalised), STRONG_PENALTY),
+        examples: factor(EXAMPLES_DIR_RE.is_match(&normalised), STRONG_PENALTY),
+        declaration_file: factor(TYPE_DEFS_RE.is_match(&normalised), MILD_PENALTY),
     }
-    if COMPAT_DIR_RE.is_match(&normalised) {
-        penalty *= STRONG_PENALTY;
-    }
-    if EXAMPLES_DIR_RE.is_match(&normalised) {
-        penalty *= STRONG_PENALTY;
-    }
-    if TYPE_DEFS_RE.is_match(&normalised) {
-        penalty *= MILD_PENALTY;
-    }
-    penalty
+}
+
+/// Return a combined multiplicative penalty for all applicable path patterns.
+pub fn file_path_penalty(file_path: &str) -> f64 {
+    path_penalties(file_path).product()
 }
 
 /// Descending comparison for scores, treating incomparable (`NaN`) as equal so
@@ -118,19 +156,37 @@ pub fn rerank_top_k(
     top_k: usize,
     penalise_paths: bool,
 ) -> Vec<(usize, f64)> {
+    rerank_top_k_traced(scores, chunks, top_k, penalise_paths, None)
+}
+
+/// [`rerank_top_k`] that also records the path-penalty components and the
+/// file-saturation decay that changed each returned chunk's score.
+pub fn rerank_top_k_traced(
+    scores: &super::Scores,
+    chunks: &[Chunk],
+    top_k: usize,
+    penalise_paths: bool,
+    mut log: Option<&mut SignalLog>,
+) -> Vec<(usize, f64)> {
     if scores.is_empty() || top_k == 0 {
         return Vec::new();
     }
 
     // Apply file-path penalties (cached per path), preserving insertion order.
-    let mut penalty_cache: HashMap<&str, f64> = HashMap::new();
+    let mut penalty_cache: HashMap<&str, PathPenalties> = HashMap::new();
     let mut penalised: IndexMap<usize, f64> = IndexMap::with_capacity(scores.len());
     for (&idx, &score) in scores {
         let file_path = chunks[idx].file_path.as_str();
         let pen = if penalise_paths {
-            *penalty_cache
+            let components = *penalty_cache
                 .entry(file_path)
-                .or_insert_with(|| file_path_penalty(file_path))
+                .or_insert_with(|| path_penalties(file_path));
+            if let Some(log) = log.as_deref_mut() {
+                for signal in components.signals() {
+                    log.record(idx, signal);
+                }
+            }
+            components.product()
         } else {
             1.0
         };
@@ -144,6 +200,7 @@ pub fn rerank_top_k(
 
     let mut file_selected: HashMap<&str, usize> = HashMap::new();
     let mut selected: Vec<(f64, usize)> = Vec::new();
+    let mut decayed: HashSet<usize> = HashSet::new();
     let mut min_selected = f64::INFINITY;
 
     for &idx in &ranked {
@@ -157,7 +214,11 @@ pub fn rerank_top_k(
         let mut eff_score = pen_score;
         if already >= FILE_SATURATION_THRESHOLD {
             let excess = already - FILE_SATURATION_THRESHOLD + 1;
-            eff_score *= FILE_SATURATION_DECAY.powi(excess as i32);
+            let factor = FILE_SATURATION_DECAY.powi(excess as i32);
+            eff_score *= factor;
+            if factor != 1.0 {
+                decayed.insert(idx);
+            }
         }
 
         selected.push((eff_score, idx));
@@ -173,6 +234,13 @@ pub fn rerank_top_k(
 
     selected.sort_by(|a, b| by_score_desc(a.0, b.0));
     selected.truncate(top_k);
+    if let Some(log) = log {
+        for &(_, idx) in &selected {
+            if decayed.contains(&idx) {
+                log.record(idx, Signal::FileSaturationDecay);
+            }
+        }
+    }
     selected
         .into_iter()
         .map(|(score, idx)| (idx, score))

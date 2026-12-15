@@ -44,4 +44,4 @@ pub const SERVER_INSTRUCTIONS: &str = concat!(
 mod repo_tests;
 
 #[cfg(test)]
-mod test_support;
+pub(crate) mod test_support;
