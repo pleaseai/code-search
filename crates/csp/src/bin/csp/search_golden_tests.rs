@@ -178,19 +178,15 @@ impl LoadOrBuild for GoldenSeam {
     }
 }
 
-fn every_option_on() -> ShapeOptions {
-    ShapeOptions {
-        signals: true,
-        merge_spans: true,
-        snippet_budget: Some(120),
-    }
+fn signals_on() -> ShapeOptions {
+    ShapeOptions { signals: true }
 }
 
 #[test]
 fn cli_and_mcp_give_identical_text_ac011() {
     let index = golden_index();
     let code = [ContentType::Code];
-    for shape in [ShapeOptions::default(), every_option_on()] {
+    for shape in [ShapeOptions::default(), signals_on()] {
         for cap in [None, Some(2)] {
             for query in ["Greeter", "how do I greet a user"] {
                 let cli = search_output(&index, query, 5, &shape, cap, None);
@@ -229,14 +225,13 @@ fn cli_and_mcp_give_identical_text_ac011() {
 }
 
 #[test]
-fn every_option_on_changes_the_text_but_the_default_does_not() {
+fn signals_change_the_text_but_the_default_does_not() {
     let index = golden_index();
     let default = search_output(&index, "Greeter", 5, &ShapeOptions::default(), None, None);
     assert_eq!(default, GOLDEN_SEARCH_SYMBOL);
-    let shaped = search_output(&index, "Greeter", 5, &every_option_on(), None, None);
+    let shaped = search_output(&index, "Greeter", 5, &signals_on(), None, None);
     assert_ne!(shaped, default);
     assert!(shaped.contains("\"signals\":"));
-    assert!(shaped.contains("\"merged_from\":"));
 }
 
 const GOLDEN_SEARCH_SYMBOL: &str = r##"{"query":"Greeter","results":[{"file_path":"src/greeter.py","start_line":1,"end_line":6,"score":0.11126960471222767,"content":"class Greeter:\n    def greet(self, name):\n        return 'hello ' + name\n\n    def farewell(self, name):\n        return 'bye ' + name\n"},{"file_path":"types/greeter.d.ts","start_line":1,"end_line":3,"score":0.012746642542743412,"content":"declare class Greeter {\n  greet(name: string): string\n}\n"},{"file_path":"src/__init__.py","start_line":1,"end_line":3,"score":0.00898057023065751,"content":"from .greeter import Greeter\n\n__all__ = ['Greeter']\n"},{"file_path":"src/greeter.py","start_line":8,"end_line":13,"score":0.00639344262295082,"content":"def make_greeter():\n    return Greeter()\n\n\ndef greet_all(names):\n    return [Greeter().greet(n) for n in names]\n"},{"file_path":"src/parser.py","start_line":1,"end_line":3,"score":0.005587950165957308,"content":"def parse(text):\n    tokens = text.split()\n    return [t.strip() for t in tokens]\n"}]}"##;

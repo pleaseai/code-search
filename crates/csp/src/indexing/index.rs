@@ -299,20 +299,15 @@ impl CspIndex {
         self.run_query(query, options, false)
     }
 
-    /// [`search`](Self::search) followed by the output shaping in `shape`:
-    /// ranking signals, same-file span merge, then the snippet budget.
-    /// `max_snippet_lines` is the line cap the caller will format with, so the
-    /// budget is charged for the bytes the wire carries. With
-    /// `ShapeOptions::default()` the result equals `search`.
+    /// [`search`](Self::search) with the output shaping in `shape` (ranking
+    /// signals). With `ShapeOptions::default()` the result equals `search`.
     pub fn search_shaped(
         &self,
         query: &str,
         options: &QueryOptions,
         shape: &ShapeOptions,
-        max_snippet_lines: Option<usize>,
     ) -> Vec<SearchResult> {
-        let results = self.run_query(query, options, shape.signals);
-        crate::shape::apply(results, &self.chunks, shape, max_snippet_lines)
+        self.run_query(query, options, shape.signals)
     }
 
     /// The one search path: `record_signals` reads each result's ranking
@@ -454,7 +449,6 @@ impl CspIndex {
         seed: &Chunk,
         options: &QueryOptions,
         shape: &ShapeOptions,
-        max_snippet_lines: Option<usize>,
     ) -> Vec<SearchResult> {
         let mut results = self.find_related(seed, options);
         if shape.signals {
@@ -462,7 +456,7 @@ impl CspIndex {
                 result.shape.signals = Some(Vec::new());
             }
         }
-        crate::shape::apply(results, &self.chunks, shape, max_snippet_lines)
+        results
     }
 
     /// Build a candidate-index selector from filters, or `None` when none set.

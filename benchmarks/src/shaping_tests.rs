@@ -38,9 +38,6 @@ fn whole_file_target_is_contained_by_any_code_but_not_by_none() {
     assert!(result_contains(&r, None, &[&t]));
     assert!(result_contains(&r, Some(3), &[&t]));
     assert!(!result_contains(&r, Some(0), &[&t]));
-    let mut loc = r.clone();
-    loc.shape.location_only = true;
-    assert!(!result_contains(&loc, None, &[&t]));
 }
 
 #[test]
@@ -93,7 +90,7 @@ fn any_matching_target_may_be_covered() {
 #[test]
 fn the_first_relevant_hit_decides_and_no_hit_is_not_contained() {
     let t = target("a.rs", Some((12, 25)));
-    let mut first = result(10, 29, 20);
+    let first = result(10, 29, 20);
     let mut elsewhere = result(1, 3, 3);
     elsewhere.chunk.file_path = "z.rs".into();
     let second = result(10, 29, 20);
@@ -104,111 +101,30 @@ fn the_first_relevant_hit_decides_and_no_hit_is_not_contained() {
         Some(10),
         &[&t]
     ));
-    // Location-only first hit: not contained.
-    first.shape.location_only = true;
-    assert!(!query_contained(&[first, second.clone()], None, &[&t]));
+    assert!(query_contained(&[first, second.clone()], None, &[&t]));
     assert!(query_contained(&[elsewhere.clone(), second], None, &[&t]));
     assert!(!query_contained(&[elsewhere], None, &[&t]));
     assert!(!query_contained(&[], None, &[&t]));
 }
 
 #[test]
-fn content_bytes_count_capped_utf8_and_skip_location_only() {
+fn content_bytes_count_capped_utf8() {
     let mut a = result(1, 3, 3); // "l0\nl1\nl2\n"
     a.chunk.content = "\u{e9}\nxx\nyy\n".into();
-    let mut b = result(1, 3, 3);
-    b.shape.location_only = true;
-    assert_eq!(content_bytes(&[a.clone(), b.clone()], None), 2 + 1 + 3 + 3);
-    // Cap of 2 lines joins "\u{e9}" and "xx" with a newline: 2 + 1 + 2.
-    assert_eq!(content_bytes(&[a, b], Some(2)), 5);
-}
-
-#[test]
-fn rows_cover_baseline_options_and_every_budget() {
-    let names: Vec<String> = row_specs(&[500, 900], false)
-        .into_iter()
-        .map(|r| r.name)
-        .collect();
+    let b = result(1, 3, 3); // "l0\nl1\nl2\n": 9 bytes
     assert_eq!(
-        names,
-        [
-            "baseline",
-            "signals",
-            "merge",
-            "budget=500",
-            "budget=900",
-            "all(budget=500)",
-            "all(budget=900)"
-        ]
+        content_bytes(&[a.clone(), b.clone()], None),
+        2 + 1 + 3 + 3 + 9
     );
-    assert_eq!(row_specs(&[500], true).len(), 1);
-    let all = &row_specs(&[500], false)[4];
-    assert!(all.shape.signals && all.shape.merge_spans);
-    assert_eq!(all.shape.snippet_budget, Some(500));
-}
-
-fn setting(name: &str, rows: &[(&str, f64, f64)]) -> SettingReport {
-    SettingReport {
-        setting: name.into(),
-        max_snippet_lines: None,
-        rows: rows
-            .iter()
-            .map(|(r, t, c)| RowReport {
-                row: r.to_string(),
-                mean_tokens: *t,
-                contained_share: *c,
-                mean_content_bytes: 0.0,
-            })
-            .collect(),
-        signals_added_tokens: None,
-    }
+    // Cap of 2 lines joins "\u{e9}" and "xx" with a newline (5 bytes); b gives "l0\nl1" (5).
+    assert_eq!(content_bytes(&[a, b], Some(2)), 10);
 }
 
 #[test]
-fn gate_needs_fewer_tokens_and_no_lost_containment_at_both_settings() {
-    let full = setting(
-        "full",
-        &[
-            ("baseline", 100.0, 0.5),
-            ("merge", 90.0, 0.5),
-            ("budget=1", 80.0, 0.4),
-            ("budget=2", 95.0, 0.5),
-        ],
-    );
-    let cap = setting(
-        "cap10",
-        &[
-            ("baseline", 50.0, 0.3),
-            ("merge", 50.0, 0.3),
-            ("budget=1", 40.0, 0.4),
-            ("budget=2", 45.0, 0.3),
-        ],
-    );
-    let gate = evaluate_gate(&[full, cap], &[1, 2]).unwrap();
-    // Equal tokens at the cap: merge fails.
-    assert!(!gate.merge.pass);
-    assert!(gate.merge.checks[0].pass && !gate.merge.checks[1].pass);
-    // budget=1 loses containment at full; budget=2 passes both.
-    assert!(!gate.budget_values[0].pass);
-    assert!(gate.budget_values[1].pass);
-    assert!(gate.budget_pass);
-}
-
-#[test]
-fn gate_is_absent_without_the_rows() {
-    let only = setting("full", &[("baseline", 1.0, 1.0)]);
-    assert!(evaluate_gate(&[only], &[1]).is_none());
-}
-
-#[test]
-fn budget_fails_when_no_value_passes() {
-    let s = setting(
-        "full",
-        &[
-            ("baseline", 10.0, 0.5),
-            ("merge", 9.0, 0.5),
-            ("budget=1", 10.0, 0.5),
-        ],
-    );
-    assert!(!evaluate_gate(&[s], &[1]).unwrap().budget_pass);
+fn rows_are_the_baseline_and_signals() {
+    let names: Vec<String> = row_specs(false).into_iter().map(|r| r.name).collect();
+    assert_eq!(names, ["baseline", "signals"]);
+    assert_eq!(row_specs(true).len(), 1);
+    assert!(row_specs(false)[1].shape.signals);
+    assert!(!row_specs(false)[0].shape.signals);
 }

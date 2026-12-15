@@ -43,19 +43,23 @@ metric and the dataset parsing offline.
 
 ## Measure output shaping
 
-`csp-bench shape` measures the output-shaping options (#133, ADR-0012): for
-each row (baseline, signals, span merge, each snippet budget, and all three
-together) and for both full code and the 10-line cap, the mean tokens returned
-per query (chars/4 of the exact CLI/MCP text) and the share of queries whose
-first relevant hit is fully contained in the returned code.
+`csp-bench shape` reports, for the baseline and the `signals` row and for both
+full code and the 10-line cap, the mean tokens returned per query (chars/4 of
+the exact CLI/MCP text), the share of queries whose first relevant hit is fully
+contained in the returned code, and the mean content bytes per query (#133).
 
 ```bash
-cargo run --release -p csp-bench -- shape --rows baseline              # baseline only, prints
-cargo run --release -p csp-bench -- shape --budgets 1000,2000 --gate   # writes results/shaping.json
+cargo run --release -p csp-bench -- shape                        # prints the table
+cargo run --release -p csp-bench -- shape --rows baseline        # baseline row only
+cargo run --release -p csp-bench -- shape --output /tmp/shaping.json
 ```
 
-It never writes `csp-default.json`, and its output carries no timings, so a
-rerun is byte-identical.
+It writes a file only when you pass `--output`, and it never writes
+`csp-default.json`. `benchmarks/results/shaping.json` is the evidence for
+[ADR 0012](../.please/docs/decisions/0012-search-output-shaping.md): the full
+measurement of span merge, the snippet budget and signals, recorded at commit
+`cd342ee` before span merge and the budget were removed. Those rows can no
+longer be rerun; the file stays unchanged.
 
 ## Compare ranking variants
 

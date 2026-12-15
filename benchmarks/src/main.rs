@@ -77,7 +77,7 @@ enum Command {
         per_query: Option<PathBuf>,
     },
     /// Measure output shaping: tokens per query and first-hit containment for
-    /// every shaping row, at full code and the 10-line cap (#133).
+    /// the baseline and signals rows, at full code and the 10-line cap (#133).
     Shape {
         /// Restrict to one or more repo names.
         #[arg(long = "repo")]
@@ -85,19 +85,14 @@ enum Command {
         /// Restrict to one or more languages.
         #[arg(long = "language")]
         languages: Vec<String>,
-        /// Snippet budget values in bytes, comma separated.
-        #[arg(long, value_delimiter = ',')]
-        budgets: Vec<usize>,
         /// Run only the baseline row.
         #[arg(long, value_enum)]
         rows: Option<ShapeRows>,
-        /// Results file. Defaults to benchmarks/results/shaping.json for a
-        /// full run; filtered and baseline-only runs only print unless given.
+        /// Results file. Without it the report only prints: the committed
+        /// results/shaping.json is ADR-0012's evidence and is never overwritten
+        /// by default.
         #[arg(long)]
         output: Option<PathBuf>,
-        /// Print the FR-8 verdicts for span merge and the budget.
-        #[arg(long)]
-        gate: bool,
     },
     /// List the built-in ranking variants.
     Variants,
@@ -234,19 +229,15 @@ fn real_main() -> Result<ExitCode> {
         Command::Shape {
             repos,
             languages,
-            budgets,
             rows,
             output,
-            gate,
         } => {
             shaping::command(
                 shaping::ShapeArgs {
                     repos,
                     languages,
-                    budgets,
                     baseline_only: rows.is_some(),
                     output,
-                    gate,
                 },
                 &dir,
             )?;

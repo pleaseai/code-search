@@ -31,7 +31,6 @@ pub fn search_output(
             ..Default::default()
         },
         shape,
-        max_snippet_lines,
     );
     if let Some(stats_file) = stats_file {
         save_search_stats(
@@ -70,7 +69,6 @@ pub fn find_related_output(
             ..Default::default()
         },
         shape,
-        max_snippet_lines,
     );
     if let Some(stats_file) = stats_file {
         save_search_stats(

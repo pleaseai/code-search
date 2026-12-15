@@ -1,6 +1,9 @@
-//! Output-shaping report (#133, FR-7/FR-8): for every shaping row and both
-//! snippet settings, the mean tokens returned per query and the share of
+//! Output-shaping report (#133, FR-7): for the baseline and signals rows and
+//! both snippet settings, the mean tokens returned per query and the share of
 //! queries whose first relevant hit is fully contained in the returned code.
+//! Span merge and the snippet budget were measured with this report, failed the
+//! FR-8 gate and were removed (ADR-0012); `results/shaping.json` is that
+//! recorded evidence and is never written by default.
 //!
 //! Tokens are chars/4 of the exact text the CLI and MCP print
 //! (`shaped_output::search_output`), the convention `run` already uses. Nothing
@@ -36,28 +39,15 @@ pub struct RowSpec {
     pub shape: ShapeOptions,
 }
 
-/// The rows to run: the baseline alone, or baseline, signals, merge and, for
-/// every budget, `budget=<B>` and `all(budget=<B>)`.
-pub fn row_specs(budgets: &[usize], baseline_only: bool) -> Vec<RowSpec> {
-    let row = |name: &str, signals, merge_spans, snippet_budget| RowSpec {
+/// The rows to run: the baseline alone, or the baseline and signals.
+pub fn row_specs(baseline_only: bool) -> Vec<RowSpec> {
+    let row = |name: &str, signals| RowSpec {
         name: name.to_string(),
-        shape: ShapeOptions {
-            signals,
-            merge_spans,
-            snippet_budget,
-        },
+        shape: ShapeOptions { signals },
     };
-    let mut rows = vec![row("baseline", false, false, None)];
-    if baseline_only {
-        return rows;
-    }
-    rows.push(row("signals", true, false, None));
-    rows.push(row("merge", false, true, None));
-    for &b in budgets {
-        rows.push(row(&format!("budget={b}"), false, false, Some(b)));
-    }
-    for &b in budgets {
-        rows.push(row(&format!("all(budget={b})"), true, true, Some(b)));
+    let mut rows = vec![row("baseline", false)];
+    if !baseline_only {
+        rows.push(row("signals", true));
     }
     rows
 }
@@ -73,7 +63,7 @@ pub fn tokens_of(text: &str) -> usize {
 /// `start_line <= ts` and `covered_end >= te`, where `covered_end` is the
 /// chunk's end line, or under a cap the last line the cap lets through.
 pub fn result_contains(result: &SearchResult, cap: Option<usize>, targets: &[&Target]) -> bool {
-    if result.shape.location_only || capped_content(&result.chunk.content, cap).is_none() {
+    if capped_content(&result.chunk.content, cap).is_none() {
         return false;
     }
     let c = &result.chunk;
@@ -111,7 +101,6 @@ pub fn query_contained(results: &[SearchResult], cap: Option<usize>, targets: &[
 pub fn content_bytes(results: &[SearchResult], cap: Option<usize>) -> usize {
     results
         .iter()
-        .filter(|r| !r.shape.location_only)
         .filter_map(|r| capped_content(&r.chunk.content, cap))
         .map(|s| s.len())
         .sum()
@@ -153,87 +142,13 @@ pub struct SettingReport {
     pub signals_added_tokens: Option<f64>,
 }
 
-impl SettingReport {
-    fn row(&self, name: &str) -> Option<&RowReport> {
-        self.rows.iter().find(|r| r.row == name)
-    }
-}
-
-/// One setting's check of a candidate row against the baseline.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct SettingCheck {
-    pub setting: String,
-    pub mean_tokens: f64,
-    pub baseline_mean_tokens: f64,
-    pub contained_share: f64,
-    pub baseline_contained_share: f64,
-    pub pass: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct Verdict {
-    pub option: String,
-    pub pass: bool,
-    pub checks: Vec<SettingCheck>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct GateReport {
-    pub merge: Verdict,
-    pub budget_values: Vec<Verdict>,
-    /// The budget passes iff at least one value passes.
-    pub budget_pass: bool,
-}
-
-/// FR-8 for one candidate row: at every setting, fewer mean tokens than the
-/// baseline and a contained share no lower than the baseline's.
-fn verdict(option: &str, row: &str, settings: &[SettingReport]) -> Option<Verdict> {
-    let checks = settings
-        .iter()
-        .map(|s| {
-            let (base, cand) = (s.row("baseline")?, s.row(row)?);
-            Some(SettingCheck {
-                setting: s.setting.clone(),
-                mean_tokens: cand.mean_tokens,
-                baseline_mean_tokens: base.mean_tokens,
-                contained_share: cand.contained_share,
-                baseline_contained_share: base.contained_share,
-                pass: cand.mean_tokens < base.mean_tokens
-                    && cand.contained_share >= base.contained_share,
-            })
-        })
-        .collect::<Option<Vec<_>>>()?;
-    Some(Verdict {
-        option: option.to_string(),
-        pass: checks.iter().all(|c| c.pass),
-        checks,
-    })
-}
-
-/// The FR-8 gate; `None` when a needed row was not measured. Signals are exempt.
-pub fn evaluate_gate(settings: &[SettingReport], budgets: &[usize]) -> Option<GateReport> {
-    let merge = verdict("merge", "merge", settings)?;
-    let budget_values = budgets
-        .iter()
-        .map(|b| verdict(&format!("budget={b}"), &format!("budget={b}"), settings))
-        .collect::<Option<Vec<_>>>()?;
-    let budget_pass = budget_values.iter().any(|v| v.pass);
-    Some(GateReport {
-        merge,
-        budget_values,
-        budget_pass,
-    })
-}
-
 #[derive(Debug, Clone, Serialize)]
 pub struct ShapingReport {
     pub tool: String,
     pub top_k: usize,
     pub repo_count: usize,
     pub query_count: usize,
-    pub budgets: Vec<usize>,
     pub settings: Vec<SettingReport>,
-    pub gate: Option<GateReport>,
 }
 
 /// Build the per-setting reports from accumulated counts.
@@ -271,7 +186,6 @@ fn measure_query(index: &CspIndex, task: &Task, spec: &RowSpec, cap: Option<usiz
             ..Default::default()
         },
         &spec.shape,
-        cap,
     );
     let targets: Vec<&Target> = task.all_relevant().collect();
     Acc {
@@ -286,29 +200,17 @@ fn measure_query(index: &CspIndex, task: &Task, spec: &RowSpec, cap: Option<usiz
 pub struct ShapeArgs {
     pub repos: Vec<String>,
     pub languages: Vec<String>,
-    pub budgets: Vec<usize>,
     pub baseline_only: bool,
     pub output: Option<PathBuf>,
-    pub gate: bool,
 }
 
 pub fn command(args: ShapeArgs, dir: &Path) -> Result<()> {
-    if args.gate && args.baseline_only {
-        bail!("--gate needs every row; drop --rows baseline");
-    }
-    if !args.baseline_only && args.budgets.is_empty() {
-        bail!("pass --budgets <B1,B2,...> (bytes), or --rows baseline");
-    }
-    if args.budgets.contains(&0) {
-        bail!("a budget must be at least 1 byte");
-    }
     let root = data::bench_root()?;
     let specs = data::load_repo_specs(dir)?;
     let tasks = data::filter_tasks(data::load_tasks(dir, &specs)?, &args.repos, &args.languages);
     if tasks.is_empty() {
         bail!("no benchmark tasks matched the requested filters");
     }
-    let filtered = !args.repos.is_empty() || !args.languages.is_empty();
     let groups = data::group_tasks(tasks);
     let problems: Vec<String> = groups
         .keys()
@@ -320,7 +222,7 @@ pub fn command(args: ShapeArgs, dir: &Path) -> Result<()> {
     let options = load_pinned_model(&sync::require_model(&root, sync::DENSE)?)?;
     load_pinned_sparse_model(&sync::require_model(&root, sync::SPARSE)?)?;
 
-    let rows = row_specs(&args.budgets, args.baseline_only);
+    let rows = row_specs(args.baseline_only);
     let mut acc: BTreeMap<(usize, usize), Acc> = BTreeMap::new();
     for (si, _) in SETTINGS.iter().enumerate() {
         for ri in 0..rows.len() {
@@ -349,26 +251,17 @@ pub fn command(args: ShapeArgs, dir: &Path) -> Result<()> {
     }
 
     let settings = settings_reports(&rows, &acc);
-    let gate = evaluate_gate(&settings, &args.budgets);
     let report = ShapingReport {
         tool: "csp".to_string(),
         top_k: TOP_K,
         repo_count: groups.len(),
         query_count: groups.values().map(Vec::len).sum(),
-        budgets: args.budgets.clone(),
         settings,
-        gate,
     };
     print_table(&report);
-    if args.gate {
-        match &report.gate {
-            Some(g) => print_gate(g),
-            None => bail!("the gate needs the merge and budget rows"),
-        }
-    }
-    let output = args.output.or_else(|| {
-        (!filtered && !args.baseline_only).then(|| dir.join("results").join("shaping.json"))
-    });
+    // Only an explicit --output writes: the committed shaping.json is the
+    // ADR-0012 evidence from the full measurement and must not be clobbered.
+    let output = args.output;
     if let Some(path) = output {
         let json = serde_json::to_string_pretty(&report)? + "\n";
         std::fs::write(&path, json).with_context(|| format!("writing {}", path.display()))?;
@@ -405,42 +298,3 @@ fn print_table(report: &ShapingReport) {
         }
     }
 }
-
-fn print_gate(gate: &GateReport) {
-    println!("\nFR-8 gate (fewer mean tokens AND contained share not lower, at both settings)");
-    let show = |v: &Verdict| {
-        let detail: Vec<String> = v
-            .checks
-            .iter()
-            .map(|c| {
-                format!(
-                    "{}: tokens {:.2} vs {:.2}, contained {:.4} vs {:.4} -> {}",
-                    c.setting,
-                    c.mean_tokens,
-                    c.baseline_mean_tokens,
-                    c.contained_share,
-                    c.baseline_contained_share,
-                    if c.pass { "ok" } else { "fail" }
-                )
-            })
-            .collect();
-        println!(
-            "  {:<14} {}  ({})",
-            v.option,
-            if v.pass { "PASS" } else { "FAIL" },
-            detail.join("; ")
-        );
-    };
-    show(&gate.merge);
-    for v in &gate.budget_values {
-        show(v);
-    }
-    println!(
-        "  budget overall {}",
-        if gate.budget_pass { "PASS" } else { "FAIL" }
-    );
-}
-
-#[cfg(test)]
-#[path = "shaping_tests.rs"]
-mod tests;

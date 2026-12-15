@@ -21,13 +21,6 @@ use crate::types::Chunk;
 /// Reciprocal Rank Fusion constant.
 pub const RRF_K: usize = 60;
 
-/// A 1-indexed inclusive line range.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LineRange {
-    pub start_line: u32,
-    pub end_line: u32,
-}
-
 /// Output-shaping state of a result (csp addition, #133). The default means
 /// "not shaped": what `search` and `find_related` return.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -35,11 +28,6 @@ pub struct ResultShape {
     /// Ranking signals that changed the score. `None` = not requested;
     /// `Some(vec![])` = requested and no stage fired.
     pub signals: Option<Vec<Signal>>,
-    /// The ranges of the hits merged into this result, in line order; empty
-    /// when the result is a single unmerged hit.
-    pub merged_from: Vec<LineRange>,
-    /// The wire output omits `content` (a location-only result).
-    pub location_only: bool,
 }
 
 /// A scored search hit.
