@@ -178,6 +178,12 @@ pub fn resolve_chunk<'a>(chunks: &'a [Chunk], file_path: &str, line: u32) -> Opt
     fallback
 }
 
+/// Render a graph query answer as pretty JSON, the text the CLI prints and
+/// the MCP tools return.
+pub fn render_graph<T: serde::Serialize>(value: &T) -> String {
+    serde_json::to_string_pretty(value).unwrap_or_else(|e| e.to_string())
+}
+
 /// Compare two paths treating `\\` and `/` as the same separator, without
 /// allocating. Equivalent to upstream's `a.replace("\\", "/") == b.replace("\\", "/")`.
 fn paths_eq_normalized(a: &str, b: &str) -> bool {

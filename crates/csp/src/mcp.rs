@@ -12,12 +12,14 @@
 mod cache;
 mod content;
 mod grammars;
+mod graph_tools;
 mod models;
 mod repo;
 mod tools;
 
 pub use cache::{DiskLoadOrBuild, IndexCache, LoadOrBuild};
 pub use content::{normalize_content, resolve_content_selection, ContentSelection};
+pub use graph_tools::{def_tool, graph_target, impact_tool, neighbors_tool};
 pub use models::ModelSignature;
 pub use repo::{get_index, get_repo_index, RepoSelection};
 pub use tools::{find_related_tool, search_tool};
@@ -28,7 +30,11 @@ pub const SERVER_INSTRUCTIONS: &str = concat!(
     "Call `search` to find relevant code; call `find_related` on a result to discover similar code elsewhere. ",
     "Pass `content` (`code`, `docs`, `config`, or `all`) to choose what a single call searches; ",
     "it defaults to the server's configured content. ",
-    "Prefer these tools over Grep, Glob, or Read for any question about how code works."
+    "Prefer these tools over Grep, Glob, or Read for any question about how code works. ",
+    "For the structure of code, call `def` to find where a name is defined, `neighbors` for the direct ",
+    "callers, callees, tests and imports of one symbol, and `impact` for the transitive callers that may ",
+    "break when it changes. Their call edges are resolved by name without types, so they can miss or ",
+    "over-match, and they cover code only."
 );
 
 #[cfg(test)]

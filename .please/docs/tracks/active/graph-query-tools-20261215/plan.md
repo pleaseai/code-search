@@ -124,6 +124,8 @@ ADR-0010 is not contradicted; ADR-0011 records the public graph-query surface.
   Evidence: `cargo test -p code-search-please graph_query` -> 14 passed (12 new in graph::query::graph_query_tests); full `cargo test --workspace` green (549 lib, 86 cli), clippy -D warnings clean; `csp index crates/csp/src` + `csp search "load_or_build_index cache" --top-k 3` returned 3 results. Files: new graph/query.rs + query/graph_query_tests.rs, graph/mod.rs re-exports, CspIndex::definitions/neighbors in indexing/index.rs.
 - [x] (2026-12-15 KST) T003 Answer impact from CspIndex
   Evidence: `cargo test -p code-search-please impact` -> 13 passed (graph::query::impact_tests); full `cargo test --workspace` green (562 lib, 86 cli), clippy -D warnings clean; `csp index crates/csp/src` + `csp search "load_or_build_index cache" --top-k 3` returned results. Files: new graph/query/impact.rs + impact_tests.rs, re-exports in graph/query.rs and graph/mod.rs, CspIndex::impact.
+- [x] (2026-12-15 KST) T004 Expose def, neighbors and impact as MCP tools
+  Evidence: `cargo test -p code-search-please mcp_server` -> 14 passed (2 new: tool list + descriptions, real-Python merged two-repo calls); `mcp::tools` -> 7 passed; `graph_tools` -> 5 passed (handlers, target validation, merged repo labels); full `cargo test --workspace` green (567 lib, 88 cli), clippy -D warnings clean; csp index + search verify ran. Files: new mcp/graph_tools.rs (+ graph_tools/graph_tools_tests.rs), mcp.rs, utils.rs (render_graph), bin/csp/mcp_server.rs (+ tests).
 
 ## Decision Log
 

@@ -387,3 +387,116 @@ async fn find_related_tool_call_reports_missing_chunk() {
     // No chunk at nope.ts:1 → an error payload (string), not a hard failure.
     assert!(text.contains("error") || text.contains("No "));
 }
+
+#[test]
+fn graph_tools_are_listed_with_instructions() {
+    let tools = CspMcpServer::tool_router().list_all();
+    let names: Vec<String> = tools.iter().map(|t| t.name.to_string()).collect();
+    for expected in ["def", "neighbors", "impact"] {
+        assert!(names.iter().any(|n| n == expected), "{names:?}");
+    }
+    for tool in tools
+        .iter()
+        .filter(|t| ["def", "neighbors", "impact"].contains(&t.name.as_ref()))
+    {
+        let description = tool.description.as_deref().unwrap_or_default();
+        assert!(description.contains("resolved by name"), "{}", tool.name);
+        assert!(description.contains("code only"), "{}", tool.name);
+    }
+    for name in ["`def`", "`neighbors`", "`impact`"] {
+        assert!(SERVER_INSTRUCTIONS.contains(name), "{name}");
+    }
+    assert!(SERVER_INSTRUCTIONS.contains("resolved by name"));
+}
+
+/// Two code repos whose `handle` functions are called from their own files.
+fn call_repo(root: &std::path::Path, name: &str) -> std::path::PathBuf {
+    let dir = root.join(name);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("svc.py"),
+        "def handle(request):\n    return request\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("entry.py"),
+        "def entry(request):\n    return handle(request)\n",
+    )
+    .unwrap();
+    dir
+}
+
+fn text_of(result: &CallToolResult) -> String {
+    match &result.content[0].raw {
+        rmcp::model::RawContent::Text(t) => t.text.clone(),
+        _ => panic!("expected text content"),
+    }
+}
+
+#[tokio::test]
+async fn graph_tool_calls_label_a_merged_selection() {
+    let root = tempdir().unwrap();
+    let api = call_repo(root.path(), "api");
+    let web = call_repo(root.path(), "web");
+    let cache_home = tempdir().unwrap();
+    let server = isolated_server(&api, cache_home.path());
+    let repo = RepoSelection::Many(vec![
+        api.to_string_lossy().into_owned(),
+        web.to_string_lossy().into_owned(),
+    ]);
+
+    let def = server
+        .def(Parameters(DefParams {
+            name: "handle".into(),
+            repo: Some(repo.clone()),
+            content: None,
+        }))
+        .await
+        .unwrap();
+    let def = payload(&def);
+    let paths: Vec<&str> = def["definitions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["file_path"].as_str().unwrap())
+        .collect();
+    assert_eq!(paths, ["api/svc.py", "web/svc.py"]);
+
+    let neighbors = server
+        .neighbors(Parameters(NeighborsParams {
+            name: Some("handle".into()),
+            file_path: None,
+            line: None,
+            limit: None,
+            repo: Some(repo.clone()),
+            content: None,
+        }))
+        .await
+        .unwrap();
+    let neighbors = payload(&neighbors);
+    for (group, label) in neighbors["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(["api", "web"])
+    {
+        let callers = group["callers"].as_array().unwrap();
+        assert_eq!(callers.len(), 1);
+        assert_eq!(callers[0]["file_path"], format!("{label}/entry.py"));
+    }
+
+    let impact = server
+        .impact(Parameters(ImpactParams {
+            name: Some("handle".into()),
+            file_path: None,
+            line: None,
+            depth: Some(0),
+            min_confidence: None,
+            limit: None,
+            repo: Some(repo),
+            content: None,
+        }))
+        .await
+        .unwrap();
+    assert_eq!(text_of(&impact), "depth must be between 1 and 10, got 0");
+}
