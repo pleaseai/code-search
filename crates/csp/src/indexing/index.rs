@@ -9,7 +9,10 @@ use std::sync::Arc;
 use indexmap::IndexMap;
 
 use crate::chunking::source::DESIRED_CHUNK_LENGTH_CHARS;
-use crate::graph::{resolve, CallGraph, DefResult, FileGraphs, NeighborsResult, SymbolTarget};
+use crate::graph::{
+    resolve, CallGraph, DefResult, FileGraphs, ImpactOptions, ImpactResult, NeighborsResult,
+    SymbolTarget,
+};
 use crate::indexing::cache::sha256_hex;
 use crate::indexing::cache_orchestrator::load_previous_for_incremental;
 use crate::indexing::create::{create_index_from_path, CreateIndexOptions};
@@ -332,6 +335,15 @@ impl CspIndex {
         limit: Option<usize>,
     ) -> Result<NeighborsResult, String> {
         crate::graph::query::neighbors(&self.call_graph, target, limit)
+    }
+
+    /// Transitive callers of the target symbol (what may break).
+    pub fn impact(
+        &self,
+        target: &SymbolTarget,
+        options: &ImpactOptions,
+    ) -> Result<ImpactResult, String> {
+        crate::graph::query::impact(&self.call_graph, target, options)
     }
 
     pub fn find_related(&self, seed: &Chunk, options: &QueryOptions) -> Vec<SearchResult> {

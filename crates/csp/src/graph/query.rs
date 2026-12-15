@@ -10,6 +10,12 @@ use serde::{Serialize, Serializer};
 
 use super::{CallGraph, Edge, EdgeKind, SymbolId};
 
+mod impact;
+pub use impact::{
+    impact, ImpactEntry, ImpactGroup, ImpactOptions, ImpactResult, Via, DEFAULT_IMPACT_DEPTH,
+    DEFAULT_IMPACT_LIMIT, DEFAULT_IMPACT_MIN_CONFIDENCE,
+};
+
 /// Default length of each list in a [`NeighborsResult`].
 pub const DEFAULT_NEIGHBOR_LIMIT: usize = 50;
 
@@ -314,3 +320,5 @@ pub fn neighbors(
 
 #[cfg(test)]
 mod graph_query_tests;
+#[cfg(test)]
+mod impact_tests;

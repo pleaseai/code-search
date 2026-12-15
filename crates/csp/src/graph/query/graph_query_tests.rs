@@ -2,7 +2,7 @@ use super::*;
 use crate::graph::{resolve, CallSite, FileGraph, FileGraphs, GraphSymbol};
 use crate::types::Chunk;
 
-fn sym(name: &str, start: u32, end: u32) -> GraphSymbol {
+pub(super) fn sym(name: &str, start: u32, end: u32) -> GraphSymbol {
     GraphSymbol {
         name: name.into(),
         kind: "function".into(),
@@ -13,7 +13,7 @@ fn sym(name: &str, start: u32, end: u32) -> GraphSymbol {
     }
 }
 
-fn call(name: &str, line: u32, caller: Option<u32>) -> CallSite {
+pub(super) fn call(name: &str, line: u32, caller: Option<u32>) -> CallSite {
     CallSite {
         name: name.into(),
         line,
@@ -21,7 +21,11 @@ fn call(name: &str, line: u32, caller: Option<u32>) -> CallSite {
     }
 }
 
-fn facts(symbols: Vec<GraphSymbol>, calls: Vec<CallSite>, imports: &[&str]) -> FileGraph {
+pub(super) fn facts(
+    symbols: Vec<GraphSymbol>,
+    calls: Vec<CallSite>,
+    imports: &[&str],
+) -> FileGraph {
     FileGraph {
         symbols,
         calls,
@@ -30,14 +34,14 @@ fn facts(symbols: Vec<GraphSymbol>, calls: Vec<CallSite>, imports: &[&str]) -> F
     }
 }
 
-fn test_facts(symbols: Vec<GraphSymbol>, calls: Vec<CallSite>) -> FileGraph {
+pub(super) fn test_facts(symbols: Vec<GraphSymbol>, calls: Vec<CallSite>) -> FileGraph {
     FileGraph {
         test: true,
         ..facts(symbols, calls, &[])
     }
 }
 
-fn build(entries: Vec<(&str, FileGraph)>, merged: bool) -> CallGraph {
+pub(super) fn build(entries: Vec<(&str, FileGraph)>, merged: bool) -> CallGraph {
     let graphs: FileGraphs = entries
         .into_iter()
         .map(|(p, g)| (p.to_string(), g))
@@ -56,14 +60,14 @@ fn build(entries: Vec<(&str, FileGraph)>, merged: bool) -> CallGraph {
     resolve(&graphs, &chunks, merged)
 }
 
-fn at(file: &str, line: i64) -> SymbolTarget {
+pub(super) fn at(file: &str, line: i64) -> SymbolTarget {
     SymbolTarget::Location {
         file_path: file.into(),
         line,
     }
 }
 
-fn name(n: &str) -> SymbolTarget {
+pub(super) fn name(n: &str) -> SymbolTarget {
     SymbolTarget::Name(n.into())
 }
 

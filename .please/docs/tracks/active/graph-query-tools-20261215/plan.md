@@ -122,9 +122,12 @@ ADR-0010 is not contradicted; ADR-0011 records the public graph-query surface.
   Evidence: `cargo test -p code-search-please --bin csp init` -> 30 passed, 0 failed (drift guards included); `cargo fmt --all --check` ok; `bun run lint` exit 0. Ran in a worktree, cherry-picked onto the track branch.
 - [x] (2026-12-15 KST) T002 Answer def and neighbors from CspIndex
   Evidence: `cargo test -p code-search-please graph_query` -> 14 passed (12 new in graph::query::graph_query_tests); full `cargo test --workspace` green (549 lib, 86 cli), clippy -D warnings clean; `csp index crates/csp/src` + `csp search "load_or_build_index cache" --top-k 3` returned 3 results. Files: new graph/query.rs + query/graph_query_tests.rs, graph/mod.rs re-exports, CspIndex::definitions/neighbors in indexing/index.rs.
+- [x] (2026-12-15 KST) T003 Answer impact from CspIndex
+  Evidence: `cargo test -p code-search-please impact` -> 13 passed (graph::query::impact_tests); full `cargo test --workspace` green (562 lib, 86 cli), clippy -D warnings clean; `csp index crates/csp/src` + `csp search "load_or_build_index cache" --top-k 3` returned results. Files: new graph/query/impact.rs + impact_tests.rs, re-exports in graph/query.rs and graph/mod.rs, CspIndex::impact.
 
 ## Decision Log
 
+- 2026-12-15: T003 put the impact walk in graph/query/impact.rs (not resolve.rs, which the task's file: names) so resolve.rs and covering.rs stay untouched and under the size limit. / implement-executor
 - 2026-12-15: Phase 3 designed inline from one exploration pass; the seams were unambiguous.
 - 2026-12-15: Added trailing traceability tags to the task lines so the implement coverage gate (analyze) maps every FR/NFR/AC; the mapping follows each task's Validation line.
 
