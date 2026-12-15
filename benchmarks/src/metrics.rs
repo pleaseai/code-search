@@ -91,8 +91,8 @@ mod tests {
     use csp::types::Chunk;
 
     fn result(path: &str, start: u32, end: u32) -> SearchResult {
-        SearchResult {
-            chunk: Chunk {
+        SearchResult::new(
+            Chunk {
                 content: String::new(),
                 file_path: path.into(),
                 start_line: start,
@@ -100,9 +100,9 @@ mod tests {
                 language: None,
                 definitions: None,
             },
-            score: 0.0,
-            covering_test: None,
-        }
+            0.0,
+            None,
+        )
     }
 
     fn close(a: f64, b: f64) -> bool {

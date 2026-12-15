@@ -10,6 +10,7 @@ pub mod indexing;
 pub mod mcp;
 pub mod ranking;
 pub mod search;
+pub mod shape;
 pub mod stats;
 pub mod tokens;
 pub mod types;

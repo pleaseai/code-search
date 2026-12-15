@@ -385,11 +385,11 @@ impl CspIndex {
             if chunk.same_source(seed) {
                 continue;
             }
-            results.push(SearchResult {
-                chunk: chunk.clone(),
-                score: 1.0 - distance,
-                covering_test: self.call_graph.covering_test(index, &self.chunks),
-            });
+            results.push(SearchResult::new(
+                chunk.clone(),
+                1.0 - distance,
+                self.call_graph.covering_test(index, &self.chunks),
+            ));
             if results.len() >= top_k {
                 break;
             }

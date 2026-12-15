@@ -236,8 +236,8 @@ mod tests {
     }
 
     fn result(content: &str) -> SearchResult {
-        SearchResult {
-            chunk: Chunk {
+        SearchResult::new(
+            Chunk {
                 content: content.to_string(),
                 file_path: "a.ts".to_string(),
                 start_line: 1,
@@ -245,9 +245,9 @@ mod tests {
                 language: Some("ts".to_string()),
                 definitions: None,
             },
-            score: 0.5,
-            covering_test: None,
-        }
+            0.5,
+            None,
+        )
     }
 
     #[test]

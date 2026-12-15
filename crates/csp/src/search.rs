@@ -21,6 +21,27 @@ use crate::types::Chunk;
 /// Reciprocal Rank Fusion constant.
 pub const RRF_K: usize = 60;
 
+/// A 1-indexed inclusive line range.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LineRange {
+    pub start_line: u32,
+    pub end_line: u32,
+}
+
+/// Output-shaping state of a result (csp addition, #133). The default means
+/// "not shaped": what `search` and `find_related` return.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ResultShape {
+    /// Ranking signals that changed the score. `None` = not requested;
+    /// `Some(vec![])` = requested and no stage fired.
+    pub signals: Option<Vec<Signal>>,
+    /// The ranges of the hits merged into this result, in line order; empty
+    /// when the result is a single unmerged hit.
+    pub merged_from: Vec<LineRange>,
+    /// The wire output omits `content` (a location-only result).
+    pub location_only: bool,
+}
+
 /// A scored search hit.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SearchResult {
@@ -29,6 +50,20 @@ pub struct SearchResult {
     /// The test reaching this result through the call graph, when one does
     /// (csp addition, #132). Never affects ranking.
     pub covering_test: Option<CoveringTest>,
+    /// Output-shaping state (csp addition, #133); default on a fresh result.
+    pub shape: ResultShape,
+}
+
+impl SearchResult {
+    /// An unshaped result.
+    pub fn new(chunk: Chunk, score: f64, covering_test: Option<CoveringTest>) -> Self {
+        Self {
+            chunk,
+            score,
+            covering_test,
+            shape: ResultShape::default(),
+        }
+    }
 }
 
 /// Embedding model (parallels `model2vec.StaticModel`).
@@ -312,14 +347,14 @@ fn search_impl(
     ranked
         .into_iter()
         .map(|(idx, score)| {
-            let result = SearchResult {
-                chunk: chunks[idx].clone(),
+            let result = SearchResult::new(
+                chunks[idx].clone(),
                 score,
-                covering_test: options
+                options
                     .graph
                     .as_ref()
                     .and_then(|graph| graph.covering_test(idx, chunks)),
-            };
+            );
             let signals = signal_log
                 .as_ref()
                 .map(|log| log.signals_for(idx))
