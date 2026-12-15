@@ -106,11 +106,11 @@ impl PathPenalties {
         if self.reexport != 1.0 {
             out.push(Signal::ReexportPenalty);
         }
-        if self.declaration_file != 1.0 {
-            out.push(Signal::DeclarationFilePenalty);
-        }
         if self.compat != 1.0 || self.examples != 1.0 {
             out.push(Signal::CompatExamplePenalty);
+        }
+        if self.declaration_file != 1.0 {
+            out.push(Signal::DeclarationFilePenalty);
         }
         out
     }
@@ -216,7 +216,7 @@ pub fn rerank_top_k_traced(
             let excess = already - FILE_SATURATION_THRESHOLD + 1;
             let factor = FILE_SATURATION_DECAY.powi(excess as i32);
             eff_score *= factor;
-            if factor != 1.0 {
+            if log.is_some() && factor != 1.0 {
                 decayed.insert(idx);
             }
         }

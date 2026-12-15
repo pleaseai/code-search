@@ -298,3 +298,7 @@ fn print_table(report: &ShapingReport) {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "shaping_tests.rs"]
+mod tests;

@@ -18,8 +18,8 @@ pub enum Signal {
     EmbeddedSymbol,
     TestFilePenalty,
     ReexportPenalty,
-    DeclarationFilePenalty,
     CompatExamplePenalty,
+    DeclarationFilePenalty,
     FileSaturationDecay,
 }
 
@@ -93,7 +93,7 @@ mod tests {
     #[test]
     fn path_penalty_components_name_each_applicable_rule() {
         use crate::ranking::penalties::{file_path_penalty, path_penalties};
-        let cases: [(&str, &[Signal]); 6] = [
+        let cases: [(&str, &[Signal]); 7] = [
             ("src/lib.py", &[]),
             ("tests/test_lib.py", &[Signal::TestFilePenalty]),
             ("pkg/__init__.py", &[Signal::ReexportPenalty]),
@@ -106,6 +106,11 @@ mod tests {
                     Signal::ReexportPenalty,
                     Signal::CompatExamplePenalty,
                 ],
+            ),
+            // Compat/examples is applied before the declaration penalty.
+            (
+                "src/examples/types/index.d.ts",
+                &[Signal::CompatExamplePenalty, Signal::DeclarationFilePenalty],
             ),
         ];
         for (path, expected) in cases {

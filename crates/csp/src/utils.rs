@@ -1,5 +1,7 @@
 //! Misc utilities. Port of semble `utils.py`.
 
+use std::borrow::Cow;
+
 use indexmap::IndexMap;
 use serde_json::{json, Value};
 
@@ -57,9 +59,9 @@ pub fn result_to_dict(result: &SearchResult, max_snippet_lines: Option<usize>) -
 /// cap omits it (`Some(0)`), the whole content for `None`, else its first `n`
 /// lines. The one place the cap is applied, shared by the formatter and the
 /// bench containment metric so both see the same bytes.
-pub fn capped_content(content: &str, max_snippet_lines: Option<usize>) -> Option<String> {
+pub fn capped_content(content: &str, max_snippet_lines: Option<usize>) -> Option<Cow<'_, str>> {
     match max_snippet_lines {
-        None => Some(content.to_string()),
+        None => Some(Cow::Borrowed(content)),
         Some(0) => None,
         Some(n) => {
             // Python `splitlines()` also breaks on bare `\r`; `str::lines()`
@@ -69,7 +71,7 @@ pub fn capped_content(content: &str, max_snippet_lines: Option<usize>) -> Option
                 .take(n)
                 .map(|l| l.trim_end_matches(['\r', '\n']))
                 .collect();
-            Some(snippet.join("\n"))
+            Some(Cow::Owned(snippet.join("\n")))
         }
     }
 }
