@@ -3,6 +3,7 @@ use std::path::Path;
 
 use csp::indexing::index::LoadOptions;
 use csp::mcp::{def_tool, impact_tool, neighbors_tool, DiskLoadOrBuild, IndexCache};
+use csp::types::ContentType;
 use tempfile::tempdir;
 
 use super::*;
@@ -37,17 +38,17 @@ fn parse(args: &[&str]) -> Result<Command, clap::Error> {
 
 #[test]
 fn clap_parses_each_subcommand() {
-    assert!(matches!(
-        parse(&["def", "parse", "."]),
-        Ok(Command::Def { .. })
-    ));
+    assert!(matches!(parse(&["def", "parse", "."]), Ok(Command::Def(_))));
     assert!(matches!(
         parse(&["neighbors", "--name", "parse", "--limit", "3"]),
-        Ok(Command::Neighbors { limit: Some(3), .. })
+        Ok(Command::Neighbors(NeighborsArgs { limit: Some(3), .. }))
     ));
     assert!(matches!(
         parse(&["neighbors", "--file", "lib.py", "--line", "2"]),
-        Ok(Command::Neighbors { line: Some(2), .. })
+        Ok(Command::Neighbors(NeighborsArgs {
+            symbol: SymbolArgs { line: Some(2), .. },
+            ..
+        }))
     ));
     match parse(&[
         "impact",
@@ -58,20 +59,20 @@ fn clap_parses_each_subcommand() {
         "--min-confidence",
         "0.5",
     ]) {
-        Ok(Command::Impact {
+        Ok(Command::Impact(ImpactArgs {
             depth,
             min_confidence,
             ..
-        }) => assert_eq!((depth, min_confidence), (Some(0), Some(0.5))),
+        })) => assert_eq!((depth, min_confidence), (Some(0), Some(0.5))),
         _ => panic!("impact did not parse"),
     }
     // A negative depth reaches the library check instead of clap's.
     assert!(matches!(
         parse(&["impact", "--name", "x", "--depth", "-1"]),
-        Ok(Command::Impact {
+        Ok(Command::Impact(ImpactArgs {
             depth: Some(-1),
             ..
-        })
+        }))
     ));
 }
 
@@ -178,37 +179,21 @@ fn the_exit_code_follows_the_answer() {
     let repo = sample_repo();
     let saved = tempdir().unwrap();
     built(repo.path()).save(saved.path(), None).unwrap();
-    let index = Some(saved.path().to_string_lossy().into_owned());
-    let impact = |depth| {
-        dispatch(Command::Impact {
-            name: Some("parse".into()),
-            file: None,
-            line: None,
-            paths: vec![],
-            depth,
-            min_confidence: None,
-            limit: None,
-            content: vec![],
-            index: index.clone(),
-            git_ref: None,
-        })
+    let index = saved.path().to_string_lossy().into_owned();
+    let impact = |depth: Option<i64>| {
+        let mut args: Vec<String> = ["impact", "--name", "parse", "--index", &index]
+            .map(String::from)
+            .into();
+        if let Some(depth) = depth {
+            args.extend(["--depth".to_string(), depth.to_string()]);
+        }
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        dispatch(parse(&args).unwrap())
     };
     assert_eq!(impact(None), EXIT_SUCCESS);
     assert_eq!(impact(Some(0)), EXIT_FAILURE);
-    let def = dispatch(Command::Def {
-        name: "parse".into(),
-        paths: vec![],
-        content: vec![],
-        index: index.clone(),
-        git_ref: None,
-    });
+    let def = dispatch(parse(&["def", "parse", "--index", &index]).unwrap());
     assert_eq!(def, EXIT_SUCCESS);
-    let missing = dispatch(Command::Def {
-        name: "parse".into(),
-        paths: vec![],
-        content: vec![],
-        index: Some("/nonexistent/csp-index".into()),
-        git_ref: None,
-    });
+    let missing = dispatch(parse(&["def", "parse", "--index", "/nonexistent/csp-index"]).unwrap());
     assert_eq!(missing, EXIT_FAILURE);
 }
