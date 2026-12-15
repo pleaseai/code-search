@@ -153,7 +153,7 @@ Pass `signals: true` to `search` or `find_related` to report why a result ranked
 
 | Signal | Meaning |
 |--------|---------|
-| `file_coherence` | The result's file had several chunks match, so its best chunk got the multi-chunk file boost. |
+| `file_coherence` | The chunk was the best-scoring candidate in its file, so it got the file-coherence boost, which grows with how strongly the whole file matched. |
 | `definition` | The chunk defines a symbol named in the query. |
 | `stem_match` | The file's stem matches a query term. |
 | `embedded_symbol` | A symbol embedded in the query text is defined in the chunk. |
