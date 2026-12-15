@@ -1,0 +1,275 @@
+{
+  "tool": "csp",
+  "top_k": 10,
+  "repo_count": 63,
+  "query_count": 1251,
+  "budgets": [
+    1800,
+    2000,
+    3600,
+    3900
+  ],
+  "settings": [
+    {
+      "setting": "full",
+      "max_snippet_lines": null,
+      "rows": [
+        {
+          "row": "baseline",
+          "mean_tokens": 2334.093525179856,
+          "contained_share": 0.9608313349320543,
+          "mean_content_bytes": 7864.9936051159075
+        },
+        {
+          "row": "signals",
+          "mean_tokens": 2422.661870503597,
+          "contained_share": 0.9608313349320543,
+          "mean_content_bytes": 7864.9936051159075
+        },
+        {
+          "row": "merge",
+          "mean_tokens": 2355.9360511590726,
+          "contained_share": 0.9640287769784173,
+          "mean_content_bytes": 7958.896882494005
+        },
+        {
+          "row": "budget=1800",
+          "mean_tokens": 690.8864908073541,
+          "contained_share": 0.8545163868904876,
+          "mean_content_bytes": 1612.8369304556354
+        },
+        {
+          "row": "budget=2000",
+          "mean_tokens": 736.0983213429257,
+          "contained_share": 0.8633093525179856,
+          "mean_content_bytes": 1783.7362110311751
+        },
+        {
+          "row": "budget=3600",
+          "mean_tokens": 1134.4164668265387,
+          "contained_share": 0.9232613908872902,
+          "mean_content_bytes": 3290.2006394884093
+        },
+        {
+          "row": "budget=3900",
+          "mean_tokens": 1210.3541167066346,
+          "contained_share": 0.9256594724220624,
+          "mean_content_bytes": 3577.6922462030375
+        },
+        {
+          "row": "all(budget=1800)",
+          "mean_tokens": 773.3772981614708,
+          "contained_share": 0.8361310951239008,
+          "mean_content_bytes": 1612.2102318145483
+        },
+        {
+          "row": "all(budget=2000)",
+          "mean_tokens": 817.3181454836131,
+          "contained_share": 0.8473221422861711,
+          "mean_content_bytes": 1778.546762589928
+        },
+        {
+          "row": "all(budget=3600)",
+          "mean_tokens": 1209.6778577138289,
+          "contained_share": 0.9224620303756994,
+          "mean_content_bytes": 3264.005595523581
+        },
+        {
+          "row": "all(budget=3900)",
+          "mean_tokens": 1283.4660271782575,
+          "contained_share": 0.926458832933653,
+          "mean_content_bytes": 3543.4740207833734
+        }
+      ],
+      "signals_added_tokens": 88.56834532374114
+    },
+    {
+      "setting": "cap10",
+      "max_snippet_lines": 10,
+      "rows": [
+        {
+          "row": "baseline",
+          "mean_tokens": 1222.7785771382894,
+          "contained_share": 0.9608313349320543,
+          "mean_content_bytes": 3584.123101518785
+        },
+        {
+          "row": "signals",
+          "mean_tokens": 1311.339728217426,
+          "contained_share": 0.9608313349320543,
+          "mean_content_bytes": 3584.123101518785
+        },
+        {
+          "row": "merge",
+          "mean_tokens": 1188.183852917666,
+          "contained_share": 0.9608313349320543,
+          "mean_content_bytes": 3459.7641886490806
+        },
+        {
+          "row": "budget=1800",
+          "mean_tokens": 693.3764988009592,
+          "contained_share": 0.9280575539568345,
+          "mean_content_bytes": 1597.4756195043965
+        },
+        {
+          "row": "budget=2000",
+          "mean_tokens": 746.0335731414868,
+          "contained_share": 0.9376498800959233,
+          "mean_content_bytes": 1794.6362909672262
+        },
+        {
+          "row": "budget=3600",
+          "mean_tokens": 1125.1558752997603,
+          "contained_share": 0.9576338928856915,
+          "mean_content_bytes": 3214.1870503597124
+        },
+        {
+          "row": "budget=3900",
+          "mean_tokens": 1165.6706634692246,
+          "contained_share": 0.9592326139088729,
+          "mean_content_bytes": 3367.076738609113
+        },
+        {
+          "row": "all(budget=1800)",
+          "mean_tokens": 776.5731414868105,
+          "contained_share": 0.9280575539568345,
+          "mean_content_bytes": 1596.6235011990407
+        },
+        {
+          "row": "all(budget=2000)",
+          "mean_tokens": 829.5363709032774,
+          "contained_share": 0.9376498800959233,
+          "mean_content_bytes": 1795.0639488409272
+        },
+        {
+          "row": "all(budget=3600)",
+          "mean_tokens": 1191.3077537969625,
+          "contained_share": 0.9576338928856915,
+          "mean_content_bytes": 3149.630695443645
+        },
+        {
+          "row": "all(budget=3900)",
+          "mean_tokens": 1226.8529176658674,
+          "contained_share": 0.9592326139088729,
+          "mean_content_bytes": 3283.9392486011193
+        }
+      ],
+      "signals_added_tokens": 88.56115107913661
+    }
+  ],
+  "gate": {
+    "merge": {
+      "option": "merge",
+      "pass": false,
+      "checks": [
+        {
+          "setting": "full",
+          "mean_tokens": 2355.9360511590726,
+          "baseline_mean_tokens": 2334.093525179856,
+          "contained_share": 0.9640287769784173,
+          "baseline_contained_share": 0.9608313349320543,
+          "pass": false
+        },
+        {
+          "setting": "cap10",
+          "mean_tokens": 1188.183852917666,
+          "baseline_mean_tokens": 1222.7785771382894,
+          "contained_share": 0.9608313349320543,
+          "baseline_contained_share": 0.9608313349320543,
+          "pass": true
+        }
+      ]
+    },
+    "budget_values": [
+      {
+        "option": "budget=1800",
+        "pass": false,
+        "checks": [
+          {
+            "setting": "full",
+            "mean_tokens": 690.8864908073541,
+            "baseline_mean_tokens": 2334.093525179856,
+            "contained_share": 0.8545163868904876,
+            "baseline_contained_share": 0.9608313349320543,
+            "pass": false
+          },
+          {
+            "setting": "cap10",
+            "mean_tokens": 693.3764988009592,
+            "baseline_mean_tokens": 1222.7785771382894,
+            "contained_share": 0.9280575539568345,
+            "baseline_contained_share": 0.9608313349320543,
+            "pass": false
+          }
+        ]
+      },
+      {
+        "option": "budget=2000",
+        "pass": false,
+        "checks": [
+          {
+            "setting": "full",
+            "mean_tokens": 736.0983213429257,
+            "baseline_mean_tokens": 2334.093525179856,
+            "contained_share": 0.8633093525179856,
+            "baseline_contained_share": 0.9608313349320543,
+            "pass": false
+          },
+          {
+            "setting": "cap10",
+            "mean_tokens": 746.0335731414868,
+            "baseline_mean_tokens": 1222.7785771382894,
+            "contained_share": 0.9376498800959233,
+            "baseline_contained_share": 0.9608313349320543,
+            "pass": false
+          }
+        ]
+      },
+      {
+        "option": "budget=3600",
+        "pass": false,
+        "checks": [
+          {
+            "setting": "full",
+            "mean_tokens": 1134.4164668265387,
+            "baseline_mean_tokens": 2334.093525179856,
+            "contained_share": 0.9232613908872902,
+            "baseline_contained_share": 0.9608313349320543,
+            "pass": false
+          },
+          {
+            "setting": "cap10",
+            "mean_tokens": 1125.1558752997603,
+            "baseline_mean_tokens": 1222.7785771382894,
+            "contained_share": 0.9576338928856915,
+            "baseline_contained_share": 0.9608313349320543,
+            "pass": false
+          }
+        ]
+      },
+      {
+        "option": "budget=3900",
+        "pass": false,
+        "checks": [
+          {
+            "setting": "full",
+            "mean_tokens": 1210.3541167066346,
+            "baseline_mean_tokens": 2334.093525179856,
+            "contained_share": 0.9256594724220624,
+            "baseline_contained_share": 0.9608313349320543,
+            "pass": false
+          },
+          {
+            "setting": "cap10",
+            "mean_tokens": 1165.6706634692246,
+            "baseline_mean_tokens": 1222.7785771382894,
+            "contained_share": 0.9592326139088729,
+            "baseline_contained_share": 0.9608313349320543,
+            "pass": false
+          }
+        ]
+      }
+    ],
+    "budget_pass": false
+  }
+}
