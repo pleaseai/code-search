@@ -75,7 +75,7 @@ ADR-0010 is not contradicted; ADR-0011 records the public graph-query surface.
 - [x] T003 Answer impact from CspIndex (file: crates/csp/src/graph/resolve.rs) (depends on T002) [FR-4, FR-5, FR-6, FR-9, NFR-3, AC-006, AC-007, AC-008, AC-009, AC-012, AC-014, AC-015]
   Validation: AC-006, AC-007, AC-008, AC-009, AC-012, AC-014 (impact side) and AC-015 hold. Default depth 3 and min confidence 0.8 are reported in the output. Two runs give byte-identical JSON. `min_confidence` 0 follows 1/k edges; a file-level caller is listed and not expanded.
   Method: `cargo test -p code-search-please impact`
-- [ ] T004 Expose def, neighbors and impact as MCP tools (file: crates/csp/src/bin/csp/mcp_server.rs) (depends on T003) [FR-7, AC-010]
+- [x] T004 Expose def, neighbors and impact as MCP tools (file: crates/csp/src/bin/csp/mcp_server.rs) (depends on T003) [FR-7, AC-010]
   Validation: the three tools are listed with `repo` and `content` schemas. A merged two-repo call returns repo-labelled locations (AC-010). `SERVER_INSTRUCTIONS` and the tool descriptions say when to prefer each tool and that edges are name-resolved.
   Method: `cargo test -p code-search-please mcp_server` plus `mcp::tools`
 - [ ] T005 Add the csp def, neighbors and impact subcommands (file: crates/csp/src/bin/csp/main.rs) (depends on T004) [FR-7, FR-8, AC-009, AC-011]
