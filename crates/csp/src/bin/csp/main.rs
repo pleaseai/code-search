@@ -80,6 +80,10 @@ enum Command {
         /// Branch or tag for a git URL. Single path only.
         #[arg(long = "ref")]
         git_ref: Option<String>,
+        /// Report the ranking adjustments that moved each result (`signals`);
+        /// off by default.
+        #[arg(long)]
+        signals: bool,
     },
     /// Find code similar to a specific location.
     #[command(name = "find-related")]
@@ -103,6 +107,10 @@ enum Command {
         index: Option<String>,
         #[arg(long = "ref")]
         git_ref: Option<String>,
+        /// Report the ranking adjustments that moved each result (`signals`);
+        /// off by default.
+        #[arg(long)]
+        signals: bool,
     },
     /// Show where a symbol name is defined.
     Def(graph::DefArgs),
@@ -280,6 +288,7 @@ fn dispatch_with_stats(command: Command, stats_file: &Path) -> u8 {
             content,
             index,
             git_ref,
+            signals,
         } => {
             match search::load_index(index.as_deref(), &paths, resolve_content(&content), git_ref) {
                 Ok(idx) => {
@@ -289,7 +298,7 @@ fn dispatch_with_stats(command: Command, stats_file: &Path) -> u8 {
                             &idx,
                             &query,
                             top_k.unwrap_or(5),
-                            &ShapeOptions::default(),
+                            &ShapeOptions { signals },
                             resolve_snippet_lines(max_snippet_lines),
                             Some(stats_file)
                         )
@@ -314,6 +323,7 @@ fn dispatch_with_stats(command: Command, stats_file: &Path) -> u8 {
             content,
             index,
             git_ref,
+            signals,
         } => {
             let idx = match search::load_index(
                 index.as_deref(),
@@ -332,7 +342,7 @@ fn dispatch_with_stats(command: Command, stats_file: &Path) -> u8 {
                 &file,
                 &line,
                 top_k.unwrap_or(5),
-                &ShapeOptions::default(),
+                &ShapeOptions { signals },
                 resolve_snippet_lines(max_snippet_lines),
                 Some(stats_file),
             ) {

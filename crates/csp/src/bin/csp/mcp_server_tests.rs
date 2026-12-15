@@ -286,6 +286,7 @@ async fn search_tool_call_returns_json_payload() {
             top_k: Some(5),
             max_snippet_lines: None,
             content: None,
+            signals: None,
         }))
         .await
         .unwrap();
@@ -341,6 +342,7 @@ async fn search_tool_call_honors_per_call_content() {
             top_k: Some(5),
             max_snippet_lines: Some(0),
             content,
+            signals: None,
         }))
     };
 
@@ -376,6 +378,7 @@ async fn find_related_tool_call_reports_missing_chunk() {
             top_k: Some(5),
             max_snippet_lines: None,
             content: None,
+            signals: None,
         }))
         .await
         .unwrap();
@@ -499,4 +502,100 @@ async fn graph_tool_calls_label_a_merged_selection() {
         .await
         .unwrap();
     assert_eq!(text_of(&impact), "depth must be between 1 and 10, got 0");
+}
+
+#[test]
+fn signals_param_defaults_to_off_for_search_and_find_related() {
+    let s: SearchParams = serde_json::from_value(serde_json::json!({ "query": "q" })).unwrap();
+    assert_eq!(s.signals, None);
+    let s: SearchParams =
+        serde_json::from_value(serde_json::json!({ "query": "q", "signals": true })).unwrap();
+    assert_eq!(s.signals, Some(true));
+    let f: FindRelatedParams =
+        serde_json::from_value(serde_json::json!({ "file_path": "a", "line": 1 })).unwrap();
+    assert_eq!(f.signals, None);
+    let f: FindRelatedParams =
+        serde_json::from_value(serde_json::json!({ "file_path": "a", "line": 1, "signals": true }))
+            .unwrap();
+    assert_eq!(f.signals, Some(true));
+}
+
+#[test]
+fn tool_schemas_advertise_the_signals_param() {
+    let tools = CspMcpServer::tool_router().list_all();
+    for name in ["search", "find_related"] {
+        let tool = tools.iter().find(|t| t.name == name).unwrap();
+        let schema = serde_json::to_value(&tool.input_schema).unwrap();
+        assert!(
+            schema["properties"]["signals"].is_object(),
+            "{name}: {schema}"
+        );
+        let required = schema["required"].as_array().cloned().unwrap_or_default();
+        assert!(
+            !required.iter().any(|r| r == "signals"),
+            "{name} requires signals"
+        );
+    }
+}
+
+#[tokio::test]
+async fn signals_param_reaches_the_tool_output() {
+    let dir = sample_source();
+    fs::write(
+        dir.path().join("other.ts"),
+        "export function farewell(name: string) { return `bye ${name}` }\n",
+    )
+    .unwrap();
+    let cache_home = tempdir().unwrap();
+    let server = isolated_server(dir.path(), cache_home.path());
+    let search = |signals: Option<bool>| {
+        server.search(Parameters(SearchParams {
+            query: "greet".to_string(),
+            repo: None,
+            top_k: Some(5),
+            max_snippet_lines: Some(0),
+            content: None,
+            signals,
+        }))
+    };
+    let related = |signals: Option<bool>| {
+        server.find_related(Parameters(FindRelatedParams {
+            file_path: "sample.ts".to_string(),
+            line: 1,
+            repo: None,
+            top_k: Some(5),
+            max_snippet_lines: Some(0),
+            content: None,
+            signals,
+        }))
+    };
+
+    // Absent and explicit false leave the payload untouched.
+    let off = payload(&search(None).await.unwrap());
+    assert_eq!(off, payload(&search(Some(false)).await.unwrap()));
+    assert!(off["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r.get("signals").is_none()));
+
+    // On: every search result carries a `signals` array.
+    let on = payload(&search(Some(true)).await.unwrap());
+    let results = on["results"].as_array().unwrap();
+    assert!(!results.is_empty());
+    assert!(results.iter().all(|r| r["signals"].is_array()));
+
+    // find_related reports `[]` per result (no ranking pipeline to explain).
+    let on = payload(&related(Some(true)).await.unwrap());
+    let results = on["results"].as_array().unwrap();
+    assert!(!results.is_empty());
+    assert!(results
+        .iter()
+        .all(|r| r["signals"] == serde_json::json!([])));
+    let off = payload(&related(None).await.unwrap());
+    assert!(off["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r.get("signals").is_none()));
 }

@@ -54,6 +54,10 @@ pub struct SearchParams {
     /// Content to search: `code`, `docs`, `config`, or `all`. Defaults to the
     /// MCP server's configured content (`--content`).
     pub content: Option<ContentSelection>,
+    /// Report the ranking adjustments that moved each result as a `signals`
+    /// list of names (default false).
+    #[serde(default)]
+    pub signals: Option<bool>,
 }
 
 /// Parameters for the `find_related` tool.
@@ -75,6 +79,10 @@ pub struct FindRelatedParams {
     /// Content containing the related file: `code`, `docs`, `config`, or
     /// `all`. Defaults to the MCP server's configured content (`--content`).
     pub content: Option<ContentSelection>,
+    /// Report the ranking adjustments that moved each result as a `signals`
+    /// list of names (default false).
+    #[serde(default)]
+    pub signals: Option<bool>,
 }
 
 /// Parameters for the `def` tool.
@@ -205,7 +213,9 @@ impl CspMcpServer {
             p.repo.as_ref(),
             &content,
             p.top_k.unwrap_or(5) as usize,
-            &ShapeOptions::default(),
+            &ShapeOptions {
+                signals: p.signals.unwrap_or(false),
+            },
             resolve_snippet_lines(p.max_snippet_lines),
             self.stats_file.as_deref(),
         );
@@ -230,7 +240,9 @@ impl CspMcpServer {
             p.repo.as_ref(),
             &content,
             p.top_k.unwrap_or(5) as usize,
-            &ShapeOptions::default(),
+            &ShapeOptions {
+                signals: p.signals.unwrap_or(false),
+            },
             resolve_snippet_lines(p.max_snippet_lines),
             self.stats_file.as_deref(),
         );
