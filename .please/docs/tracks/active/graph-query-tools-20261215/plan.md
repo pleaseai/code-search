@@ -78,7 +78,7 @@ ADR-0010 is not contradicted; ADR-0011 records the public graph-query surface.
 - [x] T004 Expose def, neighbors and impact as MCP tools (file: crates/csp/src/bin/csp/mcp_server.rs) (depends on T003) [FR-7, AC-010]
   Validation: the three tools are listed with `repo` and `content` schemas. A merged two-repo call returns repo-labelled locations (AC-010). `SERVER_INSTRUCTIONS` and the tool descriptions say when to prefer each tool and that edges are name-resolved.
   Method: `cargo test -p code-search-please mcp_server` plus `mcp::tools`
-- [ ] T005 Add the csp def, neighbors and impact subcommands (file: crates/csp/src/bin/csp/main.rs) (depends on T004) [FR-7, FR-8, AC-009, AC-011]
+- [x] T005 Add the csp def, neighbors and impact subcommands (file: crates/csp/src/bin/csp/main.rs) (depends on T004) [FR-7, FR-8, AC-009, AC-011]
   Validation: each subcommand prints exactly the bytes its MCP tool returns for the same index and inputs (AC-011). An out-of-range `--depth` exits non-zero with the allowed range.
   Method: `cargo test -p code-search-please --bin csp` plus a /verify run of all three subcommands on a scratch repo
 - [x] T006 Route agents to the graph tools in the csp-search templates (file: crates/csp/src/bin/csp/agents/skill.md) [FR-10, AC-013]
