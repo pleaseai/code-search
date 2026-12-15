@@ -9,17 +9,17 @@
   "query_count": 1251,
   "summary": {
     "ndcg10": 0.8572,
-    "ndcg5": 0.8431,
+    "ndcg5": 0.8433,
     "recall10": 0.9657,
-    "tokens": 1959.0,
+    "tokens": 1964.0,
     "by_category_recall": {
       "architecture": 0.9426,
       "semantic": 0.9698,
       "symbol": 0.9933
     },
     "by_category": {
-      "architecture": 0.8038,
-      "semantic": 0.8551,
+      "architecture": 0.8036,
+      "semantic": 0.8552,
       "symbol": 0.9533
     }
   },
@@ -33,38 +33,38 @@
     },
     "c": {
       "repos": 3,
-      "ndcg10": 0.7615,
+      "ndcg10": 0.7617,
       "ndcg5": 0.7328,
       "recall10": 0.9167,
-      "tokens": 1838.0
+      "tokens": 1835.0
     },
     "cpp": {
       "repos": 3,
-      "ndcg10": 0.8613,
-      "ndcg5": 0.8506,
+      "ndcg10": 0.8621,
+      "ndcg5": 0.855,
       "recall10": 1.0,
-      "tokens": 1522.0
+      "tokens": 1523.0
     },
     "csharp": {
       "repos": 3,
       "ndcg10": 0.8505,
       "ndcg5": 0.8304,
       "recall10": 0.9667,
-      "tokens": 1475.0
+      "tokens": 1466.0
     },
     "elixir": {
       "repos": 3,
       "ndcg10": 0.9173,
       "ndcg5": 0.9173,
       "recall10": 1.0,
-      "tokens": 5535.0
+      "tokens": 5559.0
     },
     "go": {
       "repos": 3,
       "ndcg10": 0.92,
       "ndcg5": 0.9119,
       "recall10": 0.9833,
-      "tokens": 2387.0
+      "tokens": 2461.0
     },
     "haskell": {
       "repos": 3,
@@ -78,28 +78,28 @@
       "ndcg10": 0.8442,
       "ndcg5": 0.8293,
       "recall10": 0.9421,
-      "tokens": 2059.0
+      "tokens": 2058.0
     },
     "javascript": {
       "repos": 3,
       "ndcg10": 0.8978,
       "ndcg5": 0.8733,
       "recall10": 0.975,
-      "tokens": 1548.0
+      "tokens": 1547.0
     },
     "kotlin": {
       "repos": 3,
       "ndcg10": 0.8403,
       "ndcg5": 0.8321,
       "recall10": 0.9667,
-      "tokens": 3799.0
+      "tokens": 3807.0
     },
     "lua": {
       "repos": 3,
       "ndcg10": 0.8353,
       "ndcg5": 0.8264,
       "recall10": 0.9583,
-      "tokens": 1650.0
+      "tokens": 1651.0
     },
     "php": {
       "repos": 3,
@@ -110,31 +110,31 @@
     },
     "python": {
       "repos": 9,
-      "ndcg10": 0.8688,
-      "ndcg5": 0.8534,
+      "ndcg10": 0.8684,
+      "ndcg5": 0.853,
       "recall10": 0.9599,
-      "tokens": 1729.0
+      "tokens": 1734.0
     },
     "ruby": {
       "repos": 3,
       "ndcg10": 0.9108,
       "ndcg5": 0.9077,
       "recall10": 0.9583,
-      "tokens": 1599.0
+      "tokens": 1586.0
     },
     "rust": {
       "repos": 3,
       "ndcg10": 0.8557,
       "ndcg5": 0.8312,
       "recall10": 0.9917,
-      "tokens": 1647.0
+      "tokens": 1648.0
     },
     "scala": {
       "repos": 3,
       "ndcg10": 0.925,
       "ndcg5": 0.9155,
       "recall10": 0.9667,
-      "tokens": 1561.0
+      "tokens": 1556.0
     },
     "swift": {
       "repos": 3,
@@ -145,10 +145,10 @@
     },
     "typescript": {
       "repos": 3,
-      "ndcg10": 0.7312,
+      "ndcg10": 0.7308,
       "ndcg5": 0.7002,
       "recall10": 0.925,
-      "tokens": 1527.0
+      "tokens": 1532.0
     },
     "zig": {
       "repos": 3,
@@ -164,9 +164,9 @@
       "language": "cpp",
       "chunks": 16824,
       "queries": 20,
-      "tokens": 1483,
-      "ndcg5": 0.7999109661599038,
-      "ndcg10": 0.810831338000812,
+      "tokens": 1489,
+      "ndcg5": 0.8131143722885333,
+      "ndcg10": 0.8131143722885333,
       "recall10": 1.0,
       "by_category_recall": {
         "architecture": 1.0,
@@ -175,7 +175,7 @@
       },
       "by_category": {
         "architecture": 0.8154648767857288,
-        "semantic": 0.7723798004296522,
+        "semantic": 0.775423846146614,
         "symbol": 1.0
       }
     },
@@ -202,7 +202,7 @@
       "language": "python",
       "chunks": 1469,
       "queries": 21,
-      "tokens": 1501,
+      "tokens": 1499,
       "ndcg5": 0.8500791991696891,
       "ndcg10": 0.8743121172841176,
       "recall10": 0.9761904761904762,
@@ -222,7 +222,7 @@
       "language": "swift",
       "chunks": 1302,
       "queries": 20,
-      "tokens": 1558,
+      "tokens": 1560,
       "ndcg5": 0.9938607657669024,
       "ndcg10": 0.9938607657669024,
       "recall10": 1.0,
@@ -242,7 +242,7 @@
       "language": "javascript",
       "chunks": 299,
       "queries": 20,
-      "tokens": 1380,
+      "tokens": 1379,
       "ndcg5": 0.875,
       "ndcg10": 0.8859203718409082,
       "recall10": 0.95,
@@ -262,7 +262,7 @@
       "language": "rust",
       "chunks": 1034,
       "queries": 20,
-      "tokens": 1649,
+      "tokens": 1648,
       "ndcg5": 0.8096268032608155,
       "ndcg10": 0.8262934699274822,
       "recall10": 1.0,
@@ -320,7 +320,7 @@
       "language": "scala",
       "chunks": 2393,
       "queries": 20,
-      "tokens": 1488,
+      "tokens": 1485,
       "ndcg5": 0.9113147192765458,
       "ndcg10": 0.9113147192765458,
       "recall10": 0.9,
@@ -340,7 +340,7 @@
       "language": "go",
       "chunks": 508,
       "queries": 18,
-      "tokens": 1471,
+      "tokens": 1493,
       "ndcg5": 0.8862025550541137,
       "ndcg10": 0.9104700480339099,
       "recall10": 1.0,
@@ -360,7 +360,7 @@
       "language": "scala",
       "chunks": 379,
       "queries": 19,
-      "tokens": 1651,
+      "tokens": 1640,
       "ndcg5": 0.8979792795602554,
       "ndcg10": 0.9155231392093782,
       "recall10": 1.0,
@@ -400,7 +400,7 @@
       "language": "go",
       "chunks": 780,
       "queries": 20,
-      "tokens": 4099,
+      "tokens": 4303,
       "ndcg5": 0.940625502493128,
       "ndcg10": 0.940625502493128,
       "recall10": 1.0,
@@ -440,9 +440,9 @@
       "language": "c",
       "chunks": 8904,
       "queries": 20,
-      "tokens": 1552,
+      "tokens": 1544,
       "ndcg5": 0.6596268032608155,
-      "ndcg10": 0.7105290474234871,
+      "ndcg10": 0.7111273058907919,
       "recall10": 0.9,
       "by_category_recall": {
         "architecture": 0.8888888888888888,
@@ -450,7 +450,7 @@
       },
       "by_category": {
         "architecture": 0.628850735000993,
-        "semantic": 0.7773567575873457
+        "semantic": 0.7784445002551724
       }
     },
     {
@@ -458,7 +458,7 @@
       "language": "csharp",
       "chunks": 805,
       "queries": 20,
-      "tokens": 1433,
+      "tokens": 1411,
       "ndcg5": 0.8196394630357187,
       "ndcg10": 0.8541164890577864,
       "recall10": 1.0,
@@ -498,7 +498,7 @@
       "language": "kotlin",
       "chunks": 1515,
       "queries": 20,
-      "tokens": 1557,
+      "tokens": 1563,
       "ndcg5": 0.7443195203730666,
       "ndcg10": 0.7443195203730666,
       "recall10": 0.95,
@@ -538,7 +538,7 @@
       "language": "python",
       "chunks": 1188,
       "queries": 20,
-      "tokens": 1637,
+      "tokens": 1639,
       "ndcg5": 0.7303954251308948,
       "ndcg10": 0.7483791456147946,
       "recall10": 0.8833333333333332,
@@ -558,7 +558,7 @@
       "language": "python",
       "chunks": 558,
       "queries": 21,
-      "tokens": 1930,
+      "tokens": 1932,
       "ndcg5": 0.880320123253208,
       "ndcg10": 0.8900526183764692,
       "recall10": 0.9761904761904762,
@@ -578,7 +578,7 @@
       "language": "cpp",
       "chunks": 966,
       "queries": 20,
-      "tokens": 1449,
+      "tokens": 1446,
       "ndcg5": 0.9258891280402999,
       "ndcg10": 0.9258891280402999,
       "recall10": 1.0,
@@ -598,7 +598,7 @@
       "language": "go",
       "chunks": 1171,
       "queries": 20,
-      "tokens": 1590,
+      "tokens": 1587,
       "ndcg5": 0.9087544734906563,
       "ndcg10": 0.9087544734906563,
       "recall10": 0.95,
@@ -618,7 +618,7 @@
       "language": "java",
       "chunks": 2882,
       "queries": 20,
-      "tokens": 2383,
+      "tokens": 2380,
       "ndcg5": 0.8482819797549684,
       "ndcg10": 0.8677298844733713,
       "recall10": 0.975,
@@ -678,7 +678,7 @@
       "language": "python",
       "chunks": 488,
       "queries": 21,
-      "tokens": 1652,
+      "tokens": 1672,
       "ndcg5": 0.8779763499978183,
       "ndcg10": 0.8867656688920834,
       "recall10": 0.9761904761904762,
@@ -718,7 +718,7 @@
       "language": "kotlin",
       "chunks": 1597,
       "queries": 20,
-      "tokens": 7159,
+      "tokens": 7175,
       "ndcg5": 0.8889821033974457,
       "ndcg10": 0.8889821033974457,
       "recall10": 1.0,
@@ -738,7 +738,7 @@
       "language": "kotlin",
       "chunks": 760,
       "queries": 20,
-      "tokens": 2681,
+      "tokens": 2684,
       "ndcg5": 0.8630214101393225,
       "ndcg10": 0.8877442301033851,
       "recall10": 0.95,
@@ -816,7 +816,7 @@
       "language": "csharp",
       "chunks": 2200,
       "queries": 20,
-      "tokens": 1521,
+      "tokens": 1519,
       "ndcg5": 0.8236752543568816,
       "ndcg10": 0.8345956261977896,
       "recall10": 0.95,
@@ -836,7 +836,7 @@
       "language": "lua",
       "chunks": 4381,
       "queries": 20,
-      "tokens": 1787,
+      "tokens": 1792,
       "ndcg5": 0.9815464876785729,
       "ndcg10": 0.9815464876785729,
       "recall10": 1.0,
@@ -854,7 +854,7 @@
       "language": "python",
       "chunks": 203,
       "queries": 20,
-      "tokens": 1621,
+      "tokens": 1618,
       "ndcg5": 0.703000016417026,
       "ndcg10": 0.7248407600988424,
       "recall10": 0.975,
@@ -894,7 +894,7 @@
       "language": "csharp",
       "chunks": 4287,
       "queries": 20,
-      "tokens": 1471,
+      "tokens": 1469,
       "ndcg5": 0.8477642955380092,
       "ndcg10": 0.8628157953212083,
       "recall10": 0.95,
@@ -990,7 +990,7 @@
       "language": "elixir",
       "chunks": 509,
       "queries": 20,
-      "tokens": 4987,
+      "tokens": 5060,
       "ndcg5": 0.9077324383928644,
       "ndcg10": 0.9077324383928644,
       "recall10": 1.0,
@@ -1010,7 +1010,7 @@
       "language": "python",
       "chunks": 2868,
       "queries": 20,
-      "tokens": 2135,
+      "tokens": 2140,
       "ndcg5": 0.7667354920763956,
       "ndcg10": 0.7974382000974145,
       "recall10": 0.9,
@@ -1030,7 +1030,7 @@
       "language": "ruby",
       "chunks": 483,
       "queries": 18,
-      "tokens": 1509,
+      "tokens": 1461,
       "ndcg5": 0.9312144170634953,
       "ndcg10": 0.9312144170634953,
       "recall10": 1.0,
@@ -1050,7 +1050,7 @@
       "language": "ruby",
       "chunks": 870,
       "queries": 20,
-      "tokens": 1385,
+      "tokens": 1390,
       "ndcg5": 0.8288319645532836,
       "ndcg10": 0.8380607493922619,
       "recall10": 0.875,
@@ -1108,9 +1108,9 @@
       "language": "python",
       "chunks": 316,
       "queries": 20,
-      "tokens": 1679,
-      "ndcg5": 0.9754072534454753,
-      "ndcg10": 0.9754072534454753,
+      "tokens": 1691,
+      "ndcg5": 0.9713932929028847,
+      "ndcg10": 0.9713932929028847,
       "recall10": 1.0,
       "by_category_recall": {
         "architecture": 1.0,
@@ -1118,7 +1118,7 @@
         "symbol": 1.0
       },
       "by_category": {
-        "architecture": 1.0,
+        "architecture": 0.9885315413068839,
         "semantic": 0.9385181336136884,
         "symbol": 1.0
       }
@@ -1148,7 +1148,7 @@
       "language": "ruby",
       "chunks": 134,
       "queries": 20,
-      "tokens": 1902,
+      "tokens": 1907,
       "ndcg5": 0.9630929753571458,
       "ndcg10": 0.9630929753571458,
       "recall10": 1.0,
@@ -1188,7 +1188,7 @@
       "language": "python",
       "chunks": 419,
       "queries": 21,
-      "tokens": 1483,
+      "tokens": 1493,
       "ndcg5": 0.8971162656331606,
       "ndcg10": 0.9222000626308086,
       "recall10": 0.9523809523809523,
@@ -1208,7 +1208,7 @@
       "language": "lua",
       "chunks": 1053,
       "queries": 20,
-      "tokens": 1590,
+      "tokens": 1589,
       "ndcg5": 0.7218306505776613,
       "ndcg10": 0.7376038944169477,
       "recall10": 0.925,
@@ -1226,7 +1226,7 @@
       "language": "rust",
       "chunks": 5338,
       "queries": 20,
-      "tokens": 1691,
+      "tokens": 1694,
       "ndcg5": 0.9266433990956824,
       "ndcg10": 0.9477828908160149,
       "recall10": 0.975,
@@ -1246,7 +1246,7 @@
       "language": "typescript",
       "chunks": 690,
       "queries": 20,
-      "tokens": 1583,
+      "tokens": 1589,
       "ndcg5": 0.8054723077174397,
       "ndcg10": 0.816392679558348,
       "recall10": 0.9,
@@ -1266,7 +1266,7 @@
       "language": "swift",
       "chunks": 1485,
       "queries": 20,
-      "tokens": 1354,
+      "tokens": 1352,
       "ndcg5": 0.7615154901128991,
       "ndcg10": 0.7707442749518776,
       "recall10": 0.95,
@@ -1286,9 +1286,9 @@
       "language": "typescript",
       "chunks": 2065,
       "queries": 20,
-      "tokens": 1508,
+      "tokens": 1507,
       "ndcg5": 0.616514630533428,
-      "ndcg10": 0.6611943570045031,
+      "ndcg10": 0.6598743544811112,
       "recall10": 0.925,
       "by_category_recall": {
         "architecture": 1.0,
@@ -1296,7 +1296,7 @@
         "symbol": 0.6666666666666666
       },
       "by_category": {
-        "architecture": 0.7059099094458458,
+        "architecture": 0.7015099010345388,
         "semantic": 0.6688634481675938,
         "symbol": 0.5436432511904858
       }
@@ -1378,7 +1378,7 @@
       "language": "typescript",
       "chunks": 3576,
       "queries": 20,
-      "tokens": 1490,
+      "tokens": 1500,
       "ndcg5": 0.678548238710471,
       "ndcg10": 0.7161622262315738,
       "recall10": 0.95,
