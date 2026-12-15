@@ -14,9 +14,13 @@
 
 use std::path::Path;
 
+use std::collections::BTreeMap;
+
 use anyhow::{bail, Result};
+use csp::graph::LanguageGraphStats;
 use csp::indexing::index::{CspIndex, LoadOptions, QueryOptions};
 use csp::indexing::lexical::Retriever;
+use csp::ranking::graph::{Follow, GraphRanking, SeedExpansion};
 use csp::search::{search, SearchOptions, SearchResult};
 
 /// A ranking pipeline under evaluation.
@@ -42,6 +46,11 @@ pub trait Searcher {
     /// Bytes the index takes on disk once saved (reported, never recorded in
     /// the results file).
     fn index_bytes(&self) -> Result<u64>;
+    /// Call-graph extraction and resolution counts per language (reported,
+    /// never recorded in the results file).
+    fn graph_stats(&self) -> BTreeMap<String, LanguageGraphStats> {
+        BTreeMap::new()
+    }
 }
 
 /// The shipped csp pipeline with optional overrides of its existing knobs.
@@ -55,6 +64,10 @@ pub struct CspVariant {
     /// Drop the extracted definitions after indexing, so every chunk falls
     /// back to the keyword pattern: the ranking before #131.
     regex_defs: bool,
+    /// Pass the call graph to search (#132); `false` is the ranking before it.
+    graph: bool,
+    /// Which graph signals run when `graph` is on.
+    graph_ranking: GraphRanking,
 }
 
 impl Variant for CspVariant {
@@ -71,8 +84,19 @@ impl Variant for CspVariant {
             None => "auto (0.3 symbol / 0.5 NL)".to_string(),
             Some(a) => format!("{a} (fixed)"),
         };
+        let graph = if !self.graph {
+            "off".to_string()
+        } else {
+            match &self.graph_ranking.expansion {
+                None => "covering tests only".to_string(),
+                Some(e) => format!(
+                    "expansion seeds {} share {} miss {} follow {:?} min confidence {}",
+                    e.seeds, e.share, e.miss_factor, e.follow, e.min_confidence
+                ),
+            }
+        };
         format!(
-            "csp hybrid search, sparse = {}, alpha = {alpha}, rerank = {}, definitions = {}",
+            "csp hybrid search, sparse = {}, alpha = {alpha}, rerank = {}, definitions = {}, graph = {graph}",
             if self.bm25 {
                 "BM25 fallback"
             } else {
@@ -103,6 +127,8 @@ impl Variant for CspVariant {
             index,
             alpha: self.alpha,
             rerank: self.rerank,
+            graph: self.graph,
+            graph_ranking: self.graph_ranking.clone(),
         }))
     }
 }
@@ -111,6 +137,8 @@ struct CspSearcher {
     index: CspIndex,
     alpha: Option<f64>,
     rerank: bool,
+    graph: bool,
+    graph_ranking: GraphRanking,
 }
 
 impl Searcher for CspSearcher {
@@ -120,6 +148,10 @@ impl Searcher for CspSearcher {
 
     fn retriever(&self) -> &'static str {
         self.index.sparse_index.kind()
+    }
+
+    fn graph_stats(&self) -> BTreeMap<String, LanguageGraphStats> {
+        self.index.call_graph.stats.clone()
     }
 
     fn index_bytes(&self) -> Result<u64> {
@@ -135,7 +167,11 @@ impl Searcher for CspSearcher {
     }
 
     fn search(&self, query: &str, top_k: usize) -> Vec<SearchResult> {
-        if self.alpha.is_none() && self.rerank {
+        if self.alpha.is_none()
+            && self.rerank
+            && self.graph
+            && self.graph_ranking == GraphRanking::default()
+        {
             // The default goes through the public entry point, so the baseline
             // measures exactly what users get.
             return self.index.search(
@@ -161,7 +197,8 @@ impl Searcher for CspSearcher {
                 alpha: self.alpha,
                 selector: None,
                 rerank: Some(self.rerank),
-                graph: None,
+                graph: self.graph.then(|| std::sync::Arc::clone(&idx.call_graph)),
+                graph_ranking: self.graph_ranking.clone(),
             },
         )
     }
@@ -174,6 +211,21 @@ fn csp_variant(name: &str, alpha: Option<f64>, rerank: bool) -> Box<dyn Variant>
         rerank,
         bm25: false,
         regex_defs: false,
+        graph: true,
+        graph_ranking: GraphRanking::default(),
+    })
+}
+
+/// The default pipeline with the given graph signals.
+fn graph_variant(name: &str, graph: bool, graph_ranking: GraphRanking) -> Box<dyn Variant> {
+    Box::new(CspVariant {
+        name: name.to_string(),
+        alpha: None,
+        rerank: true,
+        bm25: false,
+        regex_defs: false,
+        graph,
+        graph_ranking,
     })
 }
 
@@ -192,6 +244,8 @@ pub fn builtin() -> Vec<Box<dyn Variant>> {
             rerank: true,
             bm25: true,
             regex_defs: false,
+            graph: true,
+            graph_ranking: GraphRanking::default(),
         }),
         Box::new(CspVariant {
             name: "regex-defs".to_string(),
@@ -199,7 +253,11 @@ pub fn builtin() -> Vec<Box<dyn Variant>> {
             rerank: true,
             bm25: false,
             regex_defs: true,
+            graph: true,
+            graph_ranking: GraphRanking::default(),
         }),
+        graph_variant("no-expansion", true, GraphRanking { expansion: None }),
+        graph_variant("no-graph", false, GraphRanking::default()),
     ]
 }
 
@@ -218,11 +276,49 @@ pub fn resolve(name: &str) -> Result<Box<dyn Variant>> {
         }
         return Ok(csp_variant(name, Some(alpha), true));
     }
+    if let Some(raw) = name.strip_prefix("expand=") {
+        let expansion = Some(parse_expansion(name, raw)?);
+        return Ok(graph_variant(name, true, GraphRanking { expansion }));
+    }
     let known: Vec<String> = builtin().iter().map(|v| v.name().to_string()).collect();
     bail!(
-        "unknown variant {name:?}; expected one of {} or alpha=<0..1>",
+        "unknown variant {name:?}; expected one of {}, alpha=<0..1> or expand=<seeds>,<share>,<miss>,<callees|callers|both>,<min confidence>",
         known.join(", ")
     )
+}
+
+/// `expand=<seeds>,<share>,<miss>,<callees|callers|both>,<min confidence>`,
+/// for tuning seed expansion.
+fn parse_expansion(name: &str, raw: &str) -> Result<SeedExpansion> {
+    let parts: Vec<&str> = raw.split(',').collect();
+    let [seeds, share, miss, follow, min_confidence] = parts.as_slice() else {
+        bail!("variant {name:?} needs expand=<seeds>,<share>,<miss>,<follow>,<min confidence>");
+    };
+    let invalid = || anyhow::anyhow!("invalid seed expansion in variant {name:?}");
+    let params = SeedExpansion {
+        seeds: seeds.parse().map_err(|_| invalid())?,
+        share: share.parse().map_err(|_| invalid())?,
+        miss_factor: miss.parse().map_err(|_| invalid())?,
+        follow: match *follow {
+            "callees" => Follow::Callees,
+            "callers" => Follow::Callers,
+            "both" => Follow::Both,
+            _ => return Err(invalid()),
+        },
+        min_confidence: min_confidence.parse().map_err(|_| invalid())?,
+    };
+    let unit = 0.0..=1.0;
+    let valid = params.seeds > 0
+        && params.share > 0.0
+        && params.share < 1.0
+        && unit.contains(&params.miss_factor)
+        && unit.contains(&params.min_confidence);
+    if !valid {
+        bail!(
+            "variant {name:?} needs seeds >= 1, share in (0, 1), miss and min confidence in [0, 1]"
+        );
+    }
+    Ok(params)
 }
 
 #[cfg(test)]
@@ -236,6 +332,12 @@ mod tests {
         assert_eq!(resolve("alpha=0.7").unwrap().name(), "alpha=0.7");
         assert!(resolve("alpha=1.5").is_err());
         assert!(resolve("alpha=x").is_err());
+        assert_eq!(resolve("no-graph").unwrap().name(), "no-graph");
+        assert_eq!(resolve("no-expansion").unwrap().name(), "no-expansion");
+        assert!(resolve("expand=5,0.5,0.5,both,0.8").is_ok());
+        assert!(resolve("expand=5,1.0,0.5,both,0.8").is_err());
+        assert!(resolve("expand=5,0.5,0.5,sideways,0.8").is_err());
+        assert!(resolve("expand=0,0.5,0.5,callees,0.8").is_err());
         assert!(resolve("nope").is_err());
     }
 

@@ -10,6 +10,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use anyhow::{bail, Context, Result};
+use csp::graph::LanguageGraphStats;
 use csp::indexing::dense::DEFAULT_MODEL_NAME;
 use csp::indexing::index::LoadOptions;
 use csp::indexing::lexical::BM25;
@@ -218,6 +219,7 @@ pub fn run(
     let mut retrievers = BTreeSet::new();
     let mut total_index_ms = 0.0;
     let mut total_index_bytes = 0u64;
+    let mut graph_stats: BTreeMap<String, LanguageGraphStats> = BTreeMap::new();
     for (name, tasks) in groups {
         let spec = &specs[name];
         let dir = spec.benchmark_dir(root);
@@ -232,6 +234,9 @@ pub fn run(
             .index_bytes()
             .with_context(|| format!("measuring the saved index of {name}"))?;
         retrievers.insert(searcher.retriever());
+        for (language, stats) in searcher.graph_stats() {
+            add_graph_stats(graph_stats.entry(language).or_default(), &stats);
+        }
         if verbose {
             eprintln!("\n--- {name} ---");
         }
@@ -266,6 +271,7 @@ pub fn run(
         total_index_ms / 1000.0,
         total_index_bytes as f64 / (1024.0 * 1024.0)
     );
+    print_graph_stats(&graph_stats);
     let mut report = aggregate(variant.name(), repos);
     report.retriever = match retrievers.into_iter().collect::<Vec<_>>().as_slice() {
         [kind] if *kind == BM25 => BM25.to_string(),
@@ -273,6 +279,55 @@ pub fn run(
         kinds => bail!("repos were indexed with different sparse retrievers: {kinds:?}"),
     };
     Ok((report, queries))
+}
+
+fn add_graph_stats(total: &mut LanguageGraphStats, stats: &LanguageGraphStats) {
+    total.files += stats.files;
+    total.symbols += stats.symbols;
+    total.calls += stats.calls;
+    total.unresolved_calls += stats.unresolved_calls;
+    total.edges += stats.edges;
+    total.ambiguous_edges += stats.ambiguous_edges;
+    total.imports += stats.imports;
+    total.unresolved_imports += stats.unresolved_imports;
+}
+
+/// Call-graph counts per language (#132, FR-9), to stderr only like the index
+/// cost: edges and the share of them resolved ambiguously.
+fn print_graph_stats(stats: &BTreeMap<String, LanguageGraphStats>) {
+    if stats.is_empty() {
+        return;
+    }
+    eprintln!(
+        "\nCall graph\n  {:<12} {:>7} {:>8} {:>8} {:>10} {:>8} {:>9} {:>8} {:>8}",
+        "language",
+        "files",
+        "symbols",
+        "calls",
+        "unresolved",
+        "edges",
+        "ambiguous",
+        "imports",
+        "unres."
+    );
+    for (language, s) in stats {
+        let share = if s.edges == 0 {
+            0.0
+        } else {
+            100.0 * s.ambiguous_edges as f64 / s.edges as f64
+        };
+        eprintln!(
+            "  {language:<12} {:>7} {:>8} {:>8} {:>10} {:>8} {:>8.1}% {:>8} {:>8}",
+            s.files,
+            s.symbols,
+            s.calls,
+            s.unresolved_calls,
+            s.edges,
+            share,
+            s.imports,
+            s.unresolved_imports
+        );
+    }
 }
 
 /// Upstream `_save_results` aggregation: the overall score and each language's
