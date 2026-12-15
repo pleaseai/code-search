@@ -14,6 +14,7 @@ mod data;
 mod metrics;
 mod perquery;
 mod run;
+mod shaping;
 mod strict;
 mod sync;
 mod variant;
@@ -75,6 +76,29 @@ enum Command {
         #[arg(long)]
         per_query: Option<PathBuf>,
     },
+    /// Measure output shaping: tokens per query and first-hit containment for
+    /// every shaping row, at full code and the 10-line cap (#133).
+    Shape {
+        /// Restrict to one or more repo names.
+        #[arg(long = "repo")]
+        repos: Vec<String>,
+        /// Restrict to one or more languages.
+        #[arg(long = "language")]
+        languages: Vec<String>,
+        /// Snippet budget values in bytes, comma separated.
+        #[arg(long, value_delimiter = ',')]
+        budgets: Vec<usize>,
+        /// Run only the baseline row.
+        #[arg(long, value_enum)]
+        rows: Option<ShapeRows>,
+        /// Results file. Defaults to benchmarks/results/shaping.json for a
+        /// full run; filtered and baseline-only runs only print unless given.
+        #[arg(long)]
+        output: Option<PathBuf>,
+        /// Print the FR-8 verdicts for span merge and the budget.
+        #[arg(long)]
+        gate: bool,
+    },
     /// List the built-in ranking variants.
     Variants,
     /// Compare two results files (overall, per category, per language).
@@ -92,6 +116,11 @@ enum Command {
         #[arg(long, requires = "base_queries")]
         candidate_queries: Option<PathBuf>,
     },
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum ShapeRows {
+    Baseline,
 }
 
 fn read_report(path: &Path) -> Result<run::Report> {
@@ -201,6 +230,26 @@ fn real_main() -> Result<ExitCode> {
                     .with_context(|| format!("writing {}", path.display()))?;
                 eprintln!("\nResults saved to {}", path.display());
             }
+        }
+        Command::Shape {
+            repos,
+            languages,
+            budgets,
+            rows,
+            output,
+            gate,
+        } => {
+            shaping::command(
+                shaping::ShapeArgs {
+                    repos,
+                    languages,
+                    budgets,
+                    baseline_only: rows.is_some(),
+                    output,
+                    gate,
+                },
+                &dir,
+            )?;
         }
         Command::Variants => {
             for v in variant::builtin() {

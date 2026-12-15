@@ -41,6 +41,22 @@ per-query data, so it stays byte-reproducible.
 None of this runs in `cargo test --workspace`; the crate's unit tests cover the
 metric and the dataset parsing offline.
 
+## Measure output shaping
+
+`csp-bench shape` measures the output-shaping options (#133, ADR-0012): for
+each row (baseline, signals, span merge, each snippet budget, and all three
+together) and for both full code and the 10-line cap, the mean tokens returned
+per query (chars/4 of the exact CLI/MCP text) and the share of queries whose
+first relevant hit is fully contained in the returned code.
+
+```bash
+cargo run --release -p csp-bench -- shape --rows baseline              # baseline only, prints
+cargo run --release -p csp-bench -- shape --budgets 1000,2000 --gate   # writes results/shaping.json
+```
+
+It never writes `csp-default.json`, and its output carries no timings, so a
+rerun is byte-identical.
+
 ## Compare ranking variants
 
 A variant is a ranking pipeline evaluated on the same build and corpus. Pick
