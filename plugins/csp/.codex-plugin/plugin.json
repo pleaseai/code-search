@@ -1,7 +1,7 @@
 {
   "name": "csp",
   "version": "0.0.0",
-  "description": "Fast, local, token-efficient hybrid code search for agents. Registers the csp MCP server (search, find_related) and a csp-search skill.",
+  "description": "Fast, local, token-efficient hybrid code search for agents. Registers the csp MCP server (search, find_related, def, neighbors, impact) and a csp-search skill.",
   "author": {
     "name": "Minsu Lee",
     "email": "minsu.lee@dietfriends.kr",
@@ -16,7 +16,7 @@
   "interface": {
     "displayName": "Code Search (csp)",
     "shortDescription": "Fast, local, token-efficient code search for agents.",
-    "longDescription": "Hybrid (dense embeddings + BM25) code search built for agents. Returns the exact code snippets they need using ~98% fewer tokens than grep+read, entirely on CPU with no API keys or external services. Bundles the csp MCP server (search, find_related) and a csp-search skill.",
+    "longDescription": "Hybrid (dense embeddings + BM25) code search built for agents. Returns the exact code snippets they need using ~98% fewer tokens than grep+read, entirely on CPU with no API keys or external services. Bundles the csp MCP server (search, find_related, def, neighbors, impact) and a csp-search skill.",
     "developerName": "PleaseAI",
     "category": "Developer Tools",
     "capabilities": ["Read"],

@@ -7,7 +7,7 @@ description: Use csp from Rust via the code-search-please crate, or from JavaScr
 
 ## Rust
 
-Published on crates.io as [`code-search-please`](https://crates.io/crates/code-search-please) (the short name `csp` was already taken). The library name stays `csp`, so you depend on `code-search-please` but still write `use csp::...`. It exposes `CspIndex` with `from_path` / `from_git` / `search` / `find_related`, plus the `ContentType` enum and the ranking pipeline.
+Published on crates.io as [`code-search-please`](https://crates.io/crates/code-search-please) (the short name `csp` was already taken). The library name stays `csp`, so you depend on `code-search-please` but still write `use csp::...`. It exposes `CspIndex` with `from_path` / `from_git` / `search` / `find_related` / `definitions` / `neighbors` / `impact`, plus the `ContentType` enum and the ranking pipeline.
 
 The crate ships the `csp` CLI too (behind the default-on `cli` feature). As a **library** dependency, disable default features to skip the CLI stack (`clap` / `tokio` / `rmcp`):
 
@@ -28,6 +28,8 @@ for r in &results {
     println!("{}:{}-{}", r.chunk.file_path, r.chunk.start_line, r.chunk.end_line);
 }
 ```
+
+`CspIndex::definitions(name)`, `neighbors(&SymbolTarget, limit)` and `impact(&SymbolTarget, &ImpactOptions)` answer the graph queries from the same index and return serializable structs (`csp::graph::DefResult`, `NeighborsResult`, `ImpactResult`). A `SymbolTarget` is `Name(String)` or `Location { file_path, line }`. `neighbors` and `impact` return `Err` with a message naming the range when an option is out of range. The `@pleaseai/csp-sdk` bindings do not expose these queries yet.
 
 `CspIndex::from_path_incremental(path, &options, index_dir)` builds the same index but reuses the unchanged files of one saved in `index_dir` with `save`. A file that was split by lines only because its grammar couldn't be loaded is re-chunked once that grammar loads. When `index_dir` holds no index, or one built with other settings, it builds in full.
 

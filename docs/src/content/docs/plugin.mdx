@@ -27,8 +27,8 @@ The fastest way to set up `csp` is the plugin, which registers the `csp-search` 
 
 ## What the plugins install
 
-- **`csp-search` helper** (`csp`): a dedicated sub-agent (`agents/csp-search.md`, Claude Code) and skill (`skills/csp-search/SKILL.md`, Claude Code and Codex) that run `csp search` and `csp find-related` through the CLI with the right flags.
-- **MCP server `csp`** (`csp-mcp` on Claude Code, bundled in `csp` on Codex): exposes the `search` and `find_related` tools, launched via `bunx @pleaseai/csp mcp`. Repos are cloned and indexed on demand; local paths are watched and re-indexed automatically.
+- **`csp-search` helper** (`csp`): a dedicated sub-agent (`agents/csp-search.md`, Claude Code) and skill (`skills/csp-search/SKILL.md`, Claude Code and Codex) that run `csp search`, `csp find-related` and the graph commands (`csp def`, `csp neighbors`, `csp impact`) through the CLI with the right flags.
+- **MCP server `csp`** (`csp-mcp` on Claude Code, bundled in `csp` on Codex): exposes the `search`, `find_related`, `def`, `neighbors` and `impact` tools, launched via `bunx @pleaseai/csp mcp`. Repos are cloned and indexed on demand; local paths are watched and re-indexed automatically.
 
 ## Requirements
 

@@ -1,6 +1,6 @@
 ---
 title: CLI
-description: The csp command line — search, index, find-related, init, file-types, savings, clear — and how the index cache works.
+description: The csp command line — search, index, find-related, def, neighbors, impact, init, file-types, savings, clear — and how the index cache works.
 ---
 
 `csp` also ships as a standalone CLI. This is useful in scripts or anywhere you want search results without an MCP session.
@@ -27,11 +27,41 @@ csp search "deployment guide" ./my-project --content docs   # or: config, all
 
 # Find code similar to a known location
 csp find-related src/auth.ts 42 ./my-project
+
+# Where is a name defined?
+csp def authenticate ./my-project
+
+# Direct callers, callees, tests and imports of a symbol, by name or by file and line
+csp neighbors --name authenticate ./my-project
+csp neighbors --file src/auth.ts --line 42 ./my-project --limit 20
+
+# Transitive callers that may break when a symbol changes
+csp impact --name authenticate ./my-project --depth 2 --min-confidence 0.5
 ```
 
 `--content` accepts `code` (default), `docs`, `config`, or `all`. `path` defaults to the current directory when omitted; git URLs are accepted.
 
 `csp search` and `csp find-related` print JSON with the same result fields as the [MCP tools](/mcp-server#tools), including `covering_test` when a test reaches a result.
+
+`csp def`, `csp neighbors` and `csp impact` print the same pretty-printed JSON as the MCP tools of the same names, byte for byte, so the examples under [Graph tools](/mcp-server#graph-tools) apply to both. They take `--content`, `--index` and `--ref` like `find-related`, and several paths merge into one corpus the same way. `neighbors` and `impact` need either `--name`, or `--file` with `--line`, and `impact` also accepts `--depth` (1 to 10), `--min-confidence` (0 to 1) and `--limit`. On a bad request, such as a depth out of range, the CLI prints the message to stderr and exits with status 1. A name or line that matches nothing is not an error: it prints an empty result with a `message`.
+
+For example, `csp def authenticate ./my-project` prints:
+
+```json
+{
+  "name": "authenticate",
+  "definitions": [
+    {
+      "name": "authenticate",
+      "kind": "function",
+      "file_path": "src/auth.ts",
+      "line": 12,
+      "start_line": 12,
+      "end_line": 30
+    }
+  ]
+}
+```
 
 Passing several paths or URLs searches them as one corpus, so a query from repo A can find an endpoint defined in repo B. Each index is cached per repo and merged at query time; the merged index is never saved. Result paths are prefixed with the repo name (`service-b/src/invoices.ts`; a repeated name becomes `service-b-2`) and the output includes a `repos` map from prefix to absolute path or URL. To search across all repos from a known location, pass the prefixed path to `find-related` along with the same paths (`csp find-related service-b/src/invoices.ts 12 ./service-a ./service-b`). Spellings of the same repo (`./r` and `r/`, or a git URL with and without a trailing `/` or `.git`) are searched once, under the first spelling given. `--index` and `--ref` each name a single source, so combining either with several paths is an error.
 
@@ -44,6 +74,9 @@ Passing several paths or URLs searches them as one corpus, so a query from repo 
 | `csp search <query> [path...]` | Search a local path or git URL, or several together. Flags: `--top-k`, `--content`, `--index`, `--ref`, `--max-snippet-lines`. |
 | `csp index <path> -o <dir>` | Build an index and persist it to an explicit directory. Re-running it into the same `<dir>` reuses the unchanged files of the index already there. |
 | `csp find-related <file> <line> [path...]` | Return chunks semantically similar to the code at that location. |
+| `csp def <name> [path...]` | Print every definition of a symbol name. Flags: `--content`, `--index`, `--ref`. |
+| `csp neighbors (--name <name> \| --file <file> --line <line>) [path...]` | Print the direct callers, callees, test callers and imports of one symbol. Flags: `--limit`, `--content`, `--index`, `--ref`. |
+| `csp impact (--name <name> \| --file <file> --line <line>) [path...]` | Print the transitive callers of one symbol. Flags: `--depth`, `--min-confidence`, `--limit`, `--content`, `--index`, `--ref`. |
 | `csp mcp` | Run the [MCP server](/mcp-server) over stdio, or over streamable HTTP on `127.0.0.1` with `--http [--port 8000]` (bearer token from `CSP_MCP_TOKEN`, or from the file named by `CSP_MCP_TOKEN_FILE`, re-read when it changes so the token rotates without a restart; generated and printed to stderr when neither is set). |
 | `csp init [--agent <name>] [--skill [--global] [--pointer]] [--force]` | Install the [`csp-search` sub-agent](/sub-agent), or with `--skill` the [`csp-search` skill](/sub-agent#skill). `--global` installs the skill under your home directory ([user-level install](/sub-agent#user-level-install)); `--pointer` adds a marked pointer to it in the agent's instructions file ([instructions pointer](/sub-agent#instructions-pointer)). `--force` overwrites existing skill files. |
 | `csp file-types [--content <type>...]` | Print the file extensions indexed for each content type, as JSON. |

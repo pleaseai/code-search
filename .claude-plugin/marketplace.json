@@ -19,7 +19,7 @@
     {
       "name": "csp-mcp",
       "source": "./plugins/csp-mcp",
-      "description": "Hybrid (dense + BM25) code search for agents. Registers the csp MCP server (search, find_related).",
+      "description": "Hybrid (dense + BM25) code search for agents. Registers the csp MCP server (search, find_related, def, neighbors, impact).",
       "homepage": "https://github.com/pleaseai/code-search",
       "repository": "https://github.com/pleaseai/code-search",
       "license": "MIT",

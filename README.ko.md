@@ -71,7 +71,7 @@ codex plugin marketplace add pleaseai/claude-code-plugins
 codex plugin add csp@pleaseai
 ```
 
-Claude Code에서 `csp`는 `csp` CLI를 호출하는 `csp-search` 서브에이전트와 스킬을 추가하고, `csp-mcp`는 `csp` MCP 서버(`search`, `find_related`)를 등록합니다. Codex 플러그인은 MCP 서버와 `csp-search` 스킬을 함께 번들합니다. 서버를 `bunx`로 실행하려면 `PATH`에 [Bun](https://bun.sh)이 있어야 합니다(헬퍼는 Homebrew로 설치한 `csp`로도 동작합니다). 자세한 내용은 [plugins/csp](plugins/csp/README.md)와 [plugins/csp-mcp](plugins/csp-mcp/README.md)를 참고하세요.
+Claude Code에서 `csp`는 `csp` CLI를 호출하는 `csp-search` 서브에이전트와 스킬을 추가하고, `csp-mcp`는 `csp` MCP 서버(`search`, `find_related`, `def`, `neighbors`, `impact`)를 등록합니다. Codex 플러그인은 MCP 서버와 `csp-search` 스킬을 함께 번들합니다. 서버를 `bunx`로 실행하려면 `PATH`에 [Bun](https://bun.sh)이 있어야 합니다(헬퍼는 Homebrew로 설치한 `csp`로도 동작합니다). 자세한 내용은 [plugins/csp](plugins/csp/README.md)와 [plugins/csp-mcp](plugins/csp-mcp/README.md)를 참고하세요.
 
 ### AGENTS.md
 
@@ -133,6 +133,16 @@ csp search "authentication" ./my-project --max-snippet-lines 10
 csp find-related src/auth.ts 42 ./my-project
 ```
 
+질문이 의도를 설명하는 대신 심볼 이름을 짚을 때는 그래프 명령을 사용하세요. 이름은 정확히, 대소문자를 구분해 일치합니다.
+
+```bash
+csp def CspIndex ./my-project                                    # CspIndex가 어디에 정의되어 있는지
+csp neighbors --name search ./my-project                         # 직접 호출자, 피호출자, 테스트 호출자, 파일 import와 importer
+csp impact --file src/auth.ts --line 42 ./my-project --depth 2   # 무엇이 깨질 수 있는지: 간접 호출자, 테스트 호출자 표시
+```
+
+`neighbors`와 `impact`는 `--name`, 또는 이전 결과의 `--file`과 `--line`을 받습니다. `impact`는 `--depth`(기본 3)까지 호출자를 따라가고 `--min-confidence`(기본 0.8) 미만의 간선은 건너뜁니다. 간선은 타입 없이 이름으로 해석하므로 호출을 놓치거나 과하게 일치시킬 수 있고, 코드만 다룹니다. 의도에 관한 질문에는 `csp search`를 사용하세요.
+
 `path`를 생략하면 현재 디렉터리를 사용합니다. git URL도 받습니다. 이 프로젝트가 형제 리포지토리에 정의된 서비스를 호출하는 경우처럼 관련 리포지토리를 함께 찾으려면 경로나 URL을 여러 개 넘기세요. 그러면 결과 경로 앞에 리포지토리 이름이 붙고, 출력에는 이름에서 위치로 가는 `repos` 맵이 들어갑니다.
 
 ```bash
@@ -146,11 +156,12 @@ csp search "invoice endpoint" ./service-a ../service-b
 ### Workflow
 
 1. `csp search`로 관련 청크를 찾기. 인덱스는 자동으로 빌드되고 캐시됩니다.
-2. 문서는 `--content docs`, 설정 파일은 `--content config`, 전부는 `--content all`.
-3. 반환된 `file_path`의 `start_line`으로 바로 이동하세요. `file_path`는 검색한 경로 기준의 상대 경로입니다(예: `./my-project/<file_path>`). git URL 결과는 로컬 체크아웃이 남지 않으므로 직접 클론하거나 원격에서 여세요. 같은 내용을 다시 검색하거나 grep 하지 마세요.
-4. 유망한 결과의 `file_path`와 `start_line`으로 `csp find-related`를 사용해 비슷한 구현을 추가 탐색(선택).
-5. 답이 의존하는 리포지토리나 형제 리포지토리에 있을 수 있다면, 관련 리포지토리 경로를 모두 한 번의 `csp search` 호출에 넘기기.
-6. 리포지토리 전체에서 리터럴 문자열의 모든 출현 위치가 필요할 때만 grep 사용 (예: 이름이 바뀐 함수의 모든 호출처).
+2. 질문이 심볼을 짚는다면 `csp def`로 정의 위치를, `csp neighbors`로 직접 호출자와 피호출자를, `csp impact`로 변경 시 깨질 수 있는 곳을 확인.
+3. 문서는 `--content docs`, 설정 파일은 `--content config`, 전부는 `--content all`.
+4. 반환된 `file_path`의 `start_line`으로 바로 이동하세요. `file_path`는 검색한 경로 기준의 상대 경로입니다(예: `./my-project/<file_path>`). git URL 결과는 로컬 체크아웃이 남지 않으므로 직접 클론하거나 원격에서 여세요. 같은 내용을 다시 검색하거나 grep 하지 마세요.
+5. 유망한 결과의 `file_path`와 `start_line`으로 `csp find-related`를 사용해 비슷한 구현을 추가 탐색(선택).
+6. 답이 의존하는 리포지토리나 형제 리포지토리에 있을 수 있다면, 관련 리포지토리 경로를 모두 한 번의 `csp search` 호출에 넘기기.
+7. 리포지토리 전체에서 리터럴 문자열의 모든 출현 위치가 필요할 때만 grep 사용 (예: 이름이 바뀐 함수의 모든 호출처).
 ````
 
 </details>
@@ -349,16 +360,84 @@ args = [
 |------|------|
 | `search` | 자연어 또는 코드 쿼리로 코드베이스를 검색. `repo`는 로컬 디렉터리 경로 또는 https:// git URL이며, 목록으로 넘기면 여러 리포지토리를 함께 검색. |
 | `find_related` | 파일 경로와 라인 번호를 받아, 해당 위치의 코드와 의미적으로 유사한 청크를 반환. |
+| `def` | 심볼 이름(정확히 일치, 대소문자 구분)의 모든 정의를 파일, 라인, 종류와 함께 반환. `name`을 받음. |
+| `neighbors` | 심볼 하나의 직접 호출자, 피호출자, 테스트 호출자, 파일 import를 반환. `name` 또는 `file_path`와 `line`을 받고, `limit`은 선택. |
+| `impact` | 심볼 하나의 간접 호출자를 가까운 순으로 반환하며 각 항목에 테스트 여부를 표시. `name` 또는 `file_path`와 `line`을 받고, `depth`, `min_confidence`, `limit`은 선택. |
 
 `repo`를 목록으로 넘기면 여러 리포지토리를 하나의 코퍼스로 검색합니다. 리포지토리마다 따로 인덱싱·캐시하고, 가장 최근에 합친 인덱스는 그 안의 인덱스가 다시 빌드되거나 캐시에서 빠질 때까지 재사용합니다. 로컬 경로는 파일이 바뀌면 다시 빌드하지만, git URL은 다시 가져오지 않습니다. 결과 경로 앞에는 리포지토리 이름이 붙고(`service-b/src/invoices.ts`), 출력에는 이름에서 절대 경로나 URL로 가는 `repos` 맵이 들어갑니다. `find_related`에는 같은 목록과 이름이 붙은 경로를 넘기세요. 중복 항목은 무시하며 같은 리포지토리를 다르게 쓴 경우(`./r`와 `r/`, 끝의 `/`나 `.git` 유무만 다른 git URL)도 중복으로 봅니다. 빈 목록은 오류입니다. 서버의 `--ref`는 `repo`를 생략했을 때만 적용되므로 목록 항목에는 적용되지 않습니다.
 
-두 도구 모두 결과당 반환 코드를 제한하는 `max_snippet_lines`를 받습니다. 기본값은 `10`으로, 시그니처+본문 앞부분 미리보기라 에이전트가 위치를 싸게 확인한 뒤 전체 맥락은 파일로 이동해 봅니다. 위치만 필요하면 `0`, 미리보기로 부족하면 `null`로 전체 청크를 받습니다.
+`search`와 `find_related`는 결과당 반환 코드를 제한하는 `max_snippet_lines`를 받습니다. 기본값은 `10`으로, 시그니처+본문 앞부분 미리보기라 에이전트가 위치를 싸게 확인한 뒤 전체 맥락은 파일로 이동해 봅니다. 위치만 필요하면 `0`, 미리보기로 부족하면 `null`로 전체 청크를 받습니다.
 
 각 결과에는 `file_path`, `start_line`, `end_line`, `score`가 들어 있고, `max_snippet_lines`가 `0`이 아니면 `content`도 함께 옵니다. 신뢰도 0.8 이상인 호출 그래프 간선을 따라 어떤 테스트가 그 결과에 닿으면 `covering_test`도 붙습니다. 결과의 함수를 직접, 또는 다른 함수 하나를 거쳐 호출하는 그런 테스트 중 가장 가까운 것의 `file_path`, `start_line`, `end_line`입니다. 그렇게 닿는 테스트가 없으면 이 키는 아예 빠지고, 테스트 파일 안에 있는 결과에는 붙지 않습니다. 순위에는 영향을 주지 않습니다.
 
-또한 두 도구 모두 호출 단위로 검색 대상을 고르는 `content`(`code`, `docs`, `config`, `all`)를 받습니다. 예를 들어 서버가 코드만 인덱싱하는 저장소에서 가이드 문서를 찾고 싶다면 `content: "docs"`를 넘기면 됩니다. 생략하면 아래의 서버 설정 값을 따르며, 서로 다른 `content` 선택은 세션 안에서 각각 별도로 인덱싱·캐시됩니다.
+또한 모든 도구가 호출 단위로 검색 대상을 고르는 `content`(`code`, `docs`, `config`, `all`)를 받습니다. 예를 들어 서버가 코드만 인덱싱하는 저장소에서 가이드 문서를 찾고 싶다면 `content: "docs"`를 넘기면 됩니다. 생략하면 아래의 서버 설정 값을 따르며, 서로 다른 `content` 선택은 세션 안에서 각각 별도로 인덱싱·캐시됩니다.
 
 기본적으로 MCP 서버는 코드 파일만 인덱싱합니다. 문서/설정/전체를 함께 인덱싱하려면 명령에 `--content docs`, `--content config`, `--content all` 또는 조합(예: `--content code docs`)을 추가하세요. 예를 들어 Claude Code에서는 `claude mcp add csp -s user -- bunx @pleaseai/csp mcp --content all`.
+
+#### 그래프 도구
+
+`def`, `neighbors`, `impact`는 `csp`가 코드를 인덱싱하면서 만든 호출 그래프를 읽습니다. `search`처럼 `repo`와 `content`를 받고 같은 인덱스 캐시를 쓰므로 다시 빌드할 필요가 없습니다.
+
+- **대상.** `neighbors`와 `impact`는 `name`, 또는 `file_path`와 `line` 중 하나만 받으며 둘을 함께 쓸 수 없습니다. 이름은 정확히, 대소문자를 구분해 일치합니다. 라인은 그 라인을 정의 범위로 가진 가장 안쪽 심볼을 고르므로, 메서드 안의 라인은 클래스가 아니라 메서드를 가리킵니다. 두 형태 중 어느 쪽도 아니거나 섞어 쓰면 `Pass either name, or file_path and line.` 메시지를 돌려줍니다.
+- **정의가 여럿일 때.** 이름에 정의가 둘 이상이면 정의마다 그룹 하나를 반환하고, 각 그룹이 자기 결과를 가집니다.
+- **`neighbors`**는 `callers`(테스트 제외), `callees`, `tests`(테스트 호출자), 그리고 그 파일의 `imports`와 `imported_by` 경로를 반환합니다. 호출 항목마다 위치, `call_line`, `confidence`가 있습니다. 파일 최상위에서 일어난 호출은 `name`과 `kind`가 null입니다. 목록은 각각 최대 `limit`개(기본 50)이고, 잘린 목록은 `omitted` 객체에 빠진 개수를 알려줍니다.
+- **`impact`**는 간접 호출자를 너비 우선으로 나열합니다. 호출자마다 가장 짧은 `distance`에서 한 번만 나오며, 그 호출자에 닿은 간선의 `confidence`, `test` 플래그, 그리고 호출 대상 심볼인 `via`가 붙습니다. `min_confidence`(0~1, 기본 0.8) 이상인 간선만 `depth`(1~10, 기본 3)단계까지 따라가고, 가까운 호출자부터 `limit`개(기본 50)를 보여 주며 나머지는 `omitted`에 셉니다. 파일 최상위 호출자는 목록에는 나오지만 더 따라가지 않습니다. 모호한 이름 일치(후보가 k개면 1/k)를 포함하려면 `min_confidence`를 낮추세요.
+- **순서.** 항목은 거리, 경로, 라인, 이름 순으로 정렬되므로 같은 인덱스에 두 번 호출해도 결과가 같습니다.
+- **일치하는 게 없어도 오류가 아닙니다.** 모르는 이름이나 어떤 심볼에도 속하지 않는 라인은 `message`가 붙은 빈 결과를 돌려줍니다. 심볼에 속하지 않는 라인이면 `neighbors`는 `file` 객체에 그 파일의 import를 그대로 담아 줍니다. 깊이, 신뢰도, 한도가 범위를 벗어나면 허용 범위를 알려 주는 메시지와 함께 거부됩니다.
+- **여러 리포지토리.** 경로에는 리포지토리 이름이 붙고, 간선은 리포지토리를 넘나들지 않습니다.
+
+간선은 타입 정보 없이 이름으로 해석하므로 동적 호출을 놓치거나 흔한 이름을 의도보다 넓게 일치시킬 수 있습니다. 이 도구들은 코드만 다루며, bash, haskell, php, zig에는 심볼이 없습니다. 검색 순위에는 영향을 주지 않습니다.
+
+예를 들어 `{"name": "authenticate", "depth": 2}`로 `impact`를 호출하면 다음을 반환합니다.
+
+```json
+{
+  "target": { "name": "authenticate" },
+  "depth": 2,
+  "min_confidence": 0.8,
+  "limit": 50,
+  "groups": [
+    {
+      "definition": {
+        "name": "authenticate",
+        "kind": "function",
+        "file_path": "src/auth.ts",
+        "line": 12,
+        "start_line": 12,
+        "end_line": 30
+      },
+      "callers": [
+        {
+          "name": "login",
+          "kind": "function",
+          "file_path": "src/routes.ts",
+          "line": 8,
+          "start_line": 8,
+          "end_line": 20,
+          "call_line": 11,
+          "confidence": 1.0,
+          "distance": 1,
+          "test": false,
+          "via": { "name": "authenticate", "file_path": "src/auth.ts", "line": 12 }
+        },
+        {
+          "name": "loginTest",
+          "kind": "function",
+          "file_path": "tests/routes.test.ts",
+          "line": 4,
+          "start_line": 4,
+          "end_line": 9,
+          "call_line": 6,
+          "confidence": 1.0,
+          "distance": 2,
+          "test": true,
+          "via": { "name": "login", "file_path": "src/routes.ts", "line": 8 }
+        }
+      ]
+    }
+  ]
+}
+```
 
 ### 공유 서버 (HTTP)
 
@@ -503,11 +582,41 @@ csp search "deployment guide" ./my-project --content docs   # 또는 config, all
 
 # 특정 위치와 비슷한 코드 찾기
 csp find-related src/auth.ts 42 ./my-project
+
+# 이름이 어디에 정의되어 있는지
+csp def authenticate ./my-project
+
+# 심볼의 직접 호출자, 피호출자, 테스트, import (이름 또는 파일과 라인으로 지정)
+csp neighbors --name authenticate ./my-project
+csp neighbors --file src/auth.ts --line 42 ./my-project --limit 20
+
+# 심볼이 바뀔 때 깨질 수 있는 간접 호출자
+csp impact --name authenticate ./my-project --depth 2 --min-confidence 0.5
 ```
 
 `--content`는 `code` (기본), `docs`, `config`, `all`을 받습니다. `path`를 생략하면 현재 디렉터리를 사용합니다. git URL도 받습니다. `csp`가 `$PATH`에 없다면 `bunx @pleaseai/csp`로 대체하세요.
 
 `csp search`와 `csp find-related`는 MCP 도구와 같은 결과 필드를 JSON으로 출력합니다. 테스트가 닿는 결과에는 `covering_test`도 포함됩니다([도구](#도구) 참고).
+
+`csp def`, `csp neighbors`, `csp impact`는 같은 이름의 MCP 도구와 바이트까지 똑같이 보기 좋게 정렬한 JSON을 출력하므로, [그래프 도구](#그래프-도구)의 예시가 둘 다에 적용됩니다. `find-related`처럼 `--content`, `--index`, `--ref`를 받고, 경로를 여러 개 넘기면 같은 방식으로 하나의 코퍼스로 합칩니다. `neighbors`와 `impact`에는 `--name`, 또는 `--file`과 `--line`이 필요하고, `impact`는 `--depth`(1~10), `--min-confidence`(0~1), `--limit`도 받습니다. 깊이가 범위를 벗어나는 것처럼 잘못된 요청이면 CLI는 메시지를 stderr에 출력하고 종료 코드 1로 끝납니다. 일치하는 이름이나 라인이 없는 것은 오류가 아니며, `message`가 붙은 빈 결과를 출력합니다.
+
+예를 들어 `csp def authenticate ./my-project`는 다음을 출력합니다.
+
+```json
+{
+  "name": "authenticate",
+  "definitions": [
+    {
+      "name": "authenticate",
+      "kind": "function",
+      "file_path": "src/auth.ts",
+      "line": 12,
+      "start_line": 12,
+      "end_line": 30
+    }
+  ]
+}
+```
 
 경로나 URL을 여러 개 넘기면 하나의 코퍼스로 검색하므로, A 리포지토리에서 던진 쿼리로 B 리포지토리에 정의된 엔드포인트를 찾을 수 있습니다. 인덱스는 리포지토리마다 따로 캐시하고 검색할 때 합치며, 합친 인덱스는 저장하지 않습니다. 결과 경로 앞에는 리포지토리 이름이 붙고(`service-b/src/invoices.ts`, 이름이 겹치면 `service-b-2`), 출력에는 이름에서 절대 경로나 URL로 가는 `repos` 맵이 들어갑니다. 알려진 위치에서 출발해 모든 리포지토리를 검색하려면 이름이 붙은 경로와 함께 같은 경로들을 `find-related`에 넘기세요(`csp find-related service-b/src/invoices.ts 12 ./service-a ./service-b`). 같은 리포지토리를 다르게 쓴 경로(`./r`와 `r/`, 끝의 `/`나 `.git` 유무만 다른 git URL)는 처음 쓴 표기로 한 번만 검색합니다. `--index`와 `--ref`는 각각 소스 하나만 가리키므로, 경로 여러 개와 함께 쓰면 오류입니다.
 
@@ -596,7 +705,7 @@ csp clear orphans  # 소스가 사라졌거나 캐시 키가 낡은 캐시 인�
 
 `csp`는 두 가지 방식으로 라이브러리로 쓸 수 있습니다. **Rust 크레이트**, 또는 같은 코어를 napi-rs로 네이티브 바인딩한 **JavaScript/TypeScript SDK**(`@pleaseai/csp-sdk`)입니다.
 
-**Rust** — 짧은 이름 `csp`가 이미 선점되어 있어 crates.io에는 [**`code-search-please`**](https://crates.io/crates/code-search-please)로 배포됩니다. 라이브러리 이름은 `csp` 그대로이므로 의존성은 `code-search-please`로 추가하되 코드에서는 `use csp::...`를 씁니다. `CspIndex`(`from_path` / `from_git` / `search` / `find_related`)와 `ContentType` enum, 랭킹 파이프라인을 노출합니다.
+**Rust** — 짧은 이름 `csp`가 이미 선점되어 있어 crates.io에는 [**`code-search-please`**](https://crates.io/crates/code-search-please)로 배포됩니다. 라이브러리 이름은 `csp` 그대로이므로 의존성은 `code-search-please`로 추가하되 코드에서는 `use csp::...`를 씁니다. `CspIndex`(`from_path` / `from_git` / `search` / `find_related` / `definitions` / `neighbors` / `impact`)와 `ContentType` enum, 랭킹 파이프라인을 노출합니다.
 
 이 크레이트는 `csp` CLI도 함께 담고 있습니다(기본 활성화된 `cli` 피처). **라이브러리**로 의존할 때는 기본 피처를 끄면 CLI 스택(`clap` / `tokio` / `rmcp`)을 건너뜁니다:
 
@@ -617,6 +726,8 @@ for r in &results {
     println!("{}:{}-{}", r.chunk.file_path, r.chunk.start_line, r.chunk.end_line);
 }
 ```
+
+`CspIndex::definitions(name)`, `neighbors(&SymbolTarget, limit)`, `impact(&SymbolTarget, &ImpactOptions)`는 같은 인덱스에서 그래프 쿼리에 답하며, 직렬화 가능한 구조체(`csp::graph::DefResult`, `NeighborsResult`, `ImpactResult`)를 반환합니다. `SymbolTarget`은 `Name(String)` 또는 `Location { file_path, line }`입니다. `neighbors`와 `impact`는 옵션이 범위를 벗어나면 허용 범위를 알려 주는 메시지와 함께 `Err`를 반환합니다. `@pleaseai/csp-sdk` 바인딩은 아직 이 쿼리들을 노출하지 않습니다.
 
 `CspIndex::from_path_incremental(path, &options, index_dir)`는 같은 인덱스를 만들되, `save`로 `index_dir`에 저장해 둔 인덱스에서 바뀌지 않은 파일을 재사용합니다. 문법을 불러올 수 없어 줄 단위로만 나눴던 파일은 그 문법을 불러올 수 있게 되면 다시 청킹합니다. `index_dir`에 인덱스가 없거나 다른 설정으로 만든 인덱스가 있으면 전체를 새로 만듭니다.
 
