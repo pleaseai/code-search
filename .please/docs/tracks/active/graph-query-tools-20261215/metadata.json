@@ -1,9 +1,9 @@
 {
   "track_id": "graph-query-tools-20261215",
   "type": "feature",
-  "status": "planned",
+  "status": "in_progress",
   "created_at": "2026-12-15T02:55:11Z",
-  "updated_at": "2026-12-15T02:55:11Z",
+  "updated_at": "2026-12-15T03:27:55Z",
   "issue": "#134",
   "pr": "",
   "project": "2",
