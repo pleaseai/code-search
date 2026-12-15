@@ -59,7 +59,7 @@ Rejected: inferring signals by diffing scores (ties and inserted non-candidates)
 - [x] T004 Route CLI and MCP through one shared output function (file: crates/csp/src/mcp/shaped_output.rs) (depends on T002, T003) [FR-6, NFR-2, AC-011, AC-012]
   Validation: the T001 goldens still pass byte for byte (AC-012), and the CLI and MCP give identical text for the same index and options (AC-011), with the existing error messages unchanged.
   Method: `cargo test --workspace`
-- [ ] T005 Add the `csp-bench shape` report and pre-register the budget values (file: benchmarks/src/shaping.rs) (depends on T004) [FR-7]
+- [x] T005 Add the `csp-bench shape` report and pre-register the budget values (file: benchmarks/src/shaping.rs) (depends on T004) [FR-7]
   Validation: `csp-bench shape` writes `results/shaping.json` and a table with tokens per query and the containment share for every row. ADR-0012 (Proposed), which records the budget values and the definitions, is committed before the first measured run. `csp-default.json` stays byte-identical after a full default run.
   Method: `cargo run -p csp-bench -- shape` and a default run compared with `cmp`
 - [ ] T006 Measure, gate, and remove failing options (file: .please/docs/decisions/0012-search-output-shaping.md) (depends on T005) [FR-8, AC-013, AC-014]
@@ -110,6 +110,8 @@ Rejected: inferring signals by diffing scores (ties and inserted non-candidates)
   Evidence: `cargo test -p code-search-please --lib -- shape:: stats::` -> 47 passed; `cargo test --workspace` -> 613 lib, 98 bin, 28 bench, 3 node passed (T001 goldens unchanged); clippy -D warnings clean; verify (index, search --index, auto-cache x2, missing index exit 1) as expected
 - [x] (2026-12-15 KST) T004 Route CLI and MCP through one shared output function
   Evidence: `cargo test --workspace` -> 613 lib, 100 bin, 28 bench, 3 node passed (10 T001 goldens untouched and green; new AC-011 parity test over default and all-on shapes, capped and uncapped); clippy -D warnings clean; verify (index, search --index, auto-cache x2, missing index exit 1) as expected
+- [x] (2026-12-15 KST) T005 Add the `csp-bench shape` report and pre-register the budget values
+  Evidence: `cargo test --workspace` green (39 bench tests incl. 11 shaping); `csp-bench shape --rows baseline` -> C 3584.1, F 7865.0 B/query; ADR-0012 (Proposed) committed cc5674e before `csp-bench shape --budgets 1800,2000,3600,3900 --gate` wrote shaping.json (cd342ee); full `csp-bench run` -> `git diff --exit-code csp-default.json` clean, shasum c47d46fa8e85ce5b27c13cda9dd4b20f4a08df93
 
 ## Decision Log
 
@@ -127,9 +129,17 @@ Rejected: inferring signals by diffing scores (ties and inserted non-candidates)
   Rationale: default results have `location_only = false`, so default callers record the same numbers; a merged result's content is already the merged chunk content.
   Date/Author: 2026-12-15 / luna-implementer
 
+- Decision: `csp-bench shape` writes the default results file only for unfiltered runs that include every row; `--rows baseline` and filtered runs only print unless `--output` is given
+  Rationale: a baseline-only run must not overwrite the full shaping.json.
+  Date/Author: 2026-12-15 / implement-executor
+
 ## Surprises & Discoveries
 
 - Observation: with reranking on, a returned result with an empty signal list is practically unreachable; only rerank off (or a stage-level call) yields `[]`
   Evidence: a non-best chunk of a file always gets `file_saturation_decay`, the best chunk gets `file_coherence`; tests assert `[]` for rerank off and for a stage-level run on an untouched chunk
 - Observation: the line chunker does not split an over-long line (a 3200-char single line stayed one chunk), so same-range minified chunks only arise from AST chunks; the append rule is tested with synthetic chunks
   Evidence: `chunk_source` on `// head`, a 3200-char line and `// tail` returned three chunks, one per line
+- Observation: both options fail the FR-8 gate: span merge raises full-code tokens (2355.94 vs 2334.09) and every budget value loses containment at both settings (best: budget=3900 cap10 95.92% vs 96.08%)
+  Evidence: benchmarks/results/shaping.json gate block; T006 STOP applies (report before removing)
+- Observation: ADR-0012 pre-registration table prints C/2 as 1792.0 (exact 1792.05); the rounded value 1800 is unaffected
+  Evidence: .please/docs/decisions/0012-search-output-shaping.md
