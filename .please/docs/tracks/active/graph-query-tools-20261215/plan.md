@@ -17,7 +17,7 @@
 
 ### Problem
 
-#132 resolves `CallGraph` (`graph/resolve.rs`) on every build, load and merge, with `callers`/`callees`, `symbol`, and `files` (sorted paths, indexed by `SymbolId.file`). Three things the queries need are missing:
+Issue #132 resolves `CallGraph` (`graph/resolve.rs`) on every build, load and merge, with `callers`/`callees`, `symbol`, and `files` (sorted paths, indexed by `SymbolId.file`). Three things the queries need are missing:
 - A public name → symbols map. `by_name` in `resolve()` is local and keyed by partition.
 - File → file import sets. `resolve_imports` results live only inside the `resolve()` loop.
 - An innermost-symbol-at-line helper. One exists privately in `covering.rs::chunk_targets`.
@@ -87,7 +87,7 @@ ADR-0010 is not contradicted; ADR-0011 records the public graph-query surface.
 - [x] T007 Document the graph tools (file: README.md) (depends on T005) [FR-11]
   Validation: README EN/KO, docs-site MCP/CLI/library pages, plugin metadata, semble.md (a new intentional-adaptation item) and ADR-0011 describe the three queries. The two READMEs stay in sync.
   Method: `bun run lint` and `mise run docs:build`
-- [ ] T008 Final gate (file: benchmarks/results/csp-default.json) (depends on T007) [NFR-1, NFR-3]
+- [x] T008 Final gate (file: benchmarks/results/csp-default.json) (depends on T007) [NFR-1, NFR-3]
   Validation: the workspace gate is green, and `csp-bench compare` against the committed baseline exits 0 with byte-identical results (NFR-1). /verify passes.
   Method: Rust gate, `mise run bench:quality`, then `compare --fail-on-regression`, and /verify
 
@@ -103,9 +103,9 @@ ADR-0010 is not contradicted; ADR-0011 records the public graph-query surface.
 
 ## Verification
 
-- [ ] Rust gate green on toolchain 1.94.1 (fmt, clippy `-D warnings`, `cargo test --workspace`)
-- [ ] `csp-bench compare` against the committed baseline: exit 0, results byte-identical
-- [ ] /verify drives `csp def`, `neighbors` and `impact` and the MCP tools on a scratch repo
+- [x] Rust gate green on toolchain 1.94.1 (fmt, clippy `-D warnings`, `cargo test --workspace`)
+- [x] `csp-bench compare` against the committed baseline: exit 0, results byte-identical
+- [x] /verify drives `csp def`, `neighbors` and `impact` and the MCP tools on a scratch repo
 
 ## Review Focus
 
@@ -130,6 +130,8 @@ ADR-0010 is not contradicted; ADR-0011 records the public graph-query surface.
   Evidence: `cargo test -p code-search-please --bin csp` -> 93 passed (6 new in graph::graph_tests: clap parse + conflicts/requires, CLI answer == MCP tool text for def/neighbors/impact, depth 0/11/-1 range error, exit codes); full workspace green (567 lib, 93 bin), clippy -D warnings clean. Scratch-repo /verify: `csp def leaf <repo>` -> leaf.py:1 definition; `csp neighbors --name leaf` -> callers put (leaf.py) and mid (mid.py); `--file leaf.py --line 7` -> group put; `--line 4` -> groups [] + file.imported_by [mid.py] + "No symbol covers leaf.py:4."; `csp impact --name leaf` -> put d1, mid d1, test_mid d2 test=true; `--depth 0` -> stderr "depth must be between 1 and 10, got 0", exit 1; `csp neighbors <repo>` -> clap error exit 2; `csp search x --index <missing>` -> "Index not found: ..." exit 1; index crates/csp/src + search returned results.
 - [x] (2026-12-15 KST) T007 Document the graph tools
   Evidence: `bun run lint` -> eslint exit 0, no findings; in docs/ `bun run typecheck && bun run build && bun run check` -> 0 errors, 13 pages built, nimbus-docs check all ok. README.md and README.ko.md both 812 lines with 84 code fences. Ran in a worktree based on main; cherry-picked onto the track branch (e1663ba). Also updated `.claude-plugin/marketplace.json` (names the MCP tools) and the README/agents-md snippets that mirror the csp-search skill.
+- [x] (2026-12-15 KST) T008 Final gate
+  Evidence: Rust gate on 1.94.1 (fmt --check, clippy -D warnings, `cargo test --workspace`) -> 567 lib + 93 bin + 28 + 3 passed, 0 failed; `bun run lint` and `bun run typecheck` exit 0 (after fixing a pre-existing `#132` line in this plan that eslint read as a heading). `csp-bench run` -> `compare benchmarks/results/csp-default.json <new> --fail-on-regression` exit 0, overall NDCG@10 0.857166 -> 0.857166, and `cmp` reports the results file byte-identical to the committed baseline. /verify: index + search, auto-cache twice, missing `--index` -> `Index not found`, exit 1. Graph: `csp def|neighbors|impact` on csp's own index; `impact --depth 11` -> `depth must be between 1 and 10, got 11`, exit 1; `neighbors --file graph/query.rs --line 1` -> `No symbol covers graph/query.rs:1.`; over `csp mcp` stdio, tools/list has def/find_related/impact/neighbors/search, and the `impact` tool text is byte-identical to `csp impact` on the same repo (test caller at distance 2, `test: true`).
 
 ## Decision Log
 
