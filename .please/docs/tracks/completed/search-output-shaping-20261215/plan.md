@@ -163,3 +163,29 @@ Rejected: inferring signals by diffing scores (ties and inserted non-candidates)
   Evidence: benchmarks/results/shaping.json gate block; T006 STOP applies (report before removing)
 - Observation: ADR-0012 pre-registration table prints C/2 as 1792.0 (exact 1792.05); the rounded value 1800 is unaffected
   Evidence: .please/docs/decisions/0012-search-output-shaping.md
+
+## Outcomes & Retrospective
+
+### What Was Shipped
+
+- Opt-in ranking signals on `search` and `find_related` across the library (`CspIndex::search_shaped` / `find_related_shaped`), the CLI (`--signals`) and MCP (`signals: true`). Signals are recorded through traced variants of each ranking stage, with ranking bit-identical.
+- One shared output function for the CLI and MCP (`mcp::shaped_output`), pinned by golden tests.
+- `csp-bench shape`, a token and first-hit containment report. ADR-0012 (Accepted) holds the pre-registered budget values, every measured row and the verdicts.
+- Span merge and the snippet budget were built, measured and removed after both failed the FR-8 gate (user decision).
+
+### What Went Well
+
+- Pre-registering the budget values and the gate in ADR-0012 before measuring made the remove/keep call mechanical, and the STOP rule surfaced it to the user before any code was deleted.
+- Golden tests generated from the unmodified code, plus a 22-query byte-compare against a saved baseline binary, caught nothing because nothing broke. They made "default output unchanged" a checked fact after every task.
+- Reusing one executor across T001–T004 kept its knowledge of the code and made each later brief short.
+
+### What Could Improve
+
+- The plan's task lines had no requirement tags, so the coverage preflight failed on format alone. `/please:plan` should emit the `[FR-…, AC-…]` tag block.
+- The plan's `## Verification` section has no `### Automated Tests` subsection.
+- About two thirds of this track's code (span merge, budget) was written and then removed. For options gated on a measurement, a cheaper prototype measured in the bench before the production implementation would have saved that work.
+- The `file_coherence` description first said the boost needs several matching chunks. It actually applies to the best chunk of every candidate file, and that was caught only in review of the docs.
+
+### Tech Debt Created
+
+- None in code. `csp-bench shape` can no longer regenerate `benchmarks/results/shaping.json`, because the merge and budget rows were removed. The file is kept as ADR-0012 evidence, and the bench README says so.
