@@ -140,3 +140,27 @@ ADR-0010 is not contradicted; ADR-0011 records the public graph-query surface.
 - 2026-12-15: Added trailing traceability tags to the task lines so the implement coverage gate (analyze) maps every FR/NFR/AC; the mapping follows each task's Validation line.
 
 ## Surprises & Discoveries
+
+## Outcomes & Retrospective
+
+### What Was Shipped
+
+`def`, `neighbors` and `impact` queries over the #132 call graph, as `CspIndex` methods, `csp` subcommands and MCP tools. One output function per query feeds both surfaces, so their output is byte-identical. The name index and import sets are derived in `resolve()`, so there is no index format change. Agent templates, both READMEs, the docs site, plugin metadata, semble.md and ADR-0011 are updated. Benchmark results are byte-identical to the baseline.
+
+### What Went Well
+
+- A binding design note (API names, JSON shape, walk semantics, messages) written before dispatch let one serial executor carry T001–T005 with no rework. Each task's review was a short read.
+- T006 (templates) and T007 (docs) ran in worktrees in parallel with the code chain. That was safe because they touched disjoint files.
+- Parity by construction (`*_output` functions shared by the CLI and MCP) made AC-011 a structural property rather than a test-only one.
+
+### What Could Improve
+
+- The plan's task lines had no traceability tags, so the implement coverage gate failed until they were added. `/please:plan` should emit `[FR-…, AC-…]` blocks.
+- The T007 worktree was created from `main`, not the track branch, so the agent read the feature code through `git show`. A worktree base on the current branch would avoid this.
+- A worktree executor wrote its progress sink in a shape `merge-progress-sink.ts` rejected (no matching `## Progress` entry), so the records were applied by hand.
+- `main.rs` crossed 500 LOC after T005 and needed a follow-up refactor. Flattened clap args from the start would have avoided it.
+
+### Tech Debt Created
+
+- `impact` validates options after loading the index, so a bad `--depth` on a cold cache builds the index first.
+- The Node SDK does not expose the queries.
