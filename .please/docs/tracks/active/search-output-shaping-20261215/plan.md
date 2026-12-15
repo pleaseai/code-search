@@ -46,33 +46,33 @@ Rejected: inferring signals by diffing scores (ties and inserted non-candidates)
 
 ## Tasks
 
-- [ ] T001 Record ranking signals without changing ranking (file: crates/csp/src/ranking/signals.rs)
+- [ ] T001 Record ranking signals without changing ranking (file: crates/csp/src/ranking/signals.rs) [FR-1, NFR-1, NFR-4, AC-001, AC-002, AC-003]
   Validation: with signals requested, a symbol-defining chunk lists `definition`, a test-file hit lists `test_file_penalty`, and a result no stage touched lists `[]` (AC-001..003); traced and untraced runs return identical result order and scores, including rerank off. Golden tests pin today's default CLI and MCP output for `search` and `find_related`.
   Method: `cargo test -p code-search-please ranking:: search::` plus the new golden tests
   STOP: any traced run differs from the untraced run in order or score.
-- [ ] T002 Merge same-file spans (file: crates/csp/src/shape/merge.rs) (depends on T001)
+- [ ] T002 Merge same-file spans (file: crates/csp/src/shape/merge.rs) (depends on T001) [FR-2, AC-004, AC-005, AC-006]
   Validation: hits 30 lines apart within 80 lines merge into one span covering both (AC-004); spans over 80 lines or gaps over 40 stay separate (AC-005, AC-006); merged content holds every member's lines, with a shared boundary line once, minified identical-range chunks kept, and blank gap lines; merged results sit at their best member's rank; merging works on a merged (`label/path`) index and keeps CRLF and bare-`\r` lines intact.
   Method: `cargo test -p code-search-please shape::merge`
-- [ ] T003 Apply the snippet budget and the shaped entry points (file: crates/csp/src/shape/budget.rs) (depends on T001)
+- [ ] T003 Apply the snippet budget and the shaped entry points (file: crates/csp/src/shape/budget.rs) (depends on T001) [FR-3, FR-4, FR-5, NFR-3, AC-007, AC-008, AC-009, AC-010, AC-015, AC-016]
   Validation: AC-007, AC-008, AC-015 and AC-016 hold. With merge and budget both on, the budget is spent on merged spans (AC-009). `find_related` with signals returns `[]` per result (AC-010). An all-off shape returns results equal to `search`. Savings stats count location-only results as 0.
   Method: `cargo test -p code-search-please shape:: stats::`
-- [ ] T004 Route CLI and MCP through one shared output function (file: crates/csp/src/mcp/shaped_output.rs) (depends on T002, T003)
+- [ ] T004 Route CLI and MCP through one shared output function (file: crates/csp/src/mcp/shaped_output.rs) (depends on T002, T003) [FR-6, NFR-2, AC-011, AC-012]
   Validation: the T001 goldens still pass byte for byte (AC-012), and the CLI and MCP give identical text for the same index and options (AC-011), with the existing error messages unchanged.
   Method: `cargo test --workspace`
-- [ ] T005 Add the `csp-bench shape` report and pre-register the budget values (file: benchmarks/src/shaping.rs) (depends on T004)
+- [ ] T005 Add the `csp-bench shape` report and pre-register the budget values (file: benchmarks/src/shaping.rs) (depends on T004) [FR-7]
   Validation: `csp-bench shape` writes `results/shaping.json` and a table with tokens per query and the containment share for every row. ADR-0012 (Proposed), which records the budget values and the definitions, is committed before the first measured run. `csp-default.json` stays byte-identical after a full default run.
   Method: `cargo run -p csp-bench -- shape` and a default run compared with `cmp`
-- [ ] T006 Measure, gate, and remove failing options (file: .please/docs/decisions/0012-search-output-shaping.md) (depends on T005)
+- [ ] T006 Measure, gate, and remove failing options (file: .please/docs/decisions/0012-search-output-shaping.md) (depends on T005) [FR-8, AC-013, AC-014]
   Validation: ADR-0012 holds every measured row and a pass/fail verdict for span merge and the budget under the FR-8 rule, plus the tokens that signals add per query (AC-014). Code for any failed option is gone, including its field, module and tests (AC-013), and the ADR is Accepted.
   Method: `cargo run -p csp-bench -- shape --gate`, then `cargo test --workspace`
   STOP: both span merge and the budget fail. Report the numbers before removing them.
-- [ ] T007 Expose the surviving options on CLI and MCP (file: crates/csp/src/bin/csp/main.rs) (depends on T006)
+- [ ] T007 Expose the surviving options on CLI and MCP (file: crates/csp/src/bin/csp/main.rs) (depends on T006) [FR-6, AC-011]
   Validation: the CLI flags and MCP params turn on each surviving option, and the CLI and MCP agree with every option on (AC-011). A `snippet_budget` of 0 or below is rejected with a message naming the range. With no option set, the output still matches the goldens.
   Method: `cargo test --workspace`, then `/verify` on a scratch index
-- [ ] T008 Document the options (file: README.md) (depends on T007)
+- [ ] T008 Document the options (file: README.md) (depends on T007) [FR-9]
   Validation: both READMEs, the docs site CLI and MCP pages, the tool descriptions, SERVER_INSTRUCTIONS, the agent and skill templates with their plugin copies, and semble.md §6.1 item 16 describe the surviving options and the `file_coherence` caveat; the template drift guards pass; the README EN/KO structure matches.
   Method: `cargo test -p code-search-please init` plus `bun run lint` and `mise run docs:build`
-- [ ] T009 Run the final gate (file: benchmarks/results/csp-default.json) (depends on T008)
+- [ ] T009 Run the final gate (file: benchmarks/results/csp-default.json) (depends on T008) [NFR-1]
   Validation: fmt, clippy `-D warnings` and the workspace tests pass on toolchain 1.94.1; the default benchmark reproduces NDCG@10 0.857166 and recall@10 0.965691 with a byte-identical results file.
   Method: Rust gate, then `csp-bench run` and `compare`
 
