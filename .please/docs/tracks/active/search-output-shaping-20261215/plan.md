@@ -50,7 +50,7 @@ Rejected: inferring signals by diffing scores (ties and inserted non-candidates)
   Validation: with signals requested, a symbol-defining chunk lists `definition`, a test-file hit lists `test_file_penalty`, and a result no stage touched lists `[]` (AC-001..003); traced and untraced runs return identical result order and scores, including rerank off. Golden tests pin today's default CLI and MCP output for `search` and `find_related`.
   Method: `cargo test -p code-search-please ranking:: search::` plus the new golden tests
   STOP: any traced run differs from the untraced run in order or score.
-- [ ] T002 Merge same-file spans (file: crates/csp/src/shape/merge.rs) (depends on T001) [FR-2, AC-004, AC-005, AC-006]
+- [x] T002 Merge same-file spans (file: crates/csp/src/shape/merge.rs) (depends on T001) [FR-2, AC-004, AC-005, AC-006]
   Validation: hits 30 lines apart within 80 lines merge into one span covering both (AC-004); spans over 80 lines or gaps over 40 stay separate (AC-005, AC-006); merged content holds every member's lines, with a shared boundary line once, minified identical-range chunks kept, and blank gap lines; merged results sit at their best member's rank; merging works on a merged (`label/path`) index and keeps CRLF and bare-`\r` lines intact.
   Method: `cargo test -p code-search-please shape::merge`
 - [ ] T003 Apply the snippet budget and the shaped entry points (file: crates/csp/src/shape/budget.rs) (depends on T001) [FR-3, FR-4, FR-5, NFR-3, AC-007, AC-008, AC-009, AC-010, AC-015, AC-016]
@@ -104,6 +104,8 @@ Rejected: inferring signals by diffing scores (ties and inserted non-candidates)
 
 - [x] (2026-12-15 KST) T001 Record ranking signals without changing ranking
   Evidence: `cargo test -p code-search-please --lib ranking:: ` -> 51 passed, `--lib search::` -> 24 passed (incl. 7 signal tests), `golden` -> 5 lib (MCP) + 5 bin (CLI) passed, `cargo test --workspace` green (582 lib, 98 bin); verify: built csp, index + search --index + auto-cache twice (HOME isolated) + missing-index (`Index not found`, exit 1) all as expected
+- [x] (2026-12-15 KST) T002 Merge same-file spans
+  Evidence: `cargo test -p code-search-please --lib shape::merge` -> 14 passed; `cargo test --workspace` -> 596 lib, 98 bin, 28 bench, 3 node passed; clippy -D warnings clean; verify (index, search --index, auto-cache x2, missing index exit 1) as expected
 
 ## Decision Log
 
@@ -111,7 +113,16 @@ Rejected: inferring signals by diffing scores (ties and inserted non-candidates)
   Rationale: a walk loads tree-sitter grammars and the real model when cached, so output would differ per machine; hand-built chunks with explicit definitions are deterministic offline. CLI goldens exercise `search_output`/`find_related_output`, MCP goldens `search_tool`/`find_related_tool`.
   Date/Author: 2026-12-15 / luna-implementer
 
+- Decision: the merge rebuild splits chunk content on `\n` only (`split_inclusive('\n')`), not with `split_lines_keep_ends`
+  Rationale: chunk start_line/end_line count `\n` only (a bare-`\r` file reports line 1 for every chunk), so splitting on bare `\r` would misplace lines; `\r\n` and bare `\r` stay inside their line verbatim.
+  Date/Author: 2026-12-15 / luna-implementer
+- Decision: rules for a line already filled by another chunk: contained text is skipped, a more complete copy replaces, a partial line (no `\n`) is appended to, otherwise first writer wins; gap lines are `\n` (or `\r\n` after a `\r\n` line)
+  Rationale: covers shared boundary lines, AST chunks that lose first-line indentation, and several chunks on one minified line, without reading disk.
+  Date/Author: 2026-12-15 / luna-implementer
+
 ## Surprises & Discoveries
 
 - Observation: with reranking on, a returned result with an empty signal list is practically unreachable; only rerank off (or a stage-level call) yields `[]`
   Evidence: a non-best chunk of a file always gets `file_saturation_decay`, the best chunk gets `file_coherence`; tests assert `[]` for rerank off and for a stage-level run on an untouched chunk
+- Observation: the line chunker does not split an over-long line (a 3200-char single line stayed one chunk), so same-range minified chunks only arise from AST chunks; the append rule is tested with synthetic chunks
+  Evidence: `chunk_source` on `// head`, a 3200-char line and `// tail` returned three chunks, one per line
