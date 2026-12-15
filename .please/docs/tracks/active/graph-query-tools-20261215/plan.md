@@ -72,7 +72,7 @@ ADR-0010 is not contradicted; ADR-0011 records the public graph-query surface.
 - [x] T002 Answer def and neighbors from CspIndex (file: crates/csp/src/indexing/index.rs) (depends on T001) [FR-1, FR-2, FR-3, FR-6, FR-9, AC-001, AC-002, AC-003, AC-004, AC-005, AC-014]
   Validation: AC-001, AC-002, AC-003, AC-004, AC-005 and AC-014 hold on fixture indexes. Call relationships carry location and confidence, and test callers are listed apart from non-test callers. Lists past `limit` report `omitted`. Relative, absolute and repo-labelled paths and out-of-range lines resolve as in `find_related` or give AC-005's message; names match literally.
   Method: `cargo test -p code-search-please graph_query`
-- [ ] T003 Answer impact from CspIndex (file: crates/csp/src/graph/resolve.rs) (depends on T002) [FR-4, FR-5, FR-6, FR-9, NFR-3, AC-006, AC-007, AC-008, AC-009, AC-012, AC-014, AC-015]
+- [x] T003 Answer impact from CspIndex (file: crates/csp/src/graph/resolve.rs) (depends on T002) [FR-4, FR-5, FR-6, FR-9, NFR-3, AC-006, AC-007, AC-008, AC-009, AC-012, AC-014, AC-015]
   Validation: AC-006, AC-007, AC-008, AC-009, AC-012, AC-014 (impact side) and AC-015 hold. Default depth 3 and min confidence 0.8 are reported in the output. Two runs give byte-identical JSON. `min_confidence` 0 follows 1/k edges; a file-level caller is listed and not expanded.
   Method: `cargo test -p code-search-please impact`
 - [ ] T004 Expose def, neighbors and impact as MCP tools (file: crates/csp/src/bin/csp/mcp_server.rs) (depends on T003) [FR-7, AC-010]
