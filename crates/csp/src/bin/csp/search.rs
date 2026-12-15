@@ -162,6 +162,10 @@ pub(crate) fn find_related_output(
 }
 
 #[cfg(test)]
+#[path = "search_golden_tests.rs"]
+mod golden_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::tests::build_index_dir;

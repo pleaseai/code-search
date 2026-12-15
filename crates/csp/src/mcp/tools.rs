@@ -122,4 +122,6 @@ pub fn find_related_tool<S: LoadOrBuild>(
 }
 
 #[cfg(test)]
+mod golden_tests;
+#[cfg(test)]
 mod tests;
