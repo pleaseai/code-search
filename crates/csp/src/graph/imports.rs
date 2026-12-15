@@ -180,7 +180,7 @@ impl ModuleIndex {
     fn typescript_source(&self, key: &str, lookup: impl Fn(&str) -> Vec<u32>) -> Vec<u32> {
         const SOURCES: [(&str, &[&str]); 4] = [
             (".js", &[".ts", ".tsx", ".d.ts"]),
-            (".jsx", &[".tsx"]),
+            (".jsx", &[".ts", ".tsx", ".d.ts"]),
             (".mjs", &[".mts", ".d.mts"]),
             (".cjs", &[".cts", ".d.cts"]),
         ];
@@ -456,10 +456,19 @@ mod tests {
         let js = index(&["src/foo.js", "src/foo.js.ts"]);
         assert_eq!(js.resolve("./foo.js", "src/main.ts"), vec![0]);
         // A `.js` specifier names its TypeScript source when no `.js` exists.
-        let ts = index(&["src/worker.ts", "src/esm.mts", "src/view.tsx"]);
+        let ts = index(&[
+            "src/worker.ts",
+            "src/esm.mts",
+            "src/view.tsx",
+            "src/types.d.ts",
+        ]);
         assert_eq!(ts.resolve("./worker.js", "src/main.ts"), vec![0]);
         assert_eq!(ts.resolve("./esm.mjs", "src/main.ts"), vec![1]);
         assert_eq!(ts.resolve("./view.js", "src/main.ts"), vec![2]);
+        // `.jsx` follows the same order as `.js`: `.ts`, `.tsx`, `.d.ts`.
+        assert_eq!(ts.resolve("./worker.jsx", "src/main.ts"), vec![0]);
+        assert_eq!(ts.resolve("./view.jsx", "src/main.ts"), vec![2]);
+        assert_eq!(ts.resolve("./types.jsx", "src/main.ts"), vec![3]);
         assert_eq!(ts.resolve("src/worker.js", "x.ts"), vec![0]);
         // An unindexed dotted file does not fall back to its prefix.
         assert!(ix.resolve("./config.local", "src/main.ts").is_empty());
