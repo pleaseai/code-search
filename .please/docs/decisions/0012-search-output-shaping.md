@@ -1,6 +1,6 @@
 # ADR 0012 — Search output shaping: signals, span merge and snippet budget
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-15
 - **Deciders**: csp maintainers
 - **Context**: [Issue #133](https://github.com/pleaseai/code-search/issues/133) (Epic [#129](https://github.com/pleaseai/code-search/issues/129)); track `search-output-shaping-20261215`
@@ -76,7 +76,7 @@ nearest 100 bytes, deduplicated and ascending.
 
 | Rule term | Exact | Rounded |
 |-----------|-------|---------|
-| `C/2` | 1792.0 | 1800 |
+| `C/2` | 1792.05 | 1800 |
 | `F/4` | 1966.3 | 2000 |
 | `C` | 3584.1 | 3600 |
 | `F/2` | 3932.5 | 3900 |
@@ -85,9 +85,80 @@ Budget values: **1800, 2000, 3600, 3900** bytes.
 
 ## Decision
 
-Proposed: measure all rows with these values, then keep only the options that pass the gate. The
-decision, the verdicts and the final Accepted status are recorded under Results by T006.
+Measure all rows with the pre-registered values, then keep only the options that pass the gate.
+The outcome is under Results.
 
 ## Results
 
-To be filled in after the measured run.
+Measured on the full corpus (1,251 queries, 63 repos, `top_k` 10) with `csp-bench shape --budgets 1800,2000,3600,3900 --gate`, at commit `cd342ee`. The numbers below are copied from [`benchmarks/results/shaping.json`](../../../benchmarks/results/shaping.json), which stays in the repository as the evidence. Every shaped row ran, so span merge and the budget were judged on the values recorded above.
+
+### Full code
+
+| Row | Tokens per query | Contained share | Content bytes per query |
+|-----|------------------|-----------------|-------------------------|
+| `baseline` | 2334.09 | 96.08% | 7865.0 |
+| `signals` | 2422.66 | 96.08% | 7865.0 |
+| `merge` | 2355.94 | 96.40% | 7958.9 |
+| `budget=1800` | 690.89 | 85.45% | 1612.8 |
+| `budget=2000` | 736.10 | 86.33% | 1783.7 |
+| `budget=3600` | 1134.42 | 92.33% | 3290.2 |
+| `budget=3900` | 1210.35 | 92.57% | 3577.7 |
+| `all(budget=1800)` | 773.38 | 83.61% | 1612.2 |
+| `all(budget=2000)` | 817.32 | 84.73% | 1778.5 |
+| `all(budget=3600)` | 1209.68 | 92.25% | 3264.0 |
+| `all(budget=3900)` | 1283.47 | 92.65% | 3543.5 |
+
+### 10-line cap
+
+| Row | Tokens per query | Contained share | Content bytes per query |
+|-----|------------------|-----------------|-------------------------|
+| `baseline` | 1222.78 | 96.08% | 3584.1 |
+| `signals` | 1311.34 | 96.08% | 3584.1 |
+| `merge` | 1188.18 | 96.08% | 3459.8 |
+| `budget=1800` | 693.38 | 92.81% | 1597.5 |
+| `budget=2000` | 746.03 | 93.76% | 1794.6 |
+| `budget=3600` | 1125.16 | 95.76% | 3214.2 |
+| `budget=3900` | 1165.67 | 95.92% | 3367.1 |
+| `all(budget=1800)` | 776.57 | 92.81% | 1596.6 |
+| `all(budget=2000)` | 829.54 | 93.76% | 1795.1 |
+| `all(budget=3600)` | 1191.31 | 95.76% | 3149.6 |
+| `all(budget=3900)` | 1226.85 | 95.92% | 3283.9 |
+
+### Signals cost
+
+Signals add **88.57 tokens per query at full code** and **88.56 at the 10-line cap** (the `signals`
+row minus the `baseline` row). They change neither the order nor the containment.
+
+### Verdicts
+
+**Span merge: FAIL.** The result is split. At the 10-line cap it passes: 1188.18 against 1222.78
+tokens per query (-34.6) with an equal contained share (96.08%). At full code it fails: 2355.94
+against 2334.09 tokens per query (+21.8), although the contained share rises from 96.08% to 96.40%.
+FR-8 needs a pass at both settings, and the rule was recorded before the measurement, so span merge
+is removed.
+
+**Snippet budget: FAIL at every pre-registered value.** Each value saves many tokens and lowers the
+contained share at both settings:
+
+| Budget (bytes) | Full code: tokens, contained | 10-line cap: tokens, contained |
+|----------------|------------------------------|--------------------------------|
+| 1800 | 690.89 (-1643.20), 85.45% (-10.63 pts) | 693.38 (-529.40), 92.81% (-3.27 pts) |
+| 2000 | 736.10 (-1597.99), 86.33% (-9.75 pts) | 746.03 (-476.75), 93.76% (-2.32 pts) |
+| 3600 | 1134.42 (-1199.67), 92.33% (-3.75 pts) | 1125.16 (-97.62), 95.76% (-0.32 pts) |
+| 3900 | 1210.35 (-1123.74), 92.57% (-3.51 pts) | 1165.67 (-57.11), 95.92% (-0.16 pts) |
+
+Baseline: 2334.09 tokens and 96.08% at full code; 1222.78 tokens and 96.08% at the 10-line cap. The
+budget fails because the first relevant hit is often not the top result, so cutting later results
+to a location removes code the agent needed. The closest value, 3900 at the cap, still loses 0.16
+points.
+
+**Signals: exempt**, ships opt-in.
+
+## Decision (final)
+
+Ship **signals only**, opt-in and off by default, on `search` and `find_related`. Remove span merge
+and the snippet budget completely: their code, their result fields (`merged_from`, location-only),
+their tests and their `csp-bench shape` rows are gone, and they are never exposed on the CLI or in
+MCP. Their measured numbers stay in this record and in `benchmarks/results/shaping.json`. The
+benchmark crate keeps the `baseline` and `signals` rows and the containment metric, and writes a
+file only when `--output` is given, so the evidence file is not overwritten.
