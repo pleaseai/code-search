@@ -69,10 +69,10 @@ Rejected: inferring signals by diffing scores (ties and inserted non-candidates)
 - [x] T007 Expose the surviving options on CLI and MCP (file: crates/csp/src/bin/csp/main.rs) (depends on T006) [FR-6, AC-011]
   Validation: the CLI flags and MCP params turn on each surviving option, and the CLI and MCP agree with every option on (AC-011). A `snippet_budget` of 0 or below is rejected with a message naming the range. With no option set, the output still matches the goldens.
   Method: `cargo test --workspace`, then `/verify` on a scratch index
-- [ ] T008 Document the options (file: README.md) (depends on T007) [FR-9]
+- [x] T008 Document the options (file: README.md) (depends on T007) [FR-9]
   Validation: both READMEs, the docs site CLI and MCP pages, the tool descriptions, SERVER_INSTRUCTIONS, the agent and skill templates with their plugin copies, and semble.md §6.1 item 16 describe the surviving options and the `file_coherence` caveat; the template drift guards pass; the README EN/KO structure matches.
   Method: `cargo test -p code-search-please init` plus `bun run lint` and `mise run docs:build`
-- [ ] T009 Run the final gate (file: benchmarks/results/csp-default.json) (depends on T008) [NFR-1]
+- [x] T009 Run the final gate (file: benchmarks/results/csp-default.json) (depends on T008) [NFR-1]
   Validation: fmt, clippy `-D warnings` and the workspace tests pass on toolchain 1.94.1; the default benchmark reproduces NDCG@10 0.857166 and recall@10 0.965691 with a byte-identical results file.
   Method: Rust gate, then `csp-bench run` and `compare`
 
@@ -116,6 +116,10 @@ Rejected: inferring signals by diffing scores (ties and inserted non-candidates)
   Evidence: `csp-bench shape --gate` (T005 run, shaping.json cd342ee): merge FAIL (full +21.8 tokens/query; cap -34.6), budget FAIL at 1800/2000/3600/3900; after removal `cargo test --workspace` -> 587 lib, 100 bin, 28 bench, 3 node passed, clippy -D warnings clean; `/tmp/csp133-baseline/compare.sh` -> ALL 22 BYTE-IDENTICAL; csp-default.json sha c47d46fa...; verify (index, search --index, auto-cache x2, missing index exit 1) as expected
 - [x] (2026-12-15 KST) T007 Expose the surviving options on CLI and MCP
   Evidence: `cargo test --workspace` -> 587 lib, 104 bin, 28 bench, 3 node passed (T001 goldens untouched and green; new tests: CLI `--signals` parses on search and find-related, MCP `signals` param absent -> off, schema lists optional `signals`, handler output carries `signals` only when on, find_related gives `[]` per result, AC-011 parity test already covers default + signals-on); clippy -D warnings clean; `compare.sh` -> ALL 22 BYTE-IDENTICAL; verify on a scratch index: index, search --index, auto-cache x2 (isolated HOME), missing index -> `Index not found` exit 1; `csp search "rerank_top_k" --index <scratch> --signals --top-k 3` -> `signals` ['file_coherence','definition'], ['file_coherence'], ['file_coherence']; no flag -> 0 `"signals"` keys; `find-related search.rs 317 --signals` -> `[]` per result. The `snippet_budget` validation clause is N/A per ADR-0012 (option removed after the FR-8 gate).
+- [x] (2026-12-15 KST) T008 Document the options
+  Evidence: `cargo test -p code-search-please init` -> 22 passed (+30 bin) incl. template drift guards; `cmp agents/skill.md plugins/csp/skills/csp-search/SKILL.md` identical; `bun run lint` clean; `mise run docs:build` -> 13 pages built, `nimbus-docs check` ok; `cargo test --workspace` green (587 lib, 104 bin, 28 bench, 3 node), clippy -D warnings clean; `compare.sh` -> ALL 22 BYTE-IDENTICAL; README EN/KO both 39 headings
+- [x] (2026-12-15 KST) T009 Run the final gate
+  Evidence: toolchain 1.94.1 — `cargo fmt --all --check` ok, `cargo clippy --all-targets --all-features -- -D warnings` clean, `cargo test --workspace` 587 lib / 104 bin / 28 bench / 3 node passed; `cargo run --release -p csp-bench -- run` → NDCG@10 0.8572, recall@10 0.9657, `benchmarks/results/csp-default.json` byte-identical (sha c47d46fa…, `git diff --exit-code` clean); default CLI search/find-related output byte-identical on 22 baseline queries (`/tmp/csp133-baseline/compare.sh`)
 
 ## Decision Log
 
