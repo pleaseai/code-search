@@ -17,7 +17,7 @@
 
 ### Problem
 
-#131 left per-chunk definitions but no relations. `compile_tags_source` (`chunking/core.rs`) disables every `@reference.*` pattern. Bundled `@reference.call` captures cover python, rust, go, javascript (so typescript/tsx), java and ruby; C, C++ and C# have none, and no tags query captures imports.
+Issue #131 left per-chunk definitions but no relations. `compile_tags_source` (`chunking/core.rs`) disables every `@reference.*` pattern. Bundled `@reference.call` captures cover python, rust, go, javascript (so typescript/tsx), java and ruby; C, C++ and C# have none, and no tags query captures imports.
 
 ### STOP Conditions
 
@@ -64,18 +64,18 @@ _No ADR in force is contradicted: ADR-0009 keeps the #131 definition boosts unch
 - [x] T005 Return each result's covering test in the library result and in CLI and MCP output (file: crates/csp/src/utils.rs) (depends on T004)
   Validation: AC-008, AC-009 and AC-010 hold through `CspIndex::search`, `csp search --json` and the MCP `search` tool. Output for an index with no tests is byte-identical to today's. Ranking order is unchanged by the covering test.
   Method: `utils.rs` wire tests (including the upstream key-order test), MCP tool tests, and `/verify`.
-- [ ] T006 Add the caller boost, tune it on the benchmark, and keep or remove it under the gate (file: crates/csp/src/ranking/boosting.rs) (depends on T002, T004)
+- [x] T006 Add the caller boost, tune it on the benchmark, and keep or remove it under the gate (file: crates/csp/src/ranking/boosting.rs) (depends on T002, T004)
   Validation: AC-002 and AC-003 hold in unit tests. The Decision Log records each tuning run and the default-vs-`no-caller-boost` comparison (NDCG@10, recall@10, symbol floor, moved queries, per-language deltas). If the gate fails, the code is removed and the numbers are kept.
   Method: `cargo test --workspace`, `mise run bench:quality`, `csp-bench compare --fail-on-regression`.
   STOP: the boost passes only through a constant at the edge of its tuned range.
-- [ ] T007 Add seed expansion, tune it, and keep or remove it under the gate (file: crates/csp/src/search.rs) (depends on T006)
+- [x] T007 Add seed expansion, tune it, and keep or remove it under the gate (file: crates/csp/src/search.rs) (depends on T006)
   Validation: AC-004 and AC-005 hold in unit tests. The gate compares against T006's outcome, with the same records as T006 and the same removal rule.
   Method: `cargo test --workspace`, `mise run bench:quality`, `csp-bench compare --fail-on-regression`.
-- [ ] T008 Gate the final default build against the baseline and report cost (file: benchmarks/results/csp-default.json) (depends on T007)
+- [x] T008 Gate the final default build against the baseline and report cost (file: benchmarks/results/csp-default.json) (depends on T007)
   Validation: the final default passes `compare --fail-on-regression` against the T002 baseline, two runs are byte-identical (NFR-2), index time is ≤2× (NFR-1), index size, mean tokens, edge counts and the per-language ambiguous-resolution share are in the Decision Log, and the baseline is re-recorded from this build.
   Method: two `mise run bench:quality` runs plus the stderr "Index cost" lines for base and candidate, run back to back.
   STOP: index time exceeds 2×, or the final build regresses either metric.
-- [ ] T009 Document edges, covering tests, any shipped signal and recall@10 (file: .please/docs/references/semble.md) (depends on T008)
+- [x] T009 Document edges, covering tests, any shipped signal and recall@10 (file: .please/docs/references/semble.md) (depends on T008)
   Validation: semble.md §4.10/§4.12/§5/§6.1 and a new ADR-0010 record the divergence and gate outcomes; README.md and README.ko.md agree on `covering_test`, as do the docs site's cli, mcp-server and how-it-works pages; the benchmark README lists the new variants and recall field; the two skill template copies stay byte-identical.
   Method: `bun run lint`, `mise run docs:build`, and `cmp` of the two skill files.
 
@@ -122,6 +122,15 @@ _No ADR in force is contradicted: ADR-0009 keeps the #131 definition boosts unch
   Test changes: three schema assertions moved 6→7 (`save_writes_manifest_fields`, `load_rejects_a_schema_5_index` message, `shimmer_index_round_trips_through_disk`) — the version bump itself, not a weakening.
 - [x] (2026-12-15) T005 `CallGraph::covering_test` (≤2 hops, every edge ≥0.8, nearest then path confidence, path and lines tie-break), `SearchResult.covering_test`, additive `covering_test` after `content` in CLI/MCP output, omitted when absent; ranking untouched.
   Evidence: `cargo test --workspace` 526 lib passed (AC-008/009/010 in `graph::resolve::tests`, ranking-unchanged in `search_attaches_covering_tests_without_changing_the_ranking`, MCP in `search_tool_reports_the_covering_test_only_where_one_reaches`); `/verify`: `csp search` and MCP `search` on a scratch Python repo report `covering_test {tests/test_billing.py, 4, 8}` on `billing.py`, none on `shipping.py` or on the test file.
+- [x] (2026-12-15) T006 caller boost built, tuned (36 configs) and removed by user decision after the edge-constant STOP; numbers in the Decision Log.
+  Evidence: AC-002/AC-003 unit tests passed before removal; sweep table in the Decision Log; removal leaves `cargo test --workspace` green.
+  Test changes: five caller-boost unit tests were removed with the feature before any commit (`many_non_test_callers_lift_the_definition_on_a_capped_log_curve`, `callers_only_from_tests_give_no_boost`, `callers_through_low_confidence_edges_give_no_boost`, `calls_between_a_chunks_own_symbols_do_not_count`, `an_empty_graph_or_zero_scale_changes_nothing`).
+- [x] (2026-12-15) T007 seed expansion (`ranking/graph.rs`, called from `search()` between `apply_query_boost` and `rerank_top_k`), tuned on 57 configs and shipped with an interior constant (callers, share 0.52). Implemented in a new `ranking/graph.rs` instead of `boosting.rs` (already over 500 lines).
+  Evidence: AC-004 `a_neighbour_never_outranks_the_seed_that_reached_it` and AC-005 `a_neighbour_matching_the_query_inherits_more` pass; `cargo test --workspace` 530 lib passed; gate numbers in the Decision Log; `/verify` passes.
+- [x] (2026-12-15) T008 final default gated against the back-to-back base, two byte-identical runs, cost and edge statistics recorded, baselines re-recorded.
+  Evidence: `compare --fail-on-regression` exit 0; `cmp` of the two runs identical; index time ≤1.28×; numbers in the Decision Log.
+- [x] (2026-12-15) T009 ADR-0010 (edges, covering tests, seed expansion, caller boost not shipped, all sweeps and gate numbers); semble.md §4.10/§4.12/§5/§6.1 item 14; README.md and README.ko.md document `covering_test` (MCP tools, CLI) and the caller-expansion signal; docs site cli/mcp-server/how-it-works pages; benchmark README lists the graph variants, the call-graph stats and the new baseline.
+  Evidence: `bun run lint` clean; `mise run docs:build` passes; `cmp` of the two skill files identical (unchanged).
 
 ## Decision Log
 
@@ -152,5 +161,119 @@ _No ADR in force is contradicted: ADR-0009 keeps the #131 definition boosts unch
 - 2026-12-15: `graph.json` stores per-file facts keyed by indexed path; the test flag is fixed at extraction from the original indexed path, so merged indexes (re-keyed `{label}/{path}`) keep it. A merged index resolves per repo (first path segment), never across repos.
 
 - **2026-12-15 (T002)**: New report fields sit before the existing `tokens`/`by_category` keys so the re-record is insertion-only. Rationale: AC-011 is checked as a byte-level diff of the results files.
+
+- **2026-12-15 (T006, tuning)**: Caller boost `scale * max_score * ln(1+min(n,cap))/ln(1+cap)`, n = distinct non-test callers over edges ≥ `min_confidence`, excluding the chunk's own symbols, added after `apply_query_boost`. The reference `no-caller-boost` (graph on, no signal) reproduces the baseline exactly (0.857166 / 0.965691 / 0.953265). Sweep against the baseline, unrounded:
+
+| Variant | NDCG@10 | recall@10 | symbol NDCG@10 | Gate |
+|---|---:|---:|---:|---|
+| `caller=0.01,3,0.8` | 0.858076 | 0.965691 | 0.953265 | PASS |
+| `caller=0.01,3,1.0` | 0.857582 | 0.965691 | 0.953265 | PASS |
+| `caller=0.01,10,0.8` | 0.857748 | 0.965691 | 0.953265 | PASS |
+| `caller=0.01,10,1.0` | 0.857255 | 0.965691 | 0.953265 | PASS |
+| `caller=0.01,30,0.8` | 0.857741 | 0.965691 | 0.953265 | PASS |
+| `caller=0.01,30,1.0` | 0.857255 | 0.965691 | 0.953265 | PASS |
+| `caller=0.02,3,0.8` | 0.857311 | 0.965691 | 0.953265 | PASS |
+| `caller=0.02,3,1.0` | 0.856781 | 0.965691 | 0.953265 | FAIL |
+| `caller=0.02,10,0.8` | 0.857841 | 0.965691 | 0.953265 | PASS |
+| `caller=0.02,10,1.0` | 0.857637 | 0.965691 | 0.953265 | PASS |
+| `caller=0.02,30,0.8` | 0.857773 | 0.965691 | 0.953265 | PASS |
+| `caller=0.02,30,1.0` | 0.857280 | 0.965691 | 0.953265 | PASS |
+| `caller=0.05,3,0.8` | 0.857348 | 0.964898 | 0.954138 | FAIL |
+| `caller=0.05,3,1.0` | 0.856389 | 0.964898 | 0.953265 | FAIL |
+| `caller=0.05,10,0.8` | 0.857675 | 0.965691 | 0.953265 | PASS |
+| `caller=0.05,10,1.0` | 0.856827 | 0.965691 | 0.953265 | FAIL |
+| `caller=0.05,30,0.8` | 0.857517 | 0.965691 | 0.953265 | PASS |
+| `caller=0.05,30,1.0` | 0.856779 | 0.965691 | 0.953265 | FAIL |
+| `caller=0.1,3,0.8` | 0.856761 | 0.963707 | 0.954138 | FAIL |
+| `caller=0.1,3,1.0` | 0.856676 | 0.963707 | 0.953265 | FAIL |
+| `caller=0.1,10,0.8` | 0.857766 | 0.964898 | 0.954138 | FAIL |
+| `caller=0.1,10,1.0` | 0.856839 | 0.964898 | 0.953265 | FAIL |
+| `caller=0.1,30,0.8` | 0.858033 | 0.965691 | 0.954138 | PASS |
+| `caller=0.1,30,1.0` | 0.857158 | 0.965691 | 0.953265 | FAIL |
+| `caller=0.2,3,0.8` | 0.853368 | 0.966069 | 0.957758 | FAIL |
+| `caller=0.2,3,1.0` | 0.853675 | 0.965672 | 0.956484 | FAIL |
+| `caller=0.2,10,0.8` | 0.857841 | 0.965276 | 0.957934 | FAIL |
+| `caller=0.2,10,1.0` | 0.857033 | 0.964879 | 0.956659 | FAIL |
+| `caller=0.2,30,0.8` | 0.857604 | 0.965294 | 0.954138 | FAIL |
+| `caller=0.2,30,1.0` | 0.856668 | 0.965294 | 0.953265 | FAIL |
+| `caller=0.4,3,0.8` | 0.843657 | 0.964085 | 0.954204 | FAIL |
+| `caller=0.4,3,1.0` | 0.845720 | 0.964879 | 0.952930 | FAIL |
+| `caller=0.4,10,0.8` | 0.847828 | 0.965672 | 0.957758 | FAIL |
+| `caller=0.4,10,1.0` | 0.847643 | 0.964879 | 0.956484 | FAIL |
+| `caller=0.4,30,0.8` | 0.854635 | 0.964482 | 0.957934 | FAIL |
+| `caller=0.4,30,1.0` | 0.854064 | 0.964085 | 0.956659 | FAIL |
+
+  Best passing: `caller=0.01,3,0.8` (+0.000909 NDCG, 8 up / 1 down, recall and symbol unchanged): scale and cap both at the lower edge. Best interior: `caller=0.02,10,0.8` (+0.000675, 10 up / 4 down). Every scale ≥ 0.2 fails. Reported to the lead as the T006 STOP (edge constant); decision below.
+
+- **2026-12-15 (T006, decision)**: Caller boost removed by user decision (option (c) of the STOP report): the gain was +0.000675 to +0.000909 NDCG@10 over 9–14 moved queries, recall@10 never improved in any of the 36 configs, and the best constant sat at the lower edge of both scale and cap. Code, bench knobs and its five unit tests (never committed) are removed; edges, `graph.json` and covering tests stay.
+
+- **2026-12-15 (T007, tuning)**: Seed expansion, gated with no caller boost (`compare` against the baseline; "PASS" below means no regression, and the signal gate also needs an improvement). Unrounded:
+
+| Variant (`expand=seeds,share,miss,follow,min_conf`) | NDCG@10 | recall@10 | symbol NDCG@10 | Gate |
+|---|---:|---:|---:|---|
+| `expand=3,0.3,0.5,callees,0.8` | 0.857166 | 0.965691 | 0.953265 | PASS |
+| `expand=3,0.3,0.5,callers,0.8` | 0.857166 | 0.965691 | 0.953265 | PASS |
+| `expand=3,0.3,0.5,both,0.8` | 0.857166 | 0.965691 | 0.953265 | PASS |
+| `expand=3,0.6,0.5,callees,0.8` | 0.856682 | 0.964501 | 0.953265 | FAIL |
+| `expand=3,0.6,0.5,callers,0.8` | 0.856976 | 0.964898 | 0.953265 | FAIL |
+| `expand=3,0.6,0.5,both,0.8` | 0.856939 | 0.965294 | 0.953265 | FAIL |
+| `expand=3,0.9,0.5,callees,0.8` | 0.856490 | 0.964898 | 0.952651 | FAIL |
+| `expand=3,0.9,0.5,callers,0.8` | 0.856952 | 0.965294 | 0.953265 | FAIL |
+| `expand=3,0.9,0.5,both,0.8` | 0.856469 | 0.965294 | 0.952651 | FAIL |
+| `expand=5,0.3,0.5,callees,0.8` | 0.857166 | 0.965691 | 0.953265 | PASS |
+| `expand=5,0.3,0.5,callers,0.8` | 0.857166 | 0.965691 | 0.953265 | PASS |
+| `expand=5,0.3,0.5,both,0.8` | 0.857166 | 0.965691 | 0.953265 | PASS |
+| `expand=5,0.6,0.5,callees,0.8` | 0.856493 | 0.964104 | 0.953265 | FAIL |
+| `expand=5,0.6,0.5,callers,0.8` | 0.856965 | 0.964898 | 0.953265 | FAIL |
+| `expand=5,0.6,0.5,both,0.8` | 0.856741 | 0.964898 | 0.953265 | FAIL |
+| `expand=5,0.9,0.5,callees,0.8` | 0.856109 | 0.964104 | 0.952651 | FAIL |
+| `expand=5,0.9,0.5,callers,0.8` | 0.857033 | 0.965294 | 0.953265 | FAIL |
+| `expand=5,0.9,0.5,both,0.8` | 0.856172 | 0.964501 | 0.952651 | FAIL |
+| `expand=10,0.3,0.5,callees,0.8` | 0.857166 | 0.965691 | 0.953265 | PASS |
+| `expand=10,0.3,0.5,callers,0.8` | 0.857166 | 0.965691 | 0.953265 | PASS |
+| `expand=10,0.3,0.5,both,0.8` | 0.857166 | 0.965691 | 0.953265 | PASS |
+| `expand=10,0.6,0.5,callees,0.8` | 0.856618 | 0.964482 | 0.953265 | FAIL |
+| `expand=10,0.6,0.5,callers,0.8` | 0.856965 | 0.964898 | 0.953265 | FAIL |
+| `expand=10,0.6,0.5,both,0.8` | 0.856868 | 0.965276 | 0.953265 | FAIL |
+| `expand=10,0.9,0.5,callees,0.8` | 0.856322 | 0.964482 | 0.953306 | FAIL |
+| `expand=10,0.9,0.5,callers,0.8` | 0.857026 | 0.965294 | 0.953265 | FAIL |
+| `expand=10,0.9,0.5,both,0.8` | 0.856396 | 0.964879 | 0.953306 | FAIL |
+| `expand=5,0.4,0,callees,0.8` | 0.856909 | 0.965294 | 0.953265 | FAIL |
+| `expand=5,0.4,0,callers,0.8` | 0.857121 | 0.965691 | 0.953265 | FAIL |
+| `expand=5,0.4,0,both,0.8` | 0.856863 | 0.965294 | 0.953265 | FAIL |
+| `expand=5,0.4,0.5,callees,0.8` | 0.856875 | 0.965294 | 0.953265 | FAIL |
+| `expand=5,0.4,0.5,callers,0.8` | 0.857121 | 0.965691 | 0.953265 | FAIL |
+| `expand=5,0.4,0.5,both,0.8` | 0.856829 | 0.965294 | 0.953265 | FAIL |
+| `expand=5,0.4,1.0,callees,0.8` | 0.856681 | 0.965294 | 0.953265 | FAIL |
+| `expand=5,0.4,1.0,callers,0.8` | 0.857109 | 0.965691 | 0.953265 | FAIL |
+| `expand=5,0.4,1.0,both,0.8` | 0.856624 | 0.965294 | 0.953265 | FAIL |
+| `expand=5,0.5,0,callees,0.8` | 0.856732 | 0.964501 | 0.953265 | FAIL |
+| `expand=5,0.5,0,callers,0.8` | 0.857194 | 0.965691 | 0.953265 | PASS |
+| `expand=5,0.5,0,both,0.8` | 0.856979 | 0.965294 | 0.953265 | FAIL |
+| `expand=5,0.5,0.5,callees,0.8` | 0.856698 | 0.964501 | 0.953265 | FAIL |
+| `expand=5,0.5,0.5,callers,0.8` | 0.857194 | 0.965691 | 0.953265 | PASS |
+| `expand=5,0.5,0.5,both,0.8` | 0.856945 | 0.965294 | 0.953265 | FAIL |
+| `expand=5,0.5,1.0,callees,0.8` | 0.856435 | 0.964898 | 0.953265 | FAIL |
+| `expand=5,0.5,1.0,callers,0.8` | 0.857183 | 0.965691 | 0.953265 | PASS |
+| `expand=5,0.5,1.0,both,0.8` | 0.856442 | 0.964898 | 0.953265 | FAIL |
+| `expand=5,0.6,0,callees,0.8` | 0.856530 | 0.964104 | 0.953265 | FAIL |
+| `expand=5,0.5,0,callees,1.0` | 0.856732 | 0.964501 | 0.953265 | FAIL |
+| `expand=5,0.6,0,callers,0.8` | 0.856965 | 0.964898 | 0.953265 | FAIL |
+| `expand=5,0.5,0,callers,1.0` | 0.857184 | 0.965691 | 0.953265 | PASS |
+| `expand=5,0.6,0,both,0.8` | 0.856778 | 0.964898 | 0.953265 | FAIL |
+| `expand=5,0.5,0,both,1.0` | 0.856750 | 0.964501 | 0.953265 | FAIL |
+| `expand=3,0.5,0,callers,0.8` | 0.857194 | 0.965691 | 0.953265 | PASS |
+| `expand=10,0.5,0,callers,0.8` | 0.857194 | 0.965691 | 0.953265 | PASS |
+| `expand=20,0.5,0,callers,0.8` | 0.857194 | 0.965691 | 0.953265 | PASS |
+| `expand=5,0.45,0,callers,0.8` | 0.857184 | 0.965691 | 0.953265 | PASS |
+| `expand=5,0.55,0,callers,0.8` | 0.857205 | 0.965691 | 0.953265 | PASS |
+| `expand=5,0.5,0.25,callers,0.8` | 0.857194 | 0.965691 | 0.953265 | PASS |
+| `expand=5,0.52,0,callers,0.8` | 0.857205 | 0.965691 | 0.953265 | PASS |
+| `expand=5,0.58,0,callers,0.8` | 0.857194 | 0.965691 | 0.953265 | PASS |
+| `expand=5,0.55,0,callers,1.0` | 0.857184 | 0.965691 | 0.953265 | PASS |
+
+  Share 0.3 moves nothing; share ≥ 0.6 fails for every follow mode; `callees` and `both` fail at every share from 0.4. `callers` passes for share 0.45–0.58 at seeds 3–20, and seeds and miss factor 0–0.5 leave the score unchanged. Shipped: seeds 5, share 0.52 (middle of the passing band, tied best with 0.55 at 0.857205, +0.000039), miss 0.5, callers, min confidence 0.8. Interior constant, so no STOP. Per category: architecture +0.0002, semantic −0.0001, symbol 0; per language: python +0.0004, typescript +0.0004, c −0.0002, cpp −0.0008; 2 queries up, 2 down, recall unchanged everywhere.
+
+- **2026-12-15 (T008)**: Final default vs the base build (main plus the recall harness), run back to back: NDCG@10 0.857166 → 0.857205, recall@10 0.965691 → 0.965691, symbol 0.953265 → 0.953265; `compare --fail-on-regression` exit 0. Two runs byte-identical (results and per-query files). Index time 16.9 s → 21.7 s / 20.2 s (≤1.28×), saved size 509.6 → 537.4 MiB (+5.5%), mean tokens 1964 → 1959. `no-expansion` and `no-graph` reproduce the baseline exactly. Re-recorded `csp-default.json` (= the candidate run), `csp-bm25.json` (NDCG 0.857850 → 0.858079, recall 0.965549 → 0.965946) and `csp-regex-defs.json` (0.857212 → 0.857287). Edge counts per language (whole corpus): c 51083 edges (89.3% ambiguous), cpp 69540 (95.3%), csharp 90009 (95.1%), elixir 60946 (94.4%), go 10587 (62.0%), java 299056 (97.2%), javascript 654 (49.8%), kotlin 16998 (80.6%), lua 18545 (76.1%), python 30770 (84.1%), ruby 41252 (91.9%), rust 63811 (94.5%), scala 26255 (96.2%), sourcepawn 9808 (99.6%), swift 23935 (96.4%), typescript 40552 (92.2%). An ambiguous name yields one 1/k edge per candidate, so ambiguous edges dominate the count; only edges ≥ 0.8 feed covering tests and expansion.
 
 ## Surprises & Discoveries
