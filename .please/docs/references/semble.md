@@ -678,7 +678,7 @@ Clean two-layer split:
     the MCP tools) is a csp-only addition: each result names the ranking adjustments that changed
     its score (nine stable names, in pipeline order). It is off by default, so the default output
     and the ranking are unchanged. `file_coherence` fires on most results, path penalties appear
-    only when the sparse leg contributes, and `find_related` returns `[]`. Span merge and a
+    only when the sparse leg contributes, and each `find_related` result carries `signals: []`. Span merge and a
     snippet budget were also built and measured under the FR-8 gate and rejected: merge was
     split and failed at full code (+21.8 tokens/query), and the budget lost first-hit
     containment at every pre-registered value. Both were removed. See ADR-0012 and

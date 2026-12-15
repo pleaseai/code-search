@@ -4,6 +4,8 @@
 
 ## Overview
 
+> **Outcome (2026-12-15):** only signals shipped. Span merge and the snippet budget were built, measured under FR-8 and failed the gate, so both were removed; their numbers are in [ADR-0012](../../../decisions/0012-search-output-shaping.md). The requirements below are kept as written when the track was planned.
+
 Agents that call `search` often read a result, then open the file again to see the code around it, or spend tokens on low-ranked snippets they never use. This track adds three opt-in ways to shape the result list so an agent needs fewer follow-up reads and fewer tokens:
 
 - **Signals.** Each result says which ranking adjustments moved it (for example "definition" or "test-file penalty"), so an agent can judge a hit without opening it.

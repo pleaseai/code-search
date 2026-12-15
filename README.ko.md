@@ -376,18 +376,18 @@ args = [
 
 각 결과에는 `file_path`, `start_line`, `end_line`, `score`가 들어 있고, `max_snippet_lines`가 `0`이 아니면 `content`도 함께 옵니다. 신뢰도 0.8 이상인 호출 그래프 간선을 따라 어떤 테스트가 그 결과에 닿으면 `covering_test`도 붙습니다. 결과의 함수를 직접, 또는 다른 함수 하나를 거쳐 호출하는 그런 테스트 중 가장 가까운 것의 `file_path`, `start_line`, `end_line`입니다. 그렇게 닿는 테스트가 없으면 이 키는 아예 빠지고, 테스트 파일 안에 있는 결과에는 붙지 않습니다. 순위에는 영향을 주지 않습니다.
 
-`search`나 `find_related`에 `signals: true`를 넘기면 결과가 그 순위에 오른 이유를 알려 줍니다. 각 결과에는 `covering_test` 뒤에, 점수를 바꾼 순위 조정이 파이프라인 순서대로 나열된 `signals` 목록이 붙습니다. 기본값은 꺼짐이며 기본 출력은 달라지지 않고, 순위는 켜든 끄든 같으며, 쿼리당 토큰이 약 89개 늘어납니다.
+`search`나 `find_related`에 `signals: true`를 넘기면 결과가 그 순위에 오른 이유를 알려 줍니다. 각 결과에는 `covering_test` 뒤에, 점수를 바꾼 순위 조정이 파이프라인 순서대로 나열된 `signals` 목록이 붙습니다. 기본값은 꺼짐이며 기본 출력은 달라지지 않고, 순위는 켜든 끄든 같습니다. 벤치마크의 `search` 쿼리(`top_k` 10, 전체 코드)에서는 쿼리당 토큰이 평균 약 89개 늘었습니다. `find_related`는 순위 조정을 하지 않으므로 `signals`를 켜도 각 결과에 빈 목록이 붙습니다.
 
 | 신호 | 의미 |
 |------|------|
 | `file_coherence` | 청크가 해당 파일에서 점수가 가장 높은 후보여서 파일 일관성 부스트를 받았습니다. 부스트는 파일 전체가 얼마나 강하게 일치했는지에 비례합니다. |
 | `definition` | 청크가 쿼리에 나온 심볼을 정의합니다. |
-| `stem_match` | 파일 이름(stem)이 쿼리 단어와 일치합니다. |
+| `stem_match` | 파일 이름(stem)이나 바로 위 디렉터리 이름이 쿼리 단어와 일치합니다. |
 | `embedded_symbol` | 쿼리 문장에 들어 있는 심볼이 청크에서 정의됩니다. |
-| `test_file_penalty` | 청크가 테스트 파일에 있어 점수가 낮아졌습니다. |
-| `reexport_penalty` | 청크가 재수출 파일(`__init__.py`나 배럴)에 있어 점수가 낮아졌습니다. |
-| `declaration_file_penalty` | 청크가 `.d.ts` 선언 파일에 있어 점수가 낮아졌습니다. |
+| `test_file_penalty` | 청크가 테스트 파일이나 테스트 디렉터리에 있어 점수가 낮아졌습니다. |
+| `reexport_penalty` | 청크가 재수출 파일(`__init__.py`나 `package-info.java`)에 있어 점수가 낮아졌습니다. |
 | `compat_example_penalty` | 청크가 compat 또는 examples 디렉터리에 있어 점수가 낮아졌습니다. |
+| `declaration_file_penalty` | 청크가 `.d.ts` 선언 파일에 있어 점수가 낮아졌습니다. |
 | `file_saturation_decay` | 같은 파일의 앞선 결과가 이미 있어 이 결과의 점수가 감쇠되었습니다. |
 
 `file_coherence`는 대부분의 결과에 나타나므로 그것만으로는 정보가 적습니다. 경로 페널티는 쿼리에서 희소(sparse) 검색이 기여할 때만 적용되며, 그때만 나타납니다. `find_related`는 순위 조정을 실행하지 않으므로 `signals: true`여도 각 결과는 `[]`를 가집니다.

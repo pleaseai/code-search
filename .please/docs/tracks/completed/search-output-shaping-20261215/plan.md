@@ -48,7 +48,7 @@ Rejected: inferring signals by diffing scores (ties and inserted non-candidates)
 
 - [x] T001 Record ranking signals without changing ranking (file: crates/csp/src/ranking/signals.rs) [FR-1, NFR-1, NFR-4, AC-001, AC-002, AC-003]
   Validation: with signals requested, a symbol-defining chunk lists `definition`, a test-file hit lists `test_file_penalty`, and a result no stage touched lists `[]` (AC-001..003); traced and untraced runs return identical result order and scores, including rerank off. Golden tests pin today's default CLI and MCP output for `search` and `find_related`.
-  Method: `cargo test -p code-search-please ranking:: search::` plus the new golden tests
+  Method: `cargo test -p code-search-please ranking::` and `cargo test -p code-search-please search::` (two invocations; Cargo takes one test filter each), plus the new golden tests
   STOP: any traced run differs from the untraced run in order or score.
 - [x] T002 Merge same-file spans (file: crates/csp/src/shape/merge.rs) (depends on T001) [FR-2, AC-004, AC-005, AC-006]
   Validation: hits 30 lines apart within 80 lines merge into one span covering both (AC-004); spans over 80 lines or gaps over 40 stay separate (AC-005, AC-006); merged content holds every member's lines, with a shared boundary line once, minified identical-range chunks kept, and blank gap lines; merged results sit at their best member's rank; merging works on a merged (`label/path`) index and keeps CRLF and bare-`\r` lines intact.
@@ -89,10 +89,10 @@ Rejected: inferring signals by diffing scores (ties and inserted non-candidates)
 
 ## Verification
 
-- [ ] Every AC-001..016 has a test or an ADR row that shows it.
-- [ ] Default output goldens and `csp-default.json` are byte-identical at the end.
-- [ ] ADR-0012 holds the pre-registered values, every measured row, and the verdicts.
-- [ ] Only options that passed the gate are reachable from the CLI and MCP.
+- [x] Every AC-001..016 has a test or an ADR row that shows it.
+- [x] Default output goldens and `csp-default.json` are byte-identical at the end.
+- [x] ADR-0012 holds the pre-registered values, every measured row, and the verdicts.
+- [x] Only options that passed the gate are reachable from the CLI and MCP.
 
 ## Review Focus
 
