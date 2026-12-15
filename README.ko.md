@@ -127,6 +127,12 @@ csp search "authentication" ./my-project --content all
 csp search "authentication" ./my-project --max-snippet-lines 10
 ```
 
+`csp search` 또는 `csp find-related`에 `--signals`를 붙이면 결과가 그 순위에 오른 이유를 볼 수 있습니다. 각 결과에 점수를 바꾼 순위 조정을 나열한 `signals` 목록이 추가됩니다(이름은 MCP 서버의 도구 항목에 있습니다). 기본값은 꺼짐이며 기본 출력은 달라지지 않고, 순위는 켜든 끄든 같습니다.
+
+```bash
+csp search "rerank_top_k" ./my-project --signals
+```
+
 `csp find-related`로 기존 위치와 비슷한 코드를 찾을 수 있습니다 (이전 검색 결과의 `file_path`와 `start_line`을 사용).
 
 ```bash
@@ -370,6 +376,22 @@ args = [
 
 각 결과에는 `file_path`, `start_line`, `end_line`, `score`가 들어 있고, `max_snippet_lines`가 `0`이 아니면 `content`도 함께 옵니다. 신뢰도 0.8 이상인 호출 그래프 간선을 따라 어떤 테스트가 그 결과에 닿으면 `covering_test`도 붙습니다. 결과의 함수를 직접, 또는 다른 함수 하나를 거쳐 호출하는 그런 테스트 중 가장 가까운 것의 `file_path`, `start_line`, `end_line`입니다. 그렇게 닿는 테스트가 없으면 이 키는 아예 빠지고, 테스트 파일 안에 있는 결과에는 붙지 않습니다. 순위에는 영향을 주지 않습니다.
 
+`search`나 `find_related`에 `signals: true`를 넘기면 결과가 그 순위에 오른 이유를 알려 줍니다. 각 결과에는 `covering_test` 뒤에, 점수를 바꾼 순위 조정이 파이프라인 순서대로 나열된 `signals` 목록이 붙습니다. 기본값은 꺼짐이며 기본 출력은 달라지지 않고, 순위는 켜든 끄든 같습니다. 벤치마크의 `search` 쿼리(`top_k` 10, 전체 코드)에서는 쿼리당 토큰이 평균 약 89개 늘었습니다. `find_related`는 순위 조정을 하지 않으므로 `signals`를 켜도 각 결과에 빈 목록이 붙습니다.
+
+| 신호 | 의미 |
+|------|------|
+| `file_coherence` | 청크가 해당 파일에서 점수가 가장 높은 후보여서 파일 일관성 부스트를 받았습니다. 부스트는 파일 전체가 얼마나 강하게 일치했는지에 비례합니다. |
+| `definition` | 청크가 쿼리에 나온 심볼을 정의합니다. |
+| `stem_match` | 파일 이름(stem)이나 바로 위 디렉터리 이름이 쿼리 단어와 일치합니다. |
+| `embedded_symbol` | 쿼리 문장에 들어 있는 심볼이 청크에서 정의됩니다. |
+| `test_file_penalty` | 청크가 테스트 파일이나 테스트 디렉터리에 있어 점수가 낮아졌습니다. |
+| `reexport_penalty` | 청크가 재수출 파일(`__init__.py`나 `package-info.java`)에 있어 점수가 낮아졌습니다. |
+| `compat_example_penalty` | 청크가 compat 또는 examples 디렉터리에 있어 점수가 낮아졌습니다. |
+| `declaration_file_penalty` | 청크가 `.d.ts` 선언 파일에 있어 점수가 낮아졌습니다. |
+| `file_saturation_decay` | 같은 파일의 앞선 결과가 이미 있어 이 결과의 점수가 감쇠되었습니다. |
+
+`file_coherence`는 대부분의 결과에 나타나므로 그것만으로는 정보가 적습니다. 경로 페널티는 쿼리에서 희소(sparse) 검색이 기여할 때만 적용되며, 그때만 나타납니다. `find_related`는 순위 조정을 실행하지 않으므로 `signals: true`여도 각 결과는 `[]`를 가집니다.
+
 또한 모든 도구가 호출 단위로 검색 대상을 고르는 `content`(`code`, `docs`, `config`, `all`)를 받습니다. 예를 들어 서버가 코드만 인덱싱하는 저장소에서 가이드 문서를 찾고 싶다면 `content: "docs"`를 넘기면 됩니다. 생략하면 아래의 서버 설정 값을 따르며, 서로 다른 `content` 선택은 세션 안에서 각각 별도로 인덱싱·캐시됩니다.
 
 기본적으로 MCP 서버는 코드 파일만 인덱싱합니다. 문서/설정/전체를 함께 인덱싱하려면 명령에 `--content docs`, `--content config`, `--content all` 또는 조합(예: `--content code docs`)을 추가하세요. 예를 들어 Claude Code에서는 `claude mcp add csp -s user -- bunx @pleaseai/csp mcp --content all`.
@@ -596,7 +618,7 @@ csp impact --name authenticate ./my-project --depth 2 --min-confidence 0.5
 
 `--content`는 `code` (기본), `docs`, `config`, `all`을 받습니다. `path`를 생략하면 현재 디렉터리를 사용합니다. git URL도 받습니다. `csp`가 `$PATH`에 없다면 `bunx @pleaseai/csp`로 대체하세요.
 
-`csp search`와 `csp find-related`는 MCP 도구와 같은 결과 필드를 JSON으로 출력합니다. 테스트가 닿는 결과에는 `covering_test`도 포함됩니다([도구](#도구) 참고).
+`csp search`와 `csp find-related`는 MCP 도구와 같은 결과 필드를 JSON으로 출력합니다. 테스트가 닿는 결과에는 `covering_test`도 포함됩니다([도구](#도구) 참고). `--signals`를 붙이면 `signals` 목록도 포함됩니다.
 
 `csp def`, `csp neighbors`, `csp impact`는 같은 이름의 MCP 도구와 바이트까지 똑같이 보기 좋게 정렬한 JSON을 출력하므로, [그래프 도구](#그래프-도구)의 예시가 둘 다에 적용됩니다. `find-related`처럼 `--content`, `--index`, `--ref`를 받고, 경로를 여러 개 넘기면 같은 방식으로 하나의 코퍼스로 합칩니다. `neighbors`와 `impact`에는 `--name`, 또는 `--file`과 `--line`이 필요하고, `impact`는 `--depth`(1~10), `--min-confidence`(0~1), `--limit`도 받습니다. 깊이가 범위를 벗어나는 것처럼 잘못된 요청이면 CLI는 메시지를 stderr에 출력합니다. `--depth`가 범위를 벗어나는 것 같은 라이브러리 검증 실패는 종료 코드 1로, `--file`만 주고 `--line`을 빼는 것 같은 인자 파싱 오류는 종료 코드 2로 끝납니다. 경로를 여러 개 주면 `search`처럼 출력에 접두사별 소스를 담은 `repos` 맵이 포함됩니다. 일치하는 이름이나 라인이 없는 것은 오류가 아니며, `message`가 붙은 빈 결과를 출력합니다.
 

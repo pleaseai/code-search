@@ -9,6 +9,7 @@ use indexmap::IndexMap;
 
 pub mod boosting;
 pub mod penalties;
+pub mod signals;
 pub mod weighting;
 
 /// Candidate scores keyed by chunk index, insertion-ordered.

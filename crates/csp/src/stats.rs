@@ -463,8 +463,8 @@ mod tests {
     const DAY: f64 = 24.0 * 60.0 * 60.0;
 
     fn result(content: &str, file_path: &str) -> SearchResult {
-        SearchResult {
-            chunk: crate::types::Chunk {
+        SearchResult::new(
+            crate::types::Chunk {
                 content: content.to_string(),
                 file_path: file_path.to_string(),
                 start_line: 1,
@@ -472,9 +472,9 @@ mod tests {
                 language: None,
                 definitions: None,
             },
-            score: 1.0,
-            covering_test: None,
-        }
+            1.0,
+            None,
+        )
     }
 
     fn sizes(pairs: &[(&str, u64)]) -> FileSizes {

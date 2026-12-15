@@ -149,6 +149,22 @@ With a list as `repo`, the repos are searched as one corpus: each is indexed and
 
 Each result carries `file_path`, `start_line`, `end_line` and `score`, plus `content` unless `max_snippet_lines` is `0`. When a test reaches the result through call-graph edges with confidence of at least 0.8, the result also carries `covering_test`: the `file_path`, `start_line` and `end_line` of the nearest such test that calls the result's function, directly or through one other function. The key is omitted when no such test reaches the result, and a result that is itself in a test file never has one. It does not change the ranking.
 
+Pass `signals: true` to `search` or `find_related` to report why a result ranked where it did. Each result then carries a `signals` list, after `covering_test`, of the ranking adjustments that changed its score, in pipeline order. It is off by default, the default output does not change, ranking is the same either way, and on the benchmark's `search` queries (`top_k` 10, full code) it added about 89 tokens per query on average. `find_related` applies no ranking adjustments, so with `signals` each of its results carries an empty list.
+
+| Signal | Meaning |
+|--------|---------|
+| `file_coherence` | The chunk was the best-scoring candidate in its file, so it got the file-coherence boost, which grows with how strongly the whole file matched. |
+| `definition` | The chunk defines a symbol named in the query. |
+| `stem_match` | The file's stem or its parent directory's name matches a query term. |
+| `embedded_symbol` | A symbol embedded in the query text is defined in the chunk. |
+| `test_file_penalty` | The chunk is in a test file or a test directory and was scored down. |
+| `reexport_penalty` | The chunk is in a re-export file (`__init__.py` or `package-info.java`) and was scored down. |
+| `compat_example_penalty` | The chunk is in a compat or examples directory and was scored down. |
+| `declaration_file_penalty` | The chunk is in a `.d.ts` declaration file and was scored down. |
+| `file_saturation_decay` | An earlier result already came from the same file, so this one was decayed. |
+
+`file_coherence` appears on most results, so it says little on its own. The path penalties apply, and so appear, only when the sparse leg contributes to the query. `find_related` runs no ranking adjustments, so with `signals: true` each of its results carries `[]`.
+
 Every tool also accepts `content` (`code`, `docs`, `config`, or `all`) to choose what a single call searches, for example `content: "docs"` to look up a guide in a repo the server otherwise indexes as code. It defaults to the server's configured content (below). Each distinct content selection is indexed and cached separately for the session.
 
 ## Content selection

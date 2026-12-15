@@ -21,7 +21,10 @@ use crate::indexing::file_sizes::FileSizes;
 use crate::indexing::grammars::chunker_fingerprint;
 use crate::indexing::lexical::{load_retriever, retriever_for_manifest, LexicalIndex, Retriever};
 use crate::indexing::types::{validate_graph_keys, validate_layout, FileManifest, PreviousIndex};
-use crate::search::{search as run_search, SearchOptions as RunSearchOptions, SearchResult};
+use crate::search::{
+    search as run_search, search_traced, SearchOptions as RunSearchOptions, SearchResult,
+};
+use crate::shape::ShapeOptions;
 use crate::types::{Chunk, ContentType, IndexStats};
 
 /// On-disk index schema version. Bump when the persisted layout changes so
@@ -293,6 +296,28 @@ impl CspIndex {
     /// Hybrid search over the indexed chunks. Returns `[]` for blank queries,
     /// non-positive `top_k`, an empty index, or filters that match nothing.
     pub fn search(&self, query: &str, options: &QueryOptions) -> Vec<SearchResult> {
+        self.run_query(query, options, false)
+    }
+
+    /// [`search`](Self::search) with the output shaping in `shape` (ranking
+    /// signals). With `ShapeOptions::default()` the result equals `search`.
+    pub fn search_shaped(
+        &self,
+        query: &str,
+        options: &QueryOptions,
+        shape: &ShapeOptions,
+    ) -> Vec<SearchResult> {
+        self.run_query(query, options, shape.signals)
+    }
+
+    /// The one search path: `record_signals` reads each result's ranking
+    /// signals into `shape.signals` without changing order or scores.
+    fn run_query(
+        &self,
+        query: &str,
+        options: &QueryOptions,
+        record_signals: bool,
+    ) -> Vec<SearchResult> {
         let top_k = options.top_k.unwrap_or(DEFAULT_TOP_K);
         if query.trim().is_empty() || top_k == 0 || self.chunks.is_empty() {
             return Vec::new();
@@ -305,6 +330,29 @@ impl CspIndex {
             }
         }
 
+        let run_options = RunSearchOptions {
+            alpha: None,
+            selector,
+            rerank: None,
+            graph: Some(Arc::clone(&self.call_graph)),
+        };
+        if record_signals {
+            return search_traced(
+                query,
+                &self.model,
+                &self.semantic_index,
+                &self.sparse_index,
+                &self.chunks,
+                top_k,
+                &run_options,
+            )
+            .into_iter()
+            .map(|(mut result, signals)| {
+                result.shape.signals = Some(signals);
+                result
+            })
+            .collect();
+        }
         run_search(
             query,
             &self.model,
@@ -312,12 +360,7 @@ impl CspIndex {
             &self.sparse_index,
             &self.chunks,
             top_k,
-            &RunSearchOptions {
-                alpha: None,
-                selector,
-                rerank: None,
-                graph: Some(Arc::clone(&self.call_graph)),
-            },
+            &run_options,
         )
     }
 
@@ -385,13 +428,32 @@ impl CspIndex {
             if chunk.same_source(seed) {
                 continue;
             }
-            results.push(SearchResult {
-                chunk: chunk.clone(),
-                score: 1.0 - distance,
-                covering_test: self.call_graph.covering_test(index, &self.chunks),
-            });
+            results.push(SearchResult::new(
+                chunk.clone(),
+                1.0 - distance,
+                self.call_graph.covering_test(index, &self.chunks),
+            ));
             if results.len() >= top_k {
                 break;
+            }
+        }
+        results
+    }
+
+    /// [`find_related`](Self::find_related) followed by the output shaping in
+    /// `shape`. `find_related` never runs the ranking pipeline, so with
+    /// `signals` every result carries an empty signal list. With
+    /// `ShapeOptions::default()` the result equals `find_related`.
+    pub fn find_related_shaped(
+        &self,
+        seed: &Chunk,
+        options: &QueryOptions,
+        shape: &ShapeOptions,
+    ) -> Vec<SearchResult> {
+        let mut results = self.find_related(seed, options);
+        if shape.signals {
+            for result in &mut results {
+                result.shape.signals = Some(Vec::new());
             }
         }
         results

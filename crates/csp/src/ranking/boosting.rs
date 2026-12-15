@@ -20,6 +20,7 @@ use std::sync::LazyLock;
 use fancy_regex::Regex as FancyRegex;
 use regex::{Regex, RegexBuilder};
 
+use super::signals::{record, Signal, SignalLog};
 use super::Scores;
 use crate::tokens::split_identifier;
 use crate::types::Chunk;
@@ -289,6 +290,8 @@ fn definition_tier(chunk: &Chunk, names: &[String], boost_unit: f64) -> f64 {
 
 fn scan_non_candidates(
     boosted: &mut Scores,
+    log: &mut Option<&mut SignalLog>,
+    signal: Signal,
     names: &[String],
     boost_unit: f64,
     chunks: &[Chunk],
@@ -304,11 +307,18 @@ fn scan_non_candidates(
         let tier = definition_tier(chunk, names, boost_unit);
         if tier != 0.0 {
             boosted.insert(idx, tier);
+            record(log, idx, signal);
         }
     }
 }
 
-fn boost_symbol_definitions(boosted: &mut Scores, query: &str, max_score: f64, chunks: &[Chunk]) {
+fn boost_symbol_definitions(
+    boosted: &mut Scores,
+    log: &mut Option<&mut SignalLog>,
+    query: &str,
+    max_score: f64,
+    chunks: &[Chunk],
+) {
     let symbol_name = extract_symbol_name(query);
     let trimmed = query.trim().to_string();
     let mut names: Vec<String> = vec![symbol_name.clone()];
@@ -324,13 +334,20 @@ fn boost_symbol_definitions(boosted: &mut Scores, query: &str, max_score: f64, c
         if tier != 0.0 {
             let current = boosted[&idx];
             boosted.insert(idx, current + tier);
+            record(log, idx, Signal::Definition);
         }
     }
 
     let symbol_lower = symbol_name.to_lowercase();
-    scan_non_candidates(boosted, &names, boost_unit, chunks, |stem| {
-        stem_matches(stem, &symbol_lower)
-    });
+    scan_non_candidates(
+        boosted,
+        log,
+        Signal::Definition,
+        &names,
+        boost_unit,
+        chunks,
+        |stem| stem_matches(stem, &symbol_lower),
+    );
 }
 
 fn dedup_preserving_order(values: Vec<String>) -> Vec<String> {
@@ -344,7 +361,13 @@ fn dedup_preserving_order(values: Vec<String>) -> Vec<String> {
     out
 }
 
-fn boost_embedded_symbols(boosted: &mut Scores, query: &str, max_score: f64, chunks: &[Chunk]) {
+fn boost_embedded_symbols(
+    boosted: &mut Scores,
+    log: &mut Option<&mut SignalLog>,
+    query: &str,
+    max_score: f64,
+    chunks: &[Chunk],
+) {
     let names = dedup_preserving_order(
         EMBEDDED_SYMBOL_RE
             .find_iter(query)
@@ -363,6 +386,7 @@ fn boost_embedded_symbols(boosted: &mut Scores, query: &str, max_score: f64, chu
         if tier != 0.0 {
             let current = boosted[&idx];
             boosted.insert(idx, current + tier);
+            record(log, idx, Signal::EmbeddedSymbol);
         }
     }
 
@@ -385,6 +409,7 @@ fn boost_embedded_symbols(boosted: &mut Scores, query: &str, max_score: f64, chu
         let tier = definition_tier(chunk, &names, boost_unit);
         if tier != 0.0 {
             boosted.insert(idx, tier);
+            record(log, idx, Signal::EmbeddedSymbol);
         }
     }
 }
@@ -423,7 +448,13 @@ pub fn count_keyword_matches(keywords: &HashSet<String>, parts: &HashSet<String>
     n_matches
 }
 
-fn boost_stem_matches(boosted: &mut Scores, query: &str, max_score: f64, chunks: &[Chunk]) {
+fn boost_stem_matches(
+    boosted: &mut Scores,
+    log: &mut Option<&mut SignalLog>,
+    query: &str,
+    max_score: f64,
+    chunks: &[Chunk],
+) {
     let mut keywords: HashSet<String> = HashSet::new();
     for m in QUERY_WORD_RE.find_iter(query) {
         let word = m.as_str();
@@ -460,7 +491,11 @@ fn boost_stem_matches(boosted: &mut Scores, query: &str, max_score: f64, chunks:
             let match_ratio = n_matches as f64 / keywords.len() as f64;
             if match_ratio >= 0.10 {
                 let current = boosted[&idx];
-                boosted.insert(idx, current + boost * match_ratio);
+                let delta = boost * match_ratio;
+                boosted.insert(idx, current + delta);
+                if delta != 0.0 {
+                    record(log, idx, Signal::StemMatch);
+                }
             }
         }
     }
@@ -470,6 +505,17 @@ fn boost_stem_matches(boosted: &mut Scores, query: &str, max_score: f64, chunks:
 
 /// Apply query-type boosts to candidate scores, returning a new map.
 pub fn apply_query_boost(combined: &Scores, query: &str, chunks: &[Chunk]) -> Scores {
+    apply_query_boost_traced(combined, query, chunks, None)
+}
+
+/// [`apply_query_boost`] that also records which boost changed each chunk's
+/// score. Recording only reads values the boost already computed.
+pub fn apply_query_boost_traced(
+    combined: &Scores,
+    query: &str,
+    chunks: &[Chunk],
+    mut log: Option<&mut SignalLog>,
+) -> Scores {
     if combined.is_empty() {
         return Scores::new();
     }
@@ -477,10 +523,10 @@ pub fn apply_query_boost(combined: &Scores, query: &str, chunks: &[Chunk]) -> Sc
     let mut boosted = combined.clone();
 
     if is_symbol_query(query) {
-        boost_symbol_definitions(&mut boosted, query, max_score, chunks);
+        boost_symbol_definitions(&mut boosted, &mut log, query, max_score, chunks);
     } else {
-        boost_stem_matches(&mut boosted, query, max_score, chunks);
-        boost_embedded_symbols(&mut boosted, query, max_score, chunks);
+        boost_stem_matches(&mut boosted, &mut log, query, max_score, chunks);
+        boost_embedded_symbols(&mut boosted, &mut log, query, max_score, chunks);
     }
 
     boosted
@@ -489,6 +535,16 @@ pub fn apply_query_boost(combined: &Scores, query: &str, chunks: &[Chunk]) -> Sc
 /// Promote files with multiple high-scoring chunks by boosting their top chunk
 /// (in place).
 pub fn boost_multi_chunk_files(scores: &mut Scores, chunks: &[Chunk]) {
+    boost_multi_chunk_files_traced(scores, chunks, None);
+}
+
+/// [`boost_multi_chunk_files`] that also records `file_coherence` for each
+/// boosted chunk.
+pub fn boost_multi_chunk_files_traced(
+    scores: &mut Scores,
+    chunks: &[Chunk],
+    mut log: Option<&mut SignalLog>,
+) {
     if scores.is_empty() {
         return;
     }
@@ -522,7 +578,11 @@ pub fn boost_multi_chunk_files(scores: &mut Scores, chunks: &[Chunk]) {
     for (file_path, &idx) in &best_chunk {
         let sum = file_sum[file_path];
         let current = scores[&idx];
-        scores.insert(idx, current + boost_unit * sum / max_file_sum);
+        let delta = boost_unit * sum / max_file_sum;
+        scores.insert(idx, current + delta);
+        if delta != 0.0 {
+            record(&mut log, idx, Signal::FileCoherence);
+        }
     }
 }
 

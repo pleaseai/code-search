@@ -127,6 +127,12 @@ Use `--max-snippet-lines N` to cap the code returned per result: `10` gives a si
 csp search "authentication" ./my-project --max-snippet-lines 10
 ```
 
+Add `--signals` to `csp search` or `csp find-related` to see why a result ranked where it did: each result gains a `signals` list of the ranking adjustments that changed its score (the names are listed under MCP server, Tools). It is off by default, the default output does not change, and ranking is the same either way.
+
+```bash
+csp search "rerank_top_k" ./my-project --signals
+```
+
 Use `csp find-related` to discover code similar to a known location (pass `file_path` and `start_line` from a prior search result):
 
 ```bash
@@ -370,6 +376,22 @@ With a list as `repo`, the repos are searched as one corpus: each is indexed and
 
 Each result carries `file_path`, `start_line`, `end_line` and `score`, plus `content` unless `max_snippet_lines` is `0`. When a test reaches the result through call-graph edges with confidence of at least 0.8, the result also carries `covering_test`: the `file_path`, `start_line` and `end_line` of the nearest such test that calls the result's function, directly or through one other function. The key is omitted when no such test reaches the result, and a result that is itself in a test file never has one. It does not change the ranking.
 
+Pass `signals: true` to `search` or `find_related` to report why a result ranked where it did. Each result then carries a `signals` list, after `covering_test`, of the ranking adjustments that changed its score, in pipeline order. It is off by default, the default output does not change, ranking is the same either way, and on the benchmark's `search` queries (`top_k` 10, full code) it added about 89 tokens per query on average. `find_related` applies no ranking adjustments, so with `signals` each of its results carries an empty list.
+
+| Signal | Meaning |
+|--------|---------|
+| `file_coherence` | The chunk was the best-scoring candidate in its file, so it got the file-coherence boost, which grows with how strongly the whole file matched. |
+| `definition` | The chunk defines a symbol named in the query. |
+| `stem_match` | The file's stem or its parent directory's name matches a query term. |
+| `embedded_symbol` | A symbol embedded in the query text is defined in the chunk. |
+| `test_file_penalty` | The chunk is in a test file or a test directory and was scored down. |
+| `reexport_penalty` | The chunk is in a re-export file (`__init__.py` or `package-info.java`) and was scored down. |
+| `compat_example_penalty` | The chunk is in a compat or examples directory and was scored down. |
+| `declaration_file_penalty` | The chunk is in a `.d.ts` declaration file and was scored down. |
+| `file_saturation_decay` | An earlier result already came from the same file, so this one was decayed. |
+
+`file_coherence` appears on most results, so it says little on its own. The path penalties apply, and so appear, only when the sparse leg contributes to the query. `find_related` runs no ranking adjustments, so with `signals: true` each of its results carries `[]`.
+
 Every tool also accepts `content` (`code`, `docs`, `config`, or `all`) to choose what a single call searches, e.g. `content: "docs"` to look up a guide in a repo the server otherwise indexes as code. It defaults to the server's configured content (below). Each distinct content selection is indexed and cached separately for the session.
 
 By default the MCP server indexes only code files. To also index documentation, config, or everything, append `--content docs`, `--content config`, or `--content all` to the server command, or a combination, e.g. `--content code docs`. For example, in Claude Code: `claude mcp add csp -s user -- bunx @pleaseai/csp mcp --content all`.
@@ -596,7 +618,7 @@ csp impact --name authenticate ./my-project --depth 2 --min-confidence 0.5
 
 `--content` accepts `code` (default), `docs`, `config`, or `all`. `path` defaults to the current directory when omitted; git URLs are accepted. If `csp` is not on `$PATH`, use `bunx @pleaseai/csp` in its place.
 
-`csp search` and `csp find-related` print JSON with the same result fields as the MCP tools, including `covering_test` when a test reaches a result (see [Tools](#tools)).
+`csp search` and `csp find-related` print JSON with the same result fields as the MCP tools, including `covering_test` when a test reaches a result (see [Tools](#tools)). With `--signals` they also include the `signals` list.
 
 `csp def`, `csp neighbors` and `csp impact` print the same pretty-printed JSON as the MCP tools of the same names, byte for byte, so the examples under [Graph tools](#graph-tools) apply to both. They take `--content`, `--index` and `--ref` like `find-related`, and several paths merge into one corpus the same way. `neighbors` and `impact` need either `--name`, or `--file` with `--line`, and `impact` also accepts `--depth` (1 to 10), `--min-confidence` (0 to 1) and `--limit`. On a bad request, such as a depth out of range, the CLI prints the message to stderr. Library validation failures, such as a `--depth` out of range, exit with status 1; argument-parsing errors, such as `--file` without `--line`, exit with status 2. With several paths, the output carries a `repos` map from each prefix to its source, as `search` does. A name or line that matches nothing is not an error: it prints an empty result with a `message`.
 

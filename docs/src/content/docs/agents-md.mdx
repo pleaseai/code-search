@@ -36,6 +36,12 @@ Use `--max-snippet-lines N` to cap the code returned per result: `10` gives a si
 csp search "authentication" ./my-project --max-snippet-lines 10
 ```
 
+Add `--signals` to `csp search` or `csp find-related` to see why a result ranked where it did: each result gains a `signals` list of the ranking adjustments that changed its score (see [MCP server](/mcp-server) for the names). It is off by default, the default output does not change, and ranking is the same either way.
+
+```bash
+csp search "rerank_top_k" ./my-project --signals
+```
+
 Use `csp find-related` to discover code similar to a known location (pass `file_path` and `start_line` from a prior search result):
 
 ```bash

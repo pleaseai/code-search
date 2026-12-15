@@ -6,6 +6,7 @@ use crate::indexing::lexical::LexicalIndex;
 use crate::indexing::sparse::Bm25Index;
 use crate::mcp::test_support::{Stub, CODE};
 use crate::types::Chunk;
+use serde_json::json;
 
 fn index_with_chunk() -> CspIndex {
     let chunk = Chunk {
@@ -42,6 +43,7 @@ fn search_tool_no_results() {
         None,
         CODE,
         5,
+        &ShapeOptions::default(),
         None,
         None,
     );
@@ -75,6 +77,7 @@ fn search_tool_returns_results_json() {
         None,
         CODE,
         5,
+        &ShapeOptions::default(),
         None,
         None,
     );
@@ -98,6 +101,7 @@ fn search_tool_records_savings_when_stats_file_given() {
         None,
         CODE,
         5,
+        &ShapeOptions::default(),
         None,
         Some(&stats_file),
     );
@@ -118,6 +122,7 @@ fn search_tool_respects_max_snippet_lines_zero() {
         None,
         CODE,
         5,
+        &ShapeOptions::default(),
         Some(0),
         None,
     );
@@ -140,6 +145,7 @@ fn find_related_no_chunk_message() {
         None,
         CODE,
         5,
+        &ShapeOptions::default(),
         None,
         None,
     );
@@ -158,6 +164,7 @@ fn find_related_returns_json_for_known_chunk() {
         None,
         CODE,
         5,
+        &ShapeOptions::default(),
         None,
         None,
     );
@@ -271,6 +278,7 @@ fn search_tool_reports_the_covering_test_only_where_one_reaches() {
         None,
         CODE,
         5,
+        &ShapeOptions::default(),
         Some(0),
         None,
     );

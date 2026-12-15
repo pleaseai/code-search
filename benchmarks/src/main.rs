@@ -14,6 +14,7 @@ mod data;
 mod metrics;
 mod perquery;
 mod run;
+mod shaping;
 mod strict;
 mod sync;
 mod variant;
@@ -75,6 +76,24 @@ enum Command {
         #[arg(long)]
         per_query: Option<PathBuf>,
     },
+    /// Measure output shaping: tokens per query and first-hit containment for
+    /// the baseline and signals rows, at full code and the 10-line cap (#133).
+    Shape {
+        /// Restrict to one or more repo names.
+        #[arg(long = "repo")]
+        repos: Vec<String>,
+        /// Restrict to one or more languages.
+        #[arg(long = "language")]
+        languages: Vec<String>,
+        /// Run only the baseline row.
+        #[arg(long, value_enum)]
+        rows: Option<ShapeRows>,
+        /// Results file. Without it the report only prints: the committed
+        /// results/shaping.json is ADR-0012's evidence and is never overwritten
+        /// by default.
+        #[arg(long)]
+        output: Option<PathBuf>,
+    },
     /// List the built-in ranking variants.
     Variants,
     /// Compare two results files (overall, per category, per language).
@@ -92,6 +111,11 @@ enum Command {
         #[arg(long, requires = "base_queries")]
         candidate_queries: Option<PathBuf>,
     },
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum ShapeRows {
+    Baseline,
 }
 
 fn read_report(path: &Path) -> Result<run::Report> {
@@ -201,6 +225,22 @@ fn real_main() -> Result<ExitCode> {
                     .with_context(|| format!("writing {}", path.display()))?;
                 eprintln!("\nResults saved to {}", path.display());
             }
+        }
+        Command::Shape {
+            repos,
+            languages,
+            rows,
+            output,
+        } => {
+            shaping::command(
+                shaping::ShapeArgs {
+                    repos,
+                    languages,
+                    baseline_only: rows.is_some(),
+                    output,
+                },
+                &dir,
+            )?;
         }
         Command::Variants => {
             for v in variant::builtin() {

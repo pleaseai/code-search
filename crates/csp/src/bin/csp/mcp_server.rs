@@ -21,6 +21,7 @@ use csp::mcp::{
     search_tool, ContentSelection, DiskLoadOrBuild, IndexCache, LoadOrBuild, RepoSelection,
     SERVER_INSTRUCTIONS,
 };
+use csp::shape::ShapeOptions;
 use csp::stats::default_stats_file;
 use csp::types::ContentType;
 use csp::utils::resolve_snippet_lines;
@@ -53,6 +54,10 @@ pub struct SearchParams {
     /// Content to search: `code`, `docs`, `config`, or `all`. Defaults to the
     /// MCP server's configured content (`--content`).
     pub content: Option<ContentSelection>,
+    /// Report the ranking adjustments that moved each result as a `signals`
+    /// list of names (default false).
+    #[serde(default)]
+    pub signals: Option<bool>,
 }
 
 /// Parameters for the `find_related` tool.
@@ -74,6 +79,10 @@ pub struct FindRelatedParams {
     /// Content containing the related file: `code`, `docs`, `config`, or
     /// `all`. Defaults to the MCP server's configured content (`--content`).
     pub content: Option<ContentSelection>,
+    /// Report the ranking adjustments that moved each result as a `signals`
+    /// list of names (default false).
+    #[serde(default)]
+    pub signals: Option<bool>,
 }
 
 /// Parameters for the `def` tool.
@@ -188,7 +197,7 @@ impl CspMcpServer {
     }
 
     #[tool(
-        description = "Search a codebase with a natural-language or code query. Pass a git URL or local path as `repo` to index it on demand; indexes are cached for the session. Use this to find where something is implemented, understand a library, or locate related code."
+        description = "Search a codebase with a natural-language or code query. Pass a git URL or local path as `repo` to index it on demand; indexes are cached for the session. Use this to find where something is implemented, understand a library, or locate related code. Pass `signals: true` to list the ranking adjustments that moved each result."
     )]
     async fn search(
         &self,
@@ -204,6 +213,9 @@ impl CspMcpServer {
             p.repo.as_ref(),
             &content,
             p.top_k.unwrap_or(5) as usize,
+            &ShapeOptions {
+                signals: p.signals.unwrap_or(false),
+            },
             resolve_snippet_lines(p.max_snippet_lines),
             self.stats_file.as_deref(),
         );
@@ -211,7 +223,7 @@ impl CspMcpServer {
     }
 
     #[tool(
-        description = "Find code chunks semantically similar to a specific location in a file. Use after `search` to explore related implementations or callers. Pass file_path and line from a prior search result."
+        description = "Find code chunks semantically similar to a specific location in a file. Use after `search` to explore related implementations or callers. Pass file_path and line from a prior search result. With `signals: true` each result carries an empty `signals` list, since no ranking adjustments run."
     )]
     async fn find_related(
         &self,
@@ -228,6 +240,9 @@ impl CspMcpServer {
             p.repo.as_ref(),
             &content,
             p.top_k.unwrap_or(5) as usize,
+            &ShapeOptions {
+                signals: p.signals.unwrap_or(false),
+            },
             resolve_snippet_lines(p.max_snippet_lines),
             self.stats_file.as_deref(),
         );

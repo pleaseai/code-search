@@ -137,6 +137,7 @@ fn dispatch_index_then_search_and_find_related() {
             content: vec![],
             index: Some(idx_path.clone()),
             git_ref: None,
+            signals: false,
         },
         &stats_file,
     );
@@ -153,6 +154,7 @@ fn dispatch_index_then_search_and_find_related() {
             content: vec![],
             index: Some(idx_path.clone()),
             git_ref: None,
+            signals: false,
         },
         &stats_file,
     );
@@ -169,6 +171,7 @@ fn dispatch_index_then_search_and_find_related() {
             content: vec![],
             index: Some(idx_path),
             git_ref: None,
+            signals: false,
         },
         &stats_file,
     );
@@ -268,6 +271,7 @@ fn dispatch_search_reports_missing_index() {
                 .into_owned(),
         ),
         git_ref: None,
+        signals: false,
     });
     assert_eq!(code, EXIT_FAILURE);
 }
@@ -313,6 +317,7 @@ fn dispatch_rejects_index_or_ref_with_several_paths() {
             content: vec![],
             index: index.map(str::to_string),
             git_ref: git_ref.map(str::to_string),
+            signals: false,
         })
     };
     assert_eq!(search(Some("saved"), None), EXIT_FAILURE);
@@ -326,6 +331,7 @@ fn dispatch_rejects_index_or_ref_with_several_paths() {
         content: vec![],
         index: None,
         git_ref: Some("main".to_string()),
+        signals: false,
     });
     assert_eq!(related, EXIT_FAILURE);
 }
@@ -355,4 +361,23 @@ fn read_repo_file_skips_a_missing_file() {
 fn read_repo_file_fails_on_other_read_errors() {
     let dir = tempdir().unwrap();
     read_repo_file(dir.path());
+}
+
+#[test]
+fn signals_flag_parses_on_search_and_find_related() {
+    use clap::Parser;
+    let signals_of = |args: &[&str]| match Cli::try_parse_from(args).unwrap().command {
+        Command::Search { signals, .. } | Command::FindRelated { signals, .. } => signals,
+        _ => panic!("expected search or find-related"),
+    };
+    assert!(!signals_of(&["csp", "search", "greet"]));
+    assert!(signals_of(&["csp", "search", "greet", "--signals"]));
+    assert!(!signals_of(&["csp", "find-related", "a.ts", "1"]));
+    assert!(signals_of(&[
+        "csp",
+        "find-related",
+        "a.ts",
+        "1",
+        "--signals"
+    ]));
 }
