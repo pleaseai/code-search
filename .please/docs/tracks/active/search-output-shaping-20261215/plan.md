@@ -46,7 +46,7 @@ Rejected: inferring signals by diffing scores (ties and inserted non-candidates)
 
 ## Tasks
 
-- [ ] T001 Record ranking signals without changing ranking (file: crates/csp/src/ranking/signals.rs) [FR-1, NFR-1, NFR-4, AC-001, AC-002, AC-003]
+- [x] T001 Record ranking signals without changing ranking (file: crates/csp/src/ranking/signals.rs) [FR-1, NFR-1, NFR-4, AC-001, AC-002, AC-003]
   Validation: with signals requested, a symbol-defining chunk lists `definition`, a test-file hit lists `test_file_penalty`, and a result no stage touched lists `[]` (AC-001..003); traced and untraced runs return identical result order and scores, including rerank off. Golden tests pin today's default CLI and MCP output for `search` and `find_related`.
   Method: `cargo test -p code-search-please ranking:: search::` plus the new golden tests
   STOP: any traced run differs from the untraced run in order or score.
@@ -102,6 +102,16 @@ Rejected: inferring signals by diffing scores (ties and inserted non-candidates)
 
 ## Progress
 
+- [x] (2026-12-15 KST) T001 Record ranking signals without changing ranking
+  Evidence: `cargo test -p code-search-please --lib ranking:: ` -> 51 passed, `--lib search::` -> 24 passed (incl. 7 signal tests), `golden` -> 5 lib (MCP) + 5 bin (CLI) passed, `cargo test --workspace` green (582 lib, 98 bin); verify: built csp, index + search --index + auto-cache twice (HOME isolated) + missing-index (`Index not found`, exit 1) all as expected
+
 ## Decision Log
 
+- Decision: golden fixture is a hand-built chunk list (stub 16-dim embedder, BM25), not a file walk
+  Rationale: a walk loads tree-sitter grammars and the real model when cached, so output would differ per machine; hand-built chunks with explicit definitions are deterministic offline. CLI goldens exercise `search_output`/`find_related_output`, MCP goldens `search_tool`/`find_related_tool`.
+  Date/Author: 2026-12-15 / luna-implementer
+
 ## Surprises & Discoveries
+
+- Observation: with reranking on, a returned result with an empty signal list is practically unreachable; only rerank off (or a stage-level call) yields `[]`
+  Evidence: a non-best chunk of a file always gets `file_saturation_decay`, the best chunk gets `file_coherence`; tests assert `[]` for rerank off and for a stage-level run on an untouched chunk
