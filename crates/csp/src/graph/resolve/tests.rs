@@ -2,7 +2,7 @@ use super::*;
 use crate::graph::CallSite;
 use crate::types::Definition;
 
-fn sym(name: &str, start: u32, end: u32) -> GraphSymbol {
+pub(super) fn sym(name: &str, start: u32, end: u32) -> GraphSymbol {
     GraphSymbol {
         name: name.into(),
         kind: "function".into(),
@@ -13,7 +13,7 @@ fn sym(name: &str, start: u32, end: u32) -> GraphSymbol {
     }
 }
 
-fn call(name: &str, line: u32, caller: Option<u32>) -> CallSite {
+pub(super) fn call(name: &str, line: u32, caller: Option<u32>) -> CallSite {
     CallSite {
         name: name.into(),
         line,
@@ -21,7 +21,7 @@ fn call(name: &str, line: u32, caller: Option<u32>) -> CallSite {
     }
 }
 
-fn file(symbols: Vec<GraphSymbol>, calls: Vec<CallSite>) -> FileGraph {
+pub(super) fn file(symbols: Vec<GraphSymbol>, calls: Vec<CallSite>) -> FileGraph {
     FileGraph {
         symbols,
         calls,
@@ -54,7 +54,7 @@ fn chunks_for(graphs: &FileGraphs) -> Vec<Chunk> {
         .collect()
 }
 
-fn graph_of(entries: Vec<(&str, FileGraph)>) -> (FileGraphs, Vec<Chunk>) {
+pub(super) fn graph_of(entries: Vec<(&str, FileGraph)>) -> (FileGraphs, Vec<Chunk>) {
     let graphs: FileGraphs = entries
         .into_iter()
         .map(|(p, g)| (p.to_string(), g))

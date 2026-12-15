@@ -22,6 +22,7 @@ use super::{FileGraph, FileGraphs, GraphSymbol};
 use crate::types::Chunk;
 
 mod covering;
+mod query_index;
 pub use covering::{CoveringTest, COVERING_MAX_HOPS, COVERING_MIN_CONFIDENCE};
 
 /// Confidence of a call resolved, among several same-named symbols, to the
@@ -103,6 +104,7 @@ pub struct CallGraph {
     chunk_symbols: HashMap<usize, Vec<SymbolId>>,
     /// Each file's chunk range.
     file_chunks: Vec<Range<usize>>,
+    query: query_index::QueryIndex,
     pub stats: BTreeMap<String, LanguageGraphStats>,
 }
 
@@ -324,11 +326,13 @@ pub fn resolve(graphs: &FileGraphs, chunks: &[Chunk], merged: bool) -> CallGraph
     let mut stats: BTreeMap<String, LanguageGraphStats> = BTreeMap::new();
     let mut best: HashMap<(u32, Option<u32>, SymbolId), (f64, u32)> = HashMap::new();
     let mut order: Vec<(u32, Option<u32>, SymbolId)> = Vec::new();
+    let mut file_imports: Vec<Vec<u32>> = Vec::with_capacity(files.len());
     for (file, (path, graph)) in files.iter().zip(&facts).enumerate() {
         let file = file as u32;
         let part = partition(path, merged);
         let (imported, unresolved_imports) =
             resolve_imports(&modules[part], (file, path), &graph.imports);
+        file_imports.push(imported.iter().copied().collect());
         let entry = stats.entry(language_of(path)).or_default();
         entry.files += 1;
         entry.symbols += graph.symbols.len();
@@ -396,6 +400,9 @@ pub fn resolve(graphs: &FileGraphs, chunks: &[Chunk], merged: bool) -> CallGraph
         }
     }
 
+    let symbol_lists: Vec<&[GraphSymbol]> = facts.iter().map(|g| g.symbols.as_slice()).collect();
+    let query = query_index::QueryIndex::build(&symbol_lists, file_imports);
+
     CallGraph {
         test: facts.iter().map(|g| g.test).collect(),
         symbols: facts.iter().map(|g| g.symbols.clone()).collect(),
@@ -406,9 +413,12 @@ pub fn resolve(graphs: &FileGraphs, chunks: &[Chunk], merged: bool) -> CallGraph
         symbol_chunk,
         chunk_symbols,
         file_chunks,
+        query,
         stats,
     }
 }
 
+#[cfg(test)]
+mod query_index_tests;
 #[cfg(test)]
 mod tests;

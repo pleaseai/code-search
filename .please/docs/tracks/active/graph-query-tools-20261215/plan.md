@@ -116,6 +116,9 @@ ADR-0010 is not contradicted; ADR-0011 records the public graph-query surface.
 
 ## Progress
 
+- [x] (2026-12-15 KST) T001 Derive the name index and import sets in the resolved call graph
+  Evidence: `cargo test -p code-search-please graph::resolve` -> 20 passed (5 new in query_index_tests); full `cargo test --workspace` green (537 lib, 86 cli), clippy -D warnings clean. No serde struct or graph.json change. Files: new resolve/query_index.rs (QueryIndex + accessors, keeps resolve.rs < 500 LOC) and resolve/query_index_tests.rs; tests.rs helpers made pub(super) for reuse.
+
 ## Decision Log
 
 - 2026-12-15: Phase 3 designed inline from one exploration pass; the seams were unambiguous.
