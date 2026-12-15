@@ -134,17 +134,24 @@ impl ModuleIndex {
         match normalized {
             Normalized::Exact(key) => {
                 let found = self.paths.exact(&key);
-                if found.is_empty() {
-                    self.modules.exact(&key)
-                } else {
-                    found
+                if !found.is_empty() {
+                    return found;
                 }
+                let found = self.modules.exact(&key);
+                if !found.is_empty() {
+                    return found;
+                }
+                self.typescript_source(&key, |k| self.paths.exact(k))
             }
             Normalized::Suffix(key) => {
                 for found in [self.paths.suffix(&key), self.modules.suffix(&key)] {
                     if !found.is_empty() {
                         return found;
                     }
+                }
+                let found = self.typescript_source(&key, |k| self.paths.suffix(k));
+                if !found.is_empty() {
+                    return found;
                 }
                 // `pkg.module.Item` or `crate::a::item` may name an item
                 // inside a module file: retry without the last segment.
@@ -164,6 +171,30 @@ impl ModuleIndex {
                 }
             }
         }
+    }
+}
+
+impl ModuleIndex {
+    /// TypeScript imports name the emitted JavaScript (`./worker.js` for
+    /// `worker.ts`): when no file has that name, try its TypeScript source.
+    fn typescript_source(&self, key: &str, lookup: impl Fn(&str) -> Vec<u32>) -> Vec<u32> {
+        const SOURCES: [(&str, &[&str]); 4] = [
+            (".js", &[".ts", ".tsx", ".d.ts"]),
+            (".jsx", &[".tsx"]),
+            (".mjs", &[".mts", ".d.mts"]),
+            (".cjs", &[".cts", ".d.cts"]),
+        ];
+        for (js, sources) in SOURCES {
+            if let Some(stem) = key.strip_suffix(js) {
+                for source in sources {
+                    let found = lookup(&format!("{stem}{source}"));
+                    if !found.is_empty() {
+                        return found;
+                    }
+                }
+            }
+        }
+        Vec::new()
     }
 }
 
@@ -424,6 +455,12 @@ mod tests {
         // A named file wins over a longer name whose module key matches.
         let js = index(&["src/foo.js", "src/foo.js.ts"]);
         assert_eq!(js.resolve("./foo.js", "src/main.ts"), vec![0]);
+        // A `.js` specifier names its TypeScript source when no `.js` exists.
+        let ts = index(&["src/worker.ts", "src/esm.mts", "src/view.tsx"]);
+        assert_eq!(ts.resolve("./worker.js", "src/main.ts"), vec![0]);
+        assert_eq!(ts.resolve("./esm.mjs", "src/main.ts"), vec![1]);
+        assert_eq!(ts.resolve("./view.js", "src/main.ts"), vec![2]);
+        assert_eq!(ts.resolve("src/worker.js", "x.ts"), vec![0]);
         // An unindexed dotted file does not fall back to its prefix.
         assert!(ix.resolve("./config.local", "src/main.ts").is_empty());
     }

@@ -117,7 +117,7 @@ result tokens are unchanged (1964). An earlier final run that still had seed exp
 21.7 s and 20.2 s against a 16.9 s base (≤ 1.28×); summed index time is noisy at this scale.
 
 Edges across the corpus are dominated by ambiguous names: an ambiguous name produces one 1/k edge
-per candidate. The ambiguous share ranges from 51.4% (javascript) and 61.8% (go) to 96.9% (java).
+per candidate. The ambiguous share ranges from 51.4% (javascript) and 61.8% (go) to 96.9% (java) and 99.6% (sourcepawn).
 Only edges ≥ 0.8 feed the covering test. `csp-bench run` prints the per-language
 table.
 
