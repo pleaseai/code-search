@@ -22,11 +22,13 @@ An index is built once per source and content selection, cached on disk, and que
                                          persisted to ~/.csp/index/<key>/ or `csp index -o <dir>`
 ```
 
-Two retrievers score every query: static Model2Vec embeddings (`minishlab/blink-code-16M-int8`)
-and the Shimmer learned sparse model (`minishlab/shimmer`, BM25 when it cannot be loaded). Their
-ranked lists are fused with Reciprocal Rank Fusion, then reranked with code-aware boosts and path
-penalties. csp adds a call graph on top of the upstream design; it answers graph queries and
-reports a covering test per result, and it never changes the ranking.
+Two retrievers score every `search` query: static Model2Vec embeddings
+(`minishlab/blink-code-16M-int8`) and the Shimmer learned sparse model (`minishlab/shimmer`, BM25
+when it cannot be loaded). Their ranked lists are fused with Reciprocal Rank Fusion, then reranked
+with code-aware boosts and path penalties. `find_related` uses only the dense nearest neighbors,
+and `def`, `neighbors` and `impact` read the graph without retrieval. csp adds a call graph on
+top of the upstream design; it answers graph queries and reports a covering test per result, and
+it never changes the ranking.
 
 ## Workspace
 
@@ -78,7 +80,7 @@ To follow one query end to end, read `crates/csp/src/bin/csp/search.rs` (index a
 | --- | --- | --- |
 | `types.rs` | `Chunk`, `ContentType`, `SearchResult` dicts. `ChunkDict` is the camelCase on-disk and SDK shape; `chunk_from_dict` validates untrusted JSON. | `types.py` |
 | `tokens.rs` | Identifier-aware tokenization: camel/Pascal/snake splitting plus the lowercased compound. | `tokens.py` |
-| `chunking/` | `core.rs`: AST chunker (target 750 chars, `MIN_CHUNK_SIZE` 50, `RECURSION_DEPTH` 500) with line fallback and definition extraction ([ADR-0009](.please/docs/decisions/0009-ast-definition-detection.md)). `source.rs`: public entry point, `CHUNKER_VERSION`. `graph.rs`: call and import facts from the same parse tree. `queries/`: csp tree-sitter query supplements. | `chunking/` |
+| `chunking/` | `core.rs`: AST chunker (target 750 chars, `MIN_CHUNK_SIZE` 50, `RECURSION_DEPTH` 500) with line fallback, and definition extraction when the grammar and its tags query are usable; otherwise ranking keeps upstream's keyword regex ([ADR-0009](.please/docs/decisions/0009-ast-definition-detection.md)). `source.rs`: public entry point, `CHUNKER_VERSION`. `graph.rs`: call and import facts from the same parse tree. `queries/`: csp tree-sitter query supplements. | `chunking/` |
 | `indexing/` | Everything that builds, persists and reloads an index (see below). | `index/`, `cache.py` |
 | `search.rs` | Hybrid retrieval: candidates from both legs, per-list RRF (`RRF_K` 60), alpha blend, then the rerank stages. | `search.py` |
 | `ranking/` | `weighting.rs` (adaptive alpha), `boosting.rs` (file coherence, definition, stem and embedded-symbol boosts), `penalties.rs` (path penalties, file-saturation top-k), `signals.rs` (read-only trace of which stage moved a score, csp-only). | `ranking/` |
@@ -134,11 +136,14 @@ To follow one query end to end, read `crates/csp/src/bin/csp/search.rs` (index a
    ([ADR-0004](.please/docs/decisions/0004-rust-grammar-coverage-language-pack.md)); the static musl
    binary links a curated set instead ([ADR-0007](.please/docs/decisions/0007-static-grammars-in-musl-binary.md)).
    A file whose grammar cannot load is line-chunked and recorded as `missingGrammar`, then
-   re-chunked once the grammar loads.
+   re-chunked once the grammar loads. The musl binary cannot `dlopen` downloaded grammar files,
+   so there only its compiled-in grammars ever load.
 4. **Encode.** Dense vectors from Model2Vec (stub on failure). Sparse: chunk text enriched with the
    file stem three times and the last three directory parts, then encoded with Shimmer (BM25 on
-   failure). The manifest records the model kind and retriever so a fallback-built cache is never
-   served as the real thing, and is rebuilt once the models load.
+   failure). The manifest records the model kind and retriever so a fallback-built auto-cache is
+   never served as the real thing, and is rebuilt once the models load. An index saved with
+   `csp index -o` keeps the retriever it was built with; loading a Shimmer one with `--index`
+   fails if its model cannot be loaded.
 5. **Graph facts.** Per file: symbols, call sites with their enclosing symbol, imports and a test
    flag, stored in `graph.json`. Edges are resolved by name across the index after every build,
    load and merge, and are never persisted.
@@ -233,7 +238,9 @@ so the two surfaces cannot drift.
 
 ## Cross-Cutting Concerns
 
-**Errors**: library functions return `Result<_, String>` with user-facing messages. The CLI prints
+**Errors**: fallible library operations (building, loading, saving, and the `neighbors` and
+`impact` graph queries) return `Result<_, String>` with user-facing messages; `search`,
+`find_related` and `definitions` return their results directly. The CLI prints
 errors to stderr and exits 1 (argument-parsing errors exit 2); MCP tools return the message as tool
 text. Untrusted on-disk data (manifest, chunks, graph) is validated on load, and a cached index that
 fails validation is rebuilt.
