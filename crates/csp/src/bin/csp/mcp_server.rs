@@ -1,9 +1,10 @@
 //! rmcp stdio MCP server. Transport layer for the `csp::mcp` tool core.
 //!
-//! Exposes the `search` and `find_related` tools over the Model Context Protocol
-//! (stdio transport). The tool bodies delegate to the transport-agnostic,
-//! unit-tested handlers in `csp::mcp`; this module only owns the rmcp wiring
-//! (parameter schemas, the tool router, the server handler, and the runtime).
+//! Exposes the `search` and `find_related` tools and the `def`, `neighbors` and
+//! `impact` graph query tools over the Model Context Protocol (stdio transport).
+//! The tool bodies delegate to the transport-agnostic, unit-tested handlers in
+//! `csp::mcp`; this module only owns the rmcp wiring (parameter schemas, the
+//! tool router, the server handler, and the runtime).
 
 use std::sync::Arc;
 
