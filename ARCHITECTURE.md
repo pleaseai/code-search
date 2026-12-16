@@ -1,195 +1,258 @@
 # Architecture
 
-> Agent-first ARCHITECTURE.md for `@pleaseai/csp` (binary: `csp`) — a TypeScript / Bun port of [MinishLab/semble](https://github.com/MinishLab/semble).
->
-> **Status**: this document describes the **target architecture** for the port. The current tree (`src/index.ts`, `src/cli.ts`) is scaffolding; modules marked *(planned)* below have not been ported yet. The shape is committed: the README is the public contract and this document is the internal contract that backs it.
+This document is the map of the csp codebase: where things live, where to start reading, and the
+rules the code keeps. The public surface (CLI flags, MCP tool parameters, library names) is
+specified in `README.md` / `README.ko.md`; the reasons behind the structure are in the ADRs under
+`.please/docs/decisions/`.
 
-## System Overview
+## Bird's-Eye Overview
 
-**Purpose**: Give AI coding agents instant, token-efficient access to any codebase through natural-language or symbol queries, returning ranked code snippets in milliseconds on CPU — without API keys, GPU, or external services.
+csp gives coding agents ranked code snippets for a natural-language or symbol query, on CPU, with
+no API keys and no services. It is a Rust port of [MinishLab/semble](https://github.com/MinishLab/semble),
+and the Python upstream is the source of truth for its behavior ([ADR-0003](.please/docs/decisions/0003-rewrite-in-rust.md);
+the earlier TypeScript implementation was removed under that decision).
 
-**Primary users**:
+An index is built once per source and content selection, cached on disk, and queried many times:
 
-- **AI coding agents** (Claude Code, Cursor, Codex, OpenCode, Copilot CLI, Gemini CLI, Zed, VS Code, Kiro, Windsurf) — via the **MCP server** transport.
-- **Developers writing agent harnesses or scripts** — via the **CLI** (`csp search`, `csp index`, `csp find-related`).
-- **Developers embedding code search into their own TypeScript code** — via the **library** API (`CspIndex.fromPath`, `.search`, `.findRelated`).
-
-**Core workflow** (the `search` happy path):
-
-1. **Resolve input**: caller (MCP tool / CLI / library) supplies a local directory or a git URL plus a query string.
-2. **Index (cached)**: walk files honouring `.gitignore` / `.cspignore`, chunk each file with tree-sitter (line-fallback when the language has no parser), build a BM25 index over identifier-aware tokens and a dense Model2Vec embedding matrix in parallel.
-3. **Score**: run BM25 and dense retrieval against the query, over-fetch candidates (`top_k * 5`), normalize each list with **Reciprocal Rank Fusion** (`k = 60`), and blend with adaptive `alpha` (`0.3` for symbol queries, `0.5` for natural-language queries).
-4. **Rerank**: apply multi-chunk file boost, query-type boost (definition / stem / embedded symbol), then path-penalised top-k rerank with file-saturation decay.
-5. **Return** the top-k `SearchResult` records; the MCP / CLI layer formats them and writes savings telemetry to `~/.csp/savings.jsonl`.
-
-**Key constraints**:
-
-- **CPU only**: no GPU, no remote inference, no transformer forward pass at query time. Model2Vec is a vocab → embedding lookup + pooled aggregation.
-- **End-to-end under a second** on typical repos: index in well under 1s, queries in single-digit ms.
-- **No network at query time**: after one-off model download, indexing and searching are fully offline.
-- **API surface stability**: every exported name, CLI flag, and MCP tool listed in `README.md` / `README.ko.md` is load-bearing; renames touch both READMEs in the same change.
-
-## Dependency Layers
-
-Dependencies flow downward only. Lower layers must not import upper layers. The MCP server and CLI are siblings on the Interface layer; neither imports the other.
-
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                       Interface Layer                            │
-│                                                                  │
-│   src/cli.ts            src/mcp/                                 │
-│   (csp subcommands)     (MCP server: search, find_related tools) │
-├─────────────────────────────────────────────────────────────────┤
-│                      Application Layer                           │
-│                                                                  │
-│   src/index.ts          CspIndex orchestration                   │
-│   (public API barrel)   (fromPath / fromGit / save / load)       │
-├─────────────────────────────────────────────────────────────────┤
-│                        Domain Layer                              │
-│                                                                  │
-│   src/types.ts          Chunk, SearchResult, ContentType         │
-│   src/search.ts         Hybrid RRF + alpha blend                 │
-│   src/ranking/          weighting, boosting, penalties           │
-│   src/tokens.ts         identifier-aware tokenizer (BM25 input)  │
-│   src/chunking/         tree-sitter chunking + line fallback     │
-├─────────────────────────────────────────────────────────────────┤
-│                    Infrastructure Layer                          │
-│                                                                  │
-│   src/indexing/         file walker, BM25 build, dense embed     │
-│   src/cache.ts          disk persistence (hash-keyed)            │
-│   src/stats.ts          ~/.csp/savings.jsonl                     │
-│   src/utils.ts          git URL detection, chunk resolution      │
-└─────────────────────────────────────────────────────────────────┘
+```text
+                index build (network allowed)                         query (no network)
+ path / git URL ─► walk ─► chunk (tree-sitter, line fallback) ─┬─► dense: Model2Vec vectors     ┐
+                                                               ├─► sparse: Shimmer (BM25 fallback)├─► CspIndex ─► search / find_related
+                                                               └─► graph facts (calls, imports)  ┘             def / neighbors / impact
+                                         persisted to ~/.csp/index/<key>/ or `csp index -o <dir>`
 ```
 
-**Invariant — domain has no I/O**: `src/search.ts`, `src/ranking/*`, `src/tokens.ts`, and `src/chunking/*` are pure: they take in-memory inputs (`Chunk[]`, embedding matrix, BM25 index handle, query string) and return scored results. They do not read files, spawn processes, or call the network. This makes them unit-testable with fixtures and keeps the ranking pipeline auditable against the upstream Python source.
+Two retrievers score every query: static Model2Vec embeddings (`minishlab/blink-code-16M-int8`)
+and the Shimmer learned sparse model (`minishlab/shimmer`, BM25 when it cannot be loaded). Their
+ranked lists are fused with Reciprocal Rank Fusion, then reranked with code-aware boosts and path
+penalties. csp adds a call graph on top of the upstream design; it answers graph queries and
+reports a covering test per result, and it never changes the ranking.
 
-**Invariant — interfaces do not bypass application**: `src/cli.ts` and `src/mcp/` only call into `CspIndex`. They never import `src/search.ts` or `src/ranking/*` directly. Telemetry (`stats.ts`) is invoked by `CspIndex`, not by the interface layer.
+## Workspace
+
+A Cargo workspace (`Cargo.toml`) with three members, plus two JavaScript packaging directories:
+
+| Path | What it is | Ships as |
+| --- | --- | --- |
+| `crates/csp` | The library and the `csp` binary (`src/bin/csp/`, behind the default-on `cli` feature, which pulls in clap, tokio and rmcp). | crates.io `code-search-please` (library name `csp`); the release binaries |
+| `crates/csp-node` | napi-rs bindings over `crates/csp`, built with `default-features = false` ([ADR-0008](.please/docs/decisions/0008-napi-sdk-separate-package.md)). | npm `@pleaseai/csp-sdk` |
+| `benchmarks` | `csp-bench`, the NDCG@10 retrieval-quality harness over the annotated repos in `benchmarks/annotations/`. | not published |
+| `npm/` | The launcher for the standalone binary: `npm/csp/install.js` copies the platform binary over `npm/csp/bin/csp.js` at postinstall; `npm/csp/lib/resolve.js` resolves the platform package. It is not a napi addon. | npm `@pleaseai/csp` |
+| `plugins/` | The Claude Code / Codex plugins (`plugins/csp`, `plugins/csp-mcp`). | plugin marketplace |
+
+`docs/` is the standalone documentation site (Astro + Nimbus), deployed by `.github/workflows/docs.yml`.
 
 ## Entry Points
 
-For **understanding the public API and where everything starts**:
+The public contract is `README.md`. Read it first; everything below exists to fulfil it.
 
-- **`README.md`** / **`README.ko.md`** — The public contract: MCP configs, CLI commands, library snippets, stats path. Read this before reading code; the README defines the names and shapes that the rest of the codebase exists to fulfil.
-- **`src/index.ts`** — The library barrel. Re-exports `CspIndex`, `Chunk`, `SearchResult`, `ContentType`, and `version`. The shortest path from "what does the package expose?" to the answer.
+**CLI**: `crates/csp/src/bin/csp/main.rs` holds the clap `Command` enum and `dispatch`. Its
+subcommands are `search`, `find-related`, `def`, `neighbors`, `impact`, `index`, `mcp`, `init`,
+`file-types`, `savings` and `clear`. The README documents all eleven (`clear` under its "Clear"
+section).
 
-For **understanding a `search` call end-to-end**:
+**MCP server**: `crates/csp/src/bin/csp/mcp_server.rs` wires the tools onto rmcp over stdio;
+`crates/csp/src/bin/csp/mcp_http.rs` serves the same server over loopback streamable HTTP for
+`csp mcp --http`. The tools are `search`, `find_related`, `def`, `neighbors` and `impact`. Their
+bodies live in the library (`crates/csp/src/mcp.rs` and `crates/csp/src/mcp/`), which has no
+transport code.
 
-- **`src/cli.ts` → `csp search` subcommand** — Shows argument parsing, content-type resolution, path/URL dispatch, and the call into `CspIndex.fromPath(...).search(...)`.
-- **`src/indexing/index.ts` → `CspIndex` *(planned)*** — Orchestrator: holds `model`, `bm25Index`, `semanticIndex`, `chunks`, builds the file/language mapping, and runs `search()` + `findRelated()`. This is the seam between "I have a repo" and "I have ranked results".
-- **`src/search.ts` *(planned)*** — The hybrid scoring pipeline: dense retrieval + BM25 → RRF normalize → alpha-weighted blend → multi-chunk file boost → query boost → path-penalised top-k rerank. Mirrors `src/semble/search.py` in the upstream.
+**Library**: `CspIndex` in `crates/csp/src/indexing/index.rs`. Builders: `from_path`,
+`from_path_incremental`, `from_git`, `load_from_disk`, `merge`. Queries: `search`, `find_related`,
+`definitions`, `neighbors`, `impact`. Persistence: `save`.
 
-For **understanding indexing**:
+**Node SDK**: `crates/csp-node/src/lib.rs`, typed by the committed `crates/csp-node/index.d.ts`.
+`CspIndex.fromPath`, `fromGit` and `loadFromDisk` are async (libuv worker pool); `merge`,
+`search`, `findRelated`, `save`, `stats` and the `sources` getter are sync. The graph queries are
+not exposed yet.
 
-- **`src/indexing/create.ts` *(planned)*** — Walks files, chunks with tree-sitter (or line fallback), embeds, and builds BM25. The `bm25_index, semantic_index, chunks = create_index_from_path(...)` tuple in `src/semble/index/create.py` is the model.
-- **`src/chunking/core.ts` *(planned)*** — The 1500-char tree-sitter chunker with recursion-depth guards and `_MIN_CHUNK_SIZE` floor.
+To follow one query end to end, read `crates/csp/src/bin/csp/search.rs` (index acquisition) →
+`crates/csp/src/indexing/cache_orchestrator.rs` (build or reuse) → `crates/csp/src/search.rs`
+(fusion and rerank) → `crates/csp/src/mcp/shaped_output.rs` (savings and wire text).
 
-For **understanding ranking decisions** (the heart of why csp beats grep):
+## Module Structure
 
-- **`src/ranking/weighting.ts` *(planned)*** — Adaptive `alpha` resolution (`is_symbol_query()` → 0.3 / 0.5).
-- **`src/ranking/boosting.ts` *(planned)*** — Definition boost, identifier-stem boost, embedded-symbol boost, file-coherence boost.
-- **`src/ranking/penalties.ts` *(planned)*** — Path penalties (test files, barrels, compat/legacy, examples, `.d.ts`) + file-saturation decay during top-k selection.
+### `crates/csp/src` (library)
 
-## Module Reference
+| Module | Responsibility | Upstream counterpart |
+| --- | --- | --- |
+| `types.rs` | `Chunk`, `ContentType`, `SearchResult` dicts. `ChunkDict` is the camelCase on-disk and SDK shape; `chunk_from_dict` validates untrusted JSON. | `types.py` |
+| `tokens.rs` | Identifier-aware tokenization: camel/Pascal/snake splitting plus the lowercased compound. | `tokens.py` |
+| `chunking/` | `core.rs`: AST chunker (target 750 chars, `MIN_CHUNK_SIZE` 50, `RECURSION_DEPTH` 500) with line fallback and definition extraction ([ADR-0009](.please/docs/decisions/0009-ast-definition-detection.md)). `source.rs`: public entry point, `CHUNKER_VERSION`. `graph.rs`: call and import facts from the same parse tree. `queries/`: csp tree-sitter query supplements. | `chunking/` |
+| `indexing/` | Everything that builds, persists and reloads an index (see below). | `index/`, `cache.py` |
+| `search.rs` | Hybrid retrieval: candidates from both legs, per-list RRF (`RRF_K` 60), alpha blend, then the rerank stages. | `search.py` |
+| `ranking/` | `weighting.rs` (adaptive alpha), `boosting.rs` (file coherence, definition, stem and embedded-symbol boosts), `penalties.rs` (path penalties, file-saturation top-k), `signals.rs` (read-only trace of which stage moved a score, csp-only). | `ranking/` |
+| `graph/` | csp-only call graph ([ADR-0010](.please/docs/decisions/0010-call-graph-edges-and-signals.md), [ADR-0011](.please/docs/decisions/0011-graph-query-tools.md)): `resolve.rs` (name resolution), `resolve/covering.rs` (covering test), `resolve/query_index.rs`, `imports.rs`, `query.rs` and `query/impact.rs` (the `def` / `neighbors` / `impact` answers). | none |
+| `shape/` | `ShapeOptions` for opt-in output shaping; today only `signals` ([ADR-0012](.please/docs/decisions/0012-search-output-shaping.md)). | none |
+| `mcp.rs`, `mcp/` | Transport-free MCP core: the session `IndexCache` (`mcp/cache.rs`), `repo` resolution and multi-repo merge (`mcp/repo.rs`), per-call content (`mcp/content.rs`), model and grammar revalidation (`mcp/models.rs`, `mcp/grammars.rs`), the tool handlers (`mcp/tools.rs`, `mcp/graph_tools.rs`) and the shared search tail (`mcp/shaped_output.rs`). | `mcp.py` |
+| `stats.rs` | Token-savings telemetry, append-only `~/.csp/savings.jsonl`; best-effort writes. | `stats.py` |
+| `utils.rs` | `format_results` / `result_to_dict` (the snake_case wire format), `max_snippet_lines` capping, `is_git_url`, `resolve_chunk`, `render_graph`. | `utils.py` |
 
-| Module                       | Purpose                                                                            | Key Files                                       | Depends On                                  | Depended By                                |
-| ---------------------------- | ---------------------------------------------------------------------------------- | ----------------------------------------------- | ------------------------------------------- | ------------------------------------------ |
-| `src/index.ts`               | Public library barrel: re-exports the documented API surface.                      | `index.ts`                                      | `types`, `indexing`                         | (consumers via `import '@pleaseai/csp'`)   |
-| `src/cli.ts`                 | `csp` binary entrypoint. Subcommands: `search`, `index`, `find-related`, `mcp`, `init`, `savings`. | `cli.ts`                            | `indexing`, `mcp` *(planned)*, `stats`      | (end users via `bin: csp`)                 |
-| `src/mcp/` *(planned)*       | MCP server exposing `search` and `find_related` tools over stdio.                  | `mcp/server.ts`                                 | `indexing`, `@modelcontextprotocol/sdk`     | `cli.ts` (`csp mcp` subcommand)            |
-| `src/types.ts` *(planned)*   | Public types: `Chunk`, `SearchResult`, `ContentType`, `IndexStats`, `CallType`.    | `types.ts`                                      | —                                           | every other module                         |
-| `src/tokens.ts` *(planned)*  | Identifier-aware tokenizer for BM25: camel/Pascal/snake splitting + original compound. | `tokens.ts`                                 | —                                           | `indexing`, `search`, `ranking/boosting`   |
-| `src/chunking/` *(planned)*  | Tree-sitter AST chunking (1500-char target) with line fallback when no parser.     | `chunking/core.ts`, `chunking/chunk-source.ts`  | `web-tree-sitter`, language wasm modules    | `indexing/create.ts`                       |
-| `src/indexing/` *(planned)*  | `CspIndex` orchestration: file walker, language detection, BM25 build, dense embed, persistence. | `indexing/index.ts`, `indexing/create.ts`, `indexing/files.ts`, `indexing/file-walker.ts`, `indexing/dense.ts`, `indexing/sparse.ts` | `chunking`, `tokens`, `ignore`, embedding backend | `cli.ts`, `mcp/`                  |
-| `src/search.ts` *(planned)*  | Hybrid RRF + alpha-weighted blend of dense and BM25 results.                       | `search.ts`                                     | `types`, `ranking`, `tokens`                | `indexing/index.ts`                        |
-| `src/ranking/` *(planned)*   | Code-aware reranking: weighting, query/file boosting, path penalties.              | `ranking/weighting.ts`, `ranking/boosting.ts`, `ranking/penalties.ts` | `types`, `tokens`     | `search.ts`                                |
-| `src/cache.ts` *(planned)*   | On-disk index cache (hash-keyed by repo state); invalidation on file change.       | `cache.ts`                                      | `indexing` (for serialisation), `node:fs`   | `cli.ts`, `mcp/`                           |
-| `src/stats.ts` *(planned)*   | Token-savings telemetry — append-only `~/.csp/savings.jsonl`; `csp savings` reader. | `stats.ts`                                     | `node:fs`                                   | `indexing/index.ts` (write), `cli.ts` (read) |
-| `src/utils.ts` *(planned)*   | `isGitUrl`, `resolveChunk(file, line)`, `formatResults`.                           | `utils.ts`                                      | `types`                                     | `cli.ts`, `mcp/`                           |
-| `src/agents/` *(planned)*    | Sub-agent prompts shipped to `csp init` (per-harness markdown).                    | `agents/claude.md`, `agents/cursor.md`, …       | —                                           | `cli.ts` (`csp init`)                      |
+`crates/csp/src/indexing/` in more detail:
+
+- `create.rs` builds an index: walk, read and hash, chunk, sparse-encode and graph extraction run on
+  a rayon pool (`create/workers.rs`, `CSP_INDEX_WORKERS`), then results are applied serially in walk
+  order and embedded in one batch (`create/rows.rs`).
+- `file_walker.rs` and `files.rs` decide which files are indexed (`.gitignore`, `.cspignore`,
+  extension and content-type tables, the 1 MB `CSP_MAX_FILE_BYTES` cap); `file_sizes.rs` keeps
+  per-file sizes for telemetry.
+- `dense.rs` loads Model2Vec through `model2vec-rs`, or a deterministic stub embedder when the
+  model cannot load; `dense/backend.rs` is the cosine vector store.
+- `lexical.rs` chooses the sparse leg ([ADR-0006](.please/docs/decisions/0006-shimmer-sparse-retriever.md)):
+  `shimmer.rs` + `sparse_index.rs` for Shimmer, `sparse.rs` for `enrich_for_sparse` and the BM25
+  fallback. `model_cache.rs` caches model loads and retries a failed one after five minutes.
+- `index.rs` is `CspIndex`; `index/` holds its persisted files (`manifest.rs`, `chunks_file.rs`,
+  `graph_file.rs`), the embedder check (`model_kind.rs`) and `merge.rs`.
+- `cache.rs` (cache keys, content hash, `clear`) and `cache_orchestrator.rs` (build or reuse)
+  implement the global cache ([ADR-0002](.please/docs/decisions/0002-index-storage-cache-model.md));
+  `types.rs` and `grammars.rs` drive incremental reindex ([ADR-0005](.please/docs/decisions/0005-per-file-hash-manifest-incremental-reindex.md));
+  `source.rs` normalizes source identity for every key.
+
+### `crates/csp/src/bin/csp` (binary)
+
+- `main.rs`: argument parsing, content resolution, dispatch, exit codes.
+- `search.rs`: `search` / `find-related` bodies; `graph.rs`: `def` / `neighbors` / `impact` bodies.
+- `mcp_server.rs`, `mcp_http.rs`, `mcp_http/token.rs`: MCP transports and the HTTP bearer token
+  (`CSP_MCP_TOKEN`, `CSP_MCP_TOKEN_FILE`).
+- `init.rs`, `init_skill.rs`, `init_pointer.rs` and the templates in `agents/`: `csp init`. The
+  skill template `agents/skill.md` must stay byte-identical to `plugins/csp/skills/csp-search/SKILL.md`.
+- `file_types.rs`, `clear.rs`: the `file-types` and `clear` subcommands.
+
+## Data Flow
+
+### Building an index
+
+1. **Resolve the source.** A local path, or a git URL shallow-cloned (`git clone --depth 1`, optional
+   `--ref`) into a temporary directory by `CspIndex::from_git`.
+2. **Reuse or rebuild.** `cache_orchestrator.rs` keys the global cache at `~/.csp/index/` by
+   normalized source, content selection and ref, and compares a content hash of the file set. A
+   matching cache is loaded; a stale one is rebuilt incrementally from the per-file manifest (only
+   files whose content hash changed are re-chunked, re-embedded and re-encoded); a changed chunker
+   fingerprint, model, retriever or schema forces a full rebuild. Git URL caches are not refreshed
+   until `csp clear index`.
+3. **Chunk.** tree-sitter grammars come from `tree-sitter-language-pack`, downloaded on first use
+   ([ADR-0004](.please/docs/decisions/0004-rust-grammar-coverage-language-pack.md)); the static musl
+   binary links a curated set instead ([ADR-0007](.please/docs/decisions/0007-static-grammars-in-musl-binary.md)).
+   A file whose grammar cannot load is line-chunked and recorded as `missingGrammar`, then
+   re-chunked once the grammar loads.
+4. **Encode.** Dense vectors from Model2Vec (stub on failure). Sparse: chunk text enriched with the
+   file stem three times and the last three directory parts, then encoded with Shimmer (BM25 on
+   failure). The manifest records the model kind and retriever so a fallback-built cache is never
+   served as the real thing, and is rebuilt once the models load.
+5. **Graph facts.** Per file: symbols, call sites with their enclosing symbol, imports and a test
+   flag, stored in `graph.json`. Edges are resolved by name across the index after every build,
+   load and merge, and are never persisted.
+6. **Persist.** `manifest.json`, `chunks.json`, `graph.json`, `vectors.bin`, `args.json` and the
+   sparse file (`sparse_index.bin` or `bm25.json`), under schema `INDEX_SCHEMA_VERSION`.
+
+### Answering a query
+
+`crates/csp/src/search.rs`, in this order:
+
+1. Dense and sparse retrieval, each over-fetching `top_k * 5` candidates.
+2. Each list converted to RRF scores (`k = 60`), then blended with `alpha` from
+   `ranking/weighting.rs`: `0.3` for symbol-like queries, `0.5` otherwise.
+3. Multi-chunk file boost (`FILE_COHERENCE_BOOST_FRAC = 0.3`).
+4. Query-type boost: definition, stem match, embedded symbol (`ranking/boosting.rs`).
+5. Top-k rerank with path penalties (test files `0.3`, re-export files `0.5`, compat/examples
+   directories `0.3`, `.d.ts` `0.7`), applied only when `alpha < 1.0`, and file-saturation decay
+   (`0.3` per extra chunk beyond one per file).
+
+`find_related` embeds the seed chunk and returns its nearest dense neighbors in the same language,
+with no ranking adjustments.
+Each result may then get a `covering_test`: the nearest test reaching it within two hops over edges
+of confidence at least `0.8`. The MCP/CLI tail (`mcp/shaped_output.rs`) records savings and renders
+the wire JSON, applying `max_snippet_lines` (MCP default `10`, CLI default full chunk, `0` for
+location only) and, when asked, each result's `signals` list.
+
+### Graph queries
+
+`def` lists every definition of an exact name. `neighbors` returns the direct callers, callees,
+test callers, imports and importers of one symbol (by name, or by file and line). `impact` walks
+callers breadth-first (default depth 3, range 1–10; default minimum confidence 0.8). Edges are
+matched by name, so they can miss or over-match. The CLI and MCP print the same bytes, and the graph
+tools record no savings.
 
 ## Architecture Invariants
 
-**Hybrid scoring uses RRF, not raw-score blending.** Both the dense and BM25 result lists are converted to `1 / (k + rank)` scores with `k = 60` *before* the alpha blend. This is what makes `alpha` independent of raw-score magnitudes across queries. Do NOT replace this with a min-max normalization or a raw-score weighted sum — the alpha defaults (0.3 / 0.5) are tuned against RRF.
+**Upstream semble is the parity oracle.** Ports are checked against the Python source, not the
+README or memory (ADR-0003). Every deliberate divergence (Shimmer with a BM25 fallback, the content
+hash cache, AST definition detection, the call graph, output shaping, and more) is recorded in
+`.please/docs/references/semble.md` §6 and, when it is a decision, in an ADR. A change that adds a
+divergence updates that file.
 
-**Public field names are camelCase, not snake_case.** The upstream Python uses `chunk.file_path`, `start_line`, `end_line`. The TypeScript port exposes `chunk.filePath`, `startLine`, `endLine`. The READMEs document these explicitly. Do NOT introduce snake_case at the public boundary "for parity"; only port-internal helpers may match upstream names verbatim.
+**No graph signal feeds ranking.** The call graph only produces `covering_test` and the graph
+queries. A caller boost and seed expansion were built, measured and removed (ADR-0010), so the
+ranking is exactly what it was before the graph existed. Do not read graph data in `search.rs` or
+`ranking/` without a new ADR and a benchmark run.
 
-**Adaptive alpha is the default; explicit alpha is opt-in.** `resolveAlpha(query, alpha)` returns the user-supplied alpha when provided, else `0.3` for symbol-like queries and `0.5` for NL queries. Do NOT remove the auto-detection — the upstream benchmarks assume it.
+**Opt-in output leaves the default bytes unchanged.** With `signals` off, output is byte-identical
+to a build without the feature, and a traced run takes the same code path and scores as an untraced
+one (`ranking/signals.rs`). Span merge and the snippet budget failed their gate and were removed
+(ADR-0012). `covering_test` is the one additive key that appears by default; it is omitted when no
+test reaches a result and never moves a result.
 
-**Path penalties only apply when BM25 is contributing.** In `rerankTopK`, the `penalisePaths` argument must be `alpha < 1.0`. Pure-semantic queries (`alpha = 1.0`) skip path penalties because they cannot signal file-type intent. This mirrors the upstream behavior.
+**RRF fusion, not raw-score blending.** Both legs become `1 / (k + rank)` before the alpha blend, so
+the alpha defaults stay valid across queries. Path penalties apply only when the sparse leg
+contributes. Score maps use `IndexMap` so ties break in upstream's insertion order.
 
-**File-saturation decay caps results per file at 1 before damping.** `_FILE_SATURATION_THRESHOLD = 1`, `_FILE_SATURATION_DECAY = 0.3` (0.5 before upstream #341). The second chunk from the same file is multiplied by 0.3, the third by 0.09, and so on. Do NOT raise the threshold to "show more from the best file" — file coherence is already boosted earlier in the pipeline.
+**Two serializations, never mixed.** CLI and MCP output is the snake_case wire dict from
+`utils::format_results` (`file_path`, `start_line`, `end_line`), mirroring upstream. On-disk
+`chunks.json` and the Node SDK use the camelCase `ChunkDict` (`filePath`, `startLine`, `endLine`).
 
-**MCP tool descriptions tell the agent *when* to call, not *how* the algorithm works.** Reference: `src/semble/mcp.py`. Long descriptions waste agent context.
+**Network only while acquiring an index.** Three things can reach the network: the Hugging Face Hub
+download of the dense and Shimmer models (on first load, then cached; loading also happens in
+`load_from_disk`), `git clone` for git URL sources, and tree-sitter grammar downloads during
+chunking. A model or grammar failure degrades rather than aborts (stub embedder, BM25, line
+chunking), except that an explicit `--index` built with Shimmer fails without its model; a failed
+clone is an error. Querying a loaded `CspIndex` does no network I/O.
 
-**Algorithmic ports must read the original Python source, not memory.** Use `ask src github:MinishLab/semble@main` and read the relevant `src/semble/*.py` before writing TypeScript. When porting a non-trivial function, leave a `// Port of src/semble/<path>::<name>` comment so reviewers can diff against the source of truth.
+**One global cache, guarded.** Auto-cached indexes live under `~/.csp/index/` (0700 directories),
+never in the repository (ADR-0002). The cache key JSON and the content-hash byte stream are frozen:
+changing either strands or rebuilds every existing cache. `csp clear index` removes only that
+directory; explicit `csp index -o` directories are never touched.
 
-**Native tree-sitter is allowed via `@kreuzberg/tree-sitter-language-pack`.** This NAPI package ships pre-compiled binaries for macOS / Linux / Windows and gives parity with upstream semble's `tree-sitter-language-pack` Python bindings (305 languages out of the box, no WASM loader overhead). The decision is captured in [ADR 0001](.please/docs/decisions/0001-native-tree-sitter.md). Other native add-ons remain discouraged — anything beyond tree-sitter needs its own ADR justifying the loss of portability under Bun and across container images that lack a C toolchain.
+**Bump the version when persisted data changes.** Change the persisted layout → bump
+`INDEX_SCHEMA_VERSION` in `indexing/index.rs` and add a line to its history comment; a mismatched
+cache is rebuilt, never migrated. Change what the chunker emits → bump `CHUNKER_VERSION` in
+`chunking/source.rs`, which changes the chunker fingerprint and forces a full rebuild.
 
-**Bilingual README must stay in sync.** Any public-API change (CLI flag, library symbol, MCP tool, config option, stats path) updates **both** `README.md` and `README.ko.md` in the same commit. The CLAUDE.md captures this as load-bearing.
+**Builds are deterministic.** Parallel indexing applies per-file results serially in walk order, so
+the index is identical for any `CSP_INDEX_WORKERS`; covering-test ties break on a fixed key order.
 
-**No `Common Development Tasks`, `Tips`, `Support` filler in docs.** Per `.please/docs/knowledge/product-guidelines.md`: anything non-obvious goes into `.please/docs/knowledge/gotchas.md`, not into README chatter.
+**The library stays transport-free.** clap, tokio and rmcp sit behind the `cli` feature; the SDK
+builds without them. CLI and MCP share their handlers (`mcp/shaped_output.rs`, the graph functions)
+so the two surfaces cannot drift.
+
+**Two npm channels stay separate.** `npm/` launches the standalone binary; the in-process addon is
+`crates/csp-node` as `@pleaseai/csp-sdk` (ADR-0008). Do not turn the launcher into a napi package.
+
+**Public names are load-bearing.** CLI subcommands and flags, MCP tool names and parameters,
+`CspIndex` and its methods, and `~/.csp/` paths appear in both READMEs. A rename updates
+`README.md`, `README.ko.md` and the matching `docs/` page together.
 
 ## Cross-Cutting Concerns
 
-**Error handling**:
+**Errors**: library functions return `Result<_, String>` with user-facing messages. The CLI prints
+errors to stderr and exits 1 (argument-parsing errors exit 2); MCP tools return the message as tool
+text. Untrusted on-disk data (manifest, chunks, graph) is validated on load, and a cached index that
+fails validation is rebuilt.
 
-- **User-input errors** (path missing, invalid content type, malformed query) surface as concrete messages — e.g. `Path does not exist: ./foo` — at the interface layer (CLI / MCP). The interface layer translates exceptions into exit codes (CLI) or JSON-RPC error responses (MCP).
-- **Library callers** see typed exceptions: `Error` subclasses with descriptive names (`PathNotFoundError`, `GitCloneError`, `InvalidIndexError`). The Python upstream uses `FileNotFoundError`, `NotADirectoryError`, `RuntimeError`; the TS port may collapse these into a smaller set of `csp`-specific errors but the messages stay informative.
-- **Domain layer never swallows errors**: ranking and search must propagate, not "return empty results" silently. Empty inputs (`!chunks.length || !query.trim()`) return `[]` explicitly at the top of `CspIndex.search()`.
+**Configuration**: no config file. Behavior comes from flags, MCP arguments and a few environment
+variables, each read where it is used: `CSP_MAX_FILE_BYTES`, `CSP_INDEX_WORKERS`,
+`CSP_SPARSE_MODEL_NAME`, `CSP_MCP_TOKEN`, `CSP_MCP_TOKEN_FILE`.
 
-**Logging**:
+**Telemetry**: one JSONL record per `search` / `find_related` call to `~/.csp/savings.jsonl`;
+write failures never reach the caller.
 
-- The library logs **nothing by default** — `console.log` and `process.stderr.write` are reserved for the interface layer.
-- The CLI prints human-friendly output to stdout and progress/diagnostics to stderr. Stdout stays machine-parseable when piped; reserve TTY formatting for `process.stdout.isTTY`.
-- The MCP server uses **stderr only** for diagnostics (per MCP spec — stdout is the JSON-RPC channel).
-- No structured logger / `pino` / `winston` dependency. If a project debug mode is needed later, a tiny `debug`-style namespace via `node:util.debuglog('csp:*')` is the path; it stays optional and zero-cost when disabled.
-
-**Testing**:
-
-- **Runner**: `bun:test` exclusively. No Jest, no Vitest. `bun test path/to/file.test.ts` runs a single file; `bun test --watch` for TDD loops.
-- **Layout**: co-located `*.test.ts` next to sources (`src/tokens.test.ts` next to `src/tokens.ts`). End-to-end / integration tests under `tests/` with fixture repos in `tests/fixtures/`.
-- **Domain tests are pure**: build a `Chunk[]` array in-memory, run the pipeline, assert on the ordered output. No filesystem, no model loading.
-- **Indexing tests** use small fixture repos (`tests/fixtures/sample-ts-project/`). One repo per content-type matrix entry (code / docs / config).
-- **MCP integration tests** spawn the server via `Bun.spawn`, write JSON-RPC frames to stdin, assert responses on stdout.
-- **Coverage target**: >80% for new code per `.please/docs/knowledge/workflow.md`. `bun test --coverage`.
-
-**Configuration**:
-
-- **No runtime config file.** Behavior is controlled by CLI flags, MCP server args (`--content code docs`), and library options. This matches semble and keeps `csp` deployable without filesystem state beyond `~/.csp/savings.jsonl`.
-- **Environment variables**: `SEMBLE_CLONE_TIMEOUT` (60s default for `git clone`) ports to `CSP_CLONE_TIMEOUT`. Add new env vars sparingly and document them next to where they are read, not in a central config module.
-- **Model cache** lives where the embedding backend places it (HuggingFace cache for `@huggingface/transformers`). This is intentional — sharing cache across tools (`csp`, other transformers-based projects) is a feature, not leakage.
-- **Stats file** (`~/.csp/savings.jsonl`) is append-only, JSON-Lines, one record per search/find_related call. The reader (`csp savings`) tolerates missing or partial files.
-
-## Quality Notes
-
-**Well-tested (will be)**:
-
-- `src/tokens.ts` and `src/ranking/*` are pure functions with small, deterministic outputs — the easiest places to land high coverage and the highest-leverage places to *have* high coverage because they drive ranking decisions.
-- `src/types.ts` is type-only; covered transitively by every test that touches `Chunk` / `SearchResult`.
-
-**Fragile (handle with care)**:
-
-- **`src/chunking/core.ts`**: tree-sitter integration straddles WASM lifecycle, language-pack download, and AST recursion. Mirror the upstream's `_RECURSION_DEPTH = 500` and `_MIN_CHUNK_SIZE = 50` guards exactly; deviations have cascade effects on ranking input.
-- **`src/indexing/file-walker.ts`**: gitignore semantics (`pathspec.GitIgnoreSpec.from_lines(..., backend="simple")` upstream) have edge cases around negation patterns and directory vs file matching. Port the `_is_ignored` "negation + extension suffix → bypass extension filter" rule verbatim and unit-test it against the same fixtures the upstream uses.
-- **`src/search.ts` candidate over-fetch**: `topK * 5` is load-bearing for rerank-after-blend to have room to move. Changing this multiplier without re-running benchmarks risks recall regressions that won't show up in unit tests.
-
-**Technical debt** (current):
-
-- The current `src/index.ts` and `src/cli.ts` are placeholders that satisfy the `tsdown` build but do not implement anything. They will be replaced as modules land.
-- No CI yet — `.github/workflows/` needs to land before the first port PR.
-- No CHANGELOG — the README references "0.x: public API may change between minor versions; each minor release notes breaking changes in CHANGELOG" but the file does not exist yet.
-- The bilingual README sync is a manual discipline; a lint or test that diffs section anchors between `README.md` and `README.ko.md` would close the gap.
+**Testing**: `cargo test --workspace`, with unit tests in sibling `*_tests.rs` files or `tests/`
+submodules. Retrieval quality is gated by `csp-bench`; network-dependent grammar tests are
+`#[ignore]` and run with `-- --ignored`. The quality gate is `cargo fmt --all && cargo clippy
+--all-targets --all-features -- -D warnings && cargo test --workspace`.
 
 ---
 
-_Last updated: 2026-05-28 — initial ARCHITECTURE.md alongside scaffolding._
+_Last updated: 2026-12-16. Rewritten for the Rust workspace (#273)._
 
-_Related project context:_
-
-- `README.md` / `README.ko.md` — Public contract (MCP / CLI / library)
-- `CLAUDE.md` — Project context for AI agents working on this repo
-- `.please/docs/knowledge/product.md` — Vision, target users, goals
-- `.please/docs/knowledge/tech-stack.md` — Technology choices with rationale
-- `.please/docs/knowledge/workflow.md` — TDD, quality gates, dev commands
-- `.please/docs/decisions/` — ADRs (none yet; document divergence-from-semble decisions here as they arise)
+_Related: `CLAUDE.md` (agent context), `.please/docs/references/semble.md` (module-by-module
+upstream mapping), `.please/docs/knowledge/tech-stack.md`, `.please/docs/decisions/` (ADRs)._
