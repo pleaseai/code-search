@@ -58,46 +58,46 @@ Step 2 adds ADR-0013, which amends ADR-0010 §2 (name-only resolution) and §3 (
 
 ### Step 1: all call lines (PR 1)
 
-- [ ] T001 [TDD] Accumulate every call line on a resolved edge (file: crates/csp/src/graph/resolve.rs)
+- [ ] T001 [TDD] Accumulate every call line on a resolved edge (file: crates/csp/src/graph/resolve.rs) [FR-1, AC-001]
   Validation: calls on lines 5, 9 and 12 to one callee yield one edge with lines [5, 9, 12] and line 5, including a lower-confidence call's line.
   Method: `cargo test -p code-search-please graph::resolve`
-- [ ] T002 Show `call_lines` in `neighbors` and `impact` through CLI and MCP (file: crates/csp/src/graph/query.rs) (depends on T001)
+- [ ] T002 Show `call_lines` in `neighbors` and `impact` through CLI and MCP (file: crates/csp/src/graph/query.rs) (depends on T001) [FR-2, AC-001, AC-002, AC-011]
   Validation: AC-001, AC-002 and AC-011 hold in CLI and MCP JSON. `call_line` equals `call_lines[0]`. The README (EN and KO), `mcp-server.mdx` and `how-it-works.mdx` samples show the field.
   Method: `cargo test --workspace`
-- [ ] T003 Expose `callLines` in the Node SDK (file: crates/csp-node/src/graph.rs) (depends on T002)
+- [ ] T003 Expose `callLines` in the Node SDK (file: crates/csp-node/src/graph.rs) (depends on T002) [FR-2]
   Validation: SDK `neighbors` and `impact` return the same lines as the CLI. `index.d.ts`, the SDK README and `library.mdx` document the field.
   Method: `cargo test -p csp-node`, then `bun run build:debug` and `node --test "__test__/*.test.mjs"` in crates/csp-node
-- [ ] T004 Measure step 1 against a fresh 0.1.17 baseline (file: benchmarks/src/run.rs)
+- [ ] T004 Measure step 1 against a fresh 0.1.17 baseline (file: benchmarks/src/run.rs) [FR-8, NFR-2, AC-008, AC-010]
   Validation: the runs on `main` and after step 1 give identical NDCG@10, recall@10 and per-query files. The PR body carries the per-language ambiguous table (AC-008, AC-010).
   Method: `cargo run --release -p csp-bench -- run --per-query <run>.queries.json --output <run>.json` once with `<run>` as `<base>` and once as `<step>`, then `compare <base>.json <step>.json --fail-on-regression --base-queries <base>.queries.json --candidate-queries <step>.queries.json`, which must report every query as same (no up, no down)
 
 ### Step 2: qualifiers (PR 2)
 
-- [ ] T005 Add qualifier, owner and alias facts at schema 8, with ADR-0013 (file: crates/csp/src/graph/mod.rs)
+- [ ] T005 Add qualifier, owner and alias facts at schema 8, with ADR-0013 (file: crates/csp/src/graph/mod.rs) [NFR-1, AC-009]
   Validation: an index saved at schema 7 is rebuilt, not read (AC-009). ADR-0013 records the amendment.
   Method: `cargo test -p code-search-please cache_orchestrator`
-- [ ] T006 Capture qualifiers and owners for Java, C# and C++ (file: crates/csp/src/chunking/queries/csp-graph-java.scm) (depends on T005)
+- [ ] T006 Capture qualifiers and owners for Java, C# and C++ (file: crates/csp/src/chunking/queries/csp-graph-java.scm) (depends on T005) [FR-3, FR-7, AC-012]
   Validation: snippets give the right qualifier for `Foo.bar()`, `obj.bar()`, `ns::Foo::bar()` and `this.bar()` and owner `A` for a C++ `A::f`; `a().b()`, `super.f()` and `List<A>.of()` give none; each name node still yields one call.
   Method: `cargo test -p code-search-please chunking::graph`, plus the `--ignored` supplements table test
-- [ ] T007 Capture qualifiers, owners and aliases for TypeScript, Python and Rust, plus cheap qualifiers elsewhere (file: crates/csp/src/chunking/queries/csp-graph-rust.scm) (depends on T005)
+- [ ] T007 Capture qualifiers, owners and aliases for TypeScript, Python and Rust, plus cheap qualifiers elsewhere (file: crates/csp/src/chunking/queries/csp-graph-rust.scm) (depends on T005) [FR-3, FR-7, AC-012]
   Validation: snippets give qualifiers for `y.f()`, `self.f()`, `Foo::bar()` (newly captured) and `A::new()`, owner `Foo` for an `impl Foo` method, and aliases for `import x as y` and `use a::b as c`; non-path receivers give none; the table test names the languages left without qualifiers.
   Method: `cargo test -p code-search-please chunking::graph`, plus the `--ignored` table test
-- [ ] T008 [TDD] Narrow candidates by qualifier, falling back to the bare name (file: crates/csp/src/graph/resolve/narrow.rs) (depends on T005)
+- [ ] T008 [TDD] Narrow candidates by qualifier, falling back to the bare name (file: crates/csp/src/graph/resolve/narrow.rs) (depends on T005) [FR-4, FR-6, AC-003, AC-004, AC-007, AC-013, AC-012]
   Validation: AC-003, AC-004, AC-007, AC-013 and AC-012's qualified case hold in all six languages' fact shapes; a type defined in two files still splits; lookups stay in the caller's partition; a C++ namespace qualifier never drops an existing link.
   Method: `cargo test -p code-search-please graph::resolve`
-- [ ] T009 Measure step 2 and record the follow-up languages (file: docs/src/content/docs/how-it-works.mdx) (depends on T006, T007, T008)
+- [ ] T009 Measure step 2 and record the follow-up languages (file: docs/src/content/docs/how-it-works.mdx) (depends on T006, T007, T008) [FR-8, NFR-2, AC-008, AC-010]
   Validation: no language's ambiguous share is above its baseline, and NDCG@10, recall@10 and the per-query files equal the step 1 run (AC-008, AC-010). The docs describe qualifier narrowing.
   Method: `cargo run --release -p csp-bench -- run --per-query <run>.queries.json --output <run>.json` once with `<run>` as `<base>` and once as `<step>`, then `compare <base>.json <step>.json --fail-on-regression --base-queries <base>.queries.json --candidate-queries <step>.queries.json`, which must report every query as same (no up, no down)
 
 ### Step 3: receiver types (PR 3)
 
-- [ ] T010 Extract same-file bindings for locals, parameters, fields and constructor assignments at schema 9 (file: crates/csp/src/chunking/graph.rs)
+- [ ] T010 Extract same-file bindings for locals, parameters, fields and constructor assignments at schema 9 (file: crates/csp/src/chunking/graph.rs) [FR-5, NFR-1, AC-009]
   Validation: snippets in the six languages give bindings for a constructor-assigned local, a typed parameter and a field. An index saved at schema 8 is rebuilt.
   Method: `cargo test -p code-search-please chunking::graph`, plus `cache_orchestrator`
-- [ ] T011 [TDD] Narrow method calls by receiver type, including `self` and `this` (file: crates/csp/src/graph/resolve/narrow.rs) (depends on T010)
+- [ ] T011 [TDD] Narrow method calls by receiver type, including `self` and `this` (file: crates/csp/src/graph/resolve/narrow.rs) (depends on T010) [FR-5, FR-6, AC-005, AC-006, AC-014, AC-013, AC-012]
   Validation: AC-005, AC-006, AC-014, AC-013 and AC-012's `self`/`this` case hold in all six languages; a binding wins over a same-named type; `cls` and a closure inside a method find the enclosing class.
   Method: `cargo test -p code-search-please graph::resolve`
-- [ ] T012 Measure step 3 and update the docs and ADR-0013 (file: docs/src/content/docs/how-it-works.mdx) (depends on T011)
+- [ ] T012 Measure step 3 and update the docs and ADR-0013 (file: docs/src/content/docs/how-it-works.mdx) (depends on T011) [FR-8, NFR-2, AC-008, AC-010]
   Validation: no language's ambiguous share is above its baseline, and NDCG@10, recall@10 and the per-query files equal the step 2 run (AC-008, AC-010). The docs and the ADR describe receiver narrowing, and the docs list the languages left without receiver support as follow-ups (FR-7).
   Method: `cargo run --release -p csp-bench -- run --per-query <run>.queries.json --output <run>.json` once with `<run>` as `<base>` and once as `<step>`, then `compare <base>.json <step>.json --fail-on-regression --base-queries <base>.queries.json --candidate-queries <step>.queries.json`, which must report every query as same (no up, no down)
 
