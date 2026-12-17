@@ -64,12 +64,23 @@ impl<'a> FileScope<'a> {
     }
 }
 
-/// `spec` without its last item segment (`.m.Foo` → `.m`, `self::a::Item` →
-/// `self::a`), or `None` for a file path or a single segment.
+/// `spec` without its last item segment (`.m.Foo` → `.m`, `..Foo` → `..`,
+/// `self::a::Item` → `self::a`), or `None` for a file path or a single segment.
 fn item_module(spec: &str) -> Option<&str> {
     let (module, item) = match spec.rsplit_once("::") {
         Some(split) => split,
-        None if !spec.contains('/') => spec.rsplit_once('.')?,
+        None if !spec.contains('/') => {
+            let dot = spec.rfind('.')?;
+            // A Python relative import keeps all its leading dots: `.Foo` is
+            // the package `.`, not an empty module.
+            let module = &spec[..dot];
+            let module = if module.chars().all(|c| c == '.') {
+                &spec[..=dot]
+            } else {
+                module
+            };
+            (module, &spec[dot + 1..])
+        }
         None => return None,
     };
     let is_item = item
@@ -140,4 +151,22 @@ fn keep(candidates: &[SymbolId], in_file: impl Fn(u32) -> bool) -> Vec<SymbolId>
         .copied()
         .filter(|c| in_file(c.file))
         .collect()
+}
+
+#[cfg(test)]
+#[test]
+fn item_module_keeps_the_whole_relative_prefix() {
+    for (spec, want) in [
+        (".helpers.Foo", Some(".helpers")),
+        (".Foo", Some(".")),
+        ("..Foo", Some("..")),
+        ("..pkg.Foo", Some("..pkg")),
+        ("m.a", Some("m")),
+        ("self::a::Item", Some("self::a")),
+        ("Foo", None),
+        ("./util.vue", None),
+        (".", None),
+    ] {
+        assert_eq!(item_module(spec), want, "{spec}");
+    }
 }

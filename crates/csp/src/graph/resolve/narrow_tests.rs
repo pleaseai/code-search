@@ -213,6 +213,24 @@ fn a_relative_alias_of_an_item_links_to_its_module() {
 }
 
 #[test]
+fn a_package_relative_alias_links_to_the_package() {
+    // `from . import Foo as F; F.run()`: `.Foo` falls back to the package `.`.
+    let mut main = caller_file(vec![qcall("run", 5, Some(0), "F", false)]);
+    main.imports = vec![".".into(), ".other".into()];
+    main.aliases.insert("F".into(), ".Foo".into());
+    let (graphs, chunks) = graph_of(vec![
+        ("pkg/__init__.py", file_with(sym("run", 1, 5))),
+        ("pkg/other.py", file_with(sym("run", 1, 5))),
+        ("pkg/main.py", main),
+    ]);
+    let graph = resolve(&graphs, &chunks, false);
+    assert_eq!(
+        targets(&graph, "pkg/main.py"),
+        vec![("pkg/__init__.py".into(), "run".into(), 1.0)]
+    );
+}
+
+#[test]
 fn an_imported_file_stem_narrows_like_a_module() {
     let mut main = caller_file(vec![qcall("f", 5, Some(0), "helpers", false)]);
     main.imports = vec!["helpers".into()];
