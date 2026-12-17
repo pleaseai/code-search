@@ -52,7 +52,7 @@ static TEST_FILE_RE: LazyLock<Regex> = LazyLock::new(|| {
         r"|[^/]*_test\.dart|test_[^/]*\.dart",
         r"|[^/]*_spec\.lua|[^/]*_test\.lua|test_[^/]*\.lua",
         r"|test_helper[^/]*\.\w+",
-        r"|tests\.rs|[^/]*_tests?\.rs",
+        r"|tests?\.rs|[^/]*_tests?\.rs",
         r")$",
     ))
 });
@@ -313,7 +313,9 @@ mod tests {
     fn rust_in_module_test_files_are_test_paths() {
         for path in [
             "src/search/tests.rs",
+            "src/search/test.rs",
             "tests.rs",
+            "test.rs",
             "src/search/signals_tests.rs",
             "src/foo_test.rs",
             "src\\mcp\\repo_tests.rs",
@@ -323,6 +325,7 @@ mod tests {
         for path in [
             "src/tests_util.rs",
             "src/attest.rs",
+            "src/latest.rs",
             "src/contests.rs",
             "src/tests.rsx",
         ] {

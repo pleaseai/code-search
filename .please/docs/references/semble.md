@@ -404,7 +404,7 @@ Ported faithfully (`LazyLock<Regex>` for the static patterns, `RefCell<HashMap>`
 
 `rerank_top_k(scores, chunks, top_k, penalise_paths)` ported and wired into `search.rs`:
 - Path penalties (multiplicative): test files/dirs `STRONG_PENALTY = 0.3` (csp also matches Rust
-  `tests.rs` / `*_tests.rs` / `*_test.rs`, §6.1 item 17); compat/legacy +
+  `test.rs` / `tests.rs` / `*_test.rs` / `*_tests.rs`, §6.1 item 17); compat/legacy +
   examples/docs `0.3`; re-export barrels (`__init__.py`, `package-info.java`)
   `MODERATE_PENALTY = 0.5`; `.d.ts` `MILD_PENALTY = 0.7`.
 - File-saturation decay: beyond `FILE_SATURATION_THRESHOLD = 1` per file, ×`FILE_SATURATION_DECAY
@@ -684,13 +684,16 @@ Clean two-layer split:
     split and failed at full code (+21.8 tokens/query), and the budget lost first-hit
     containment at every pre-registered value. Both were removed. See ADR-0012 and
     `benchmarks/results/shaping.json`.
-17. **Rust in-module test files** (#278) — upstream `_TEST_FILE_RE` has no Rust pattern, so only
-    files under a `tests/` directory count as Rust tests there. csp's `TEST_FILE_RE` also matches
-    `tests.rs`, `*_tests.rs` and `*_test.rs`, so they take the strong test-path penalty and, through
-    the shared `is_test_path` rule, become test files in the call graph (`covering_test`). Since
-    the graph stores the flag per file, `CHUNKER_VERSION` went 2 → 3 so cached indexes rebuild.
-    csp-bench: unchanged (results and per-query files byte-identical; overall NDCG@10 0.8572,
-    recall@10 0.9657), although tokio and axum hold 7 newly matched files. `*_test.rs` also
+17. **Rust in-module test files** (#278) — upstream `_TEST_FILE_RE` has no Rust pattern, so a
+    Rust file counts as a test there only when it lies under a test directory (`_TEST_DIR_RE`:
+    `test/`, `tests/`, `__tests__/`, `spec/` or `testing/`). csp's `TEST_FILE_RE` also matches
+    `test.rs`, `tests.rs`, `*_test.rs` and `*_tests.rs`, so they take the strong test-path penalty.
+    Through the shared `is_test_path` rule, the call graph also marks them as test files when it
+    extracts their graph facts (AST-chunked files only), so calls from them become test edges; a
+    result still gets a `covering_test` only when such a test reaches it within two hops over
+    edges ≥ 0.8. Since the graph stores the flag per file, `CHUNKER_VERSION` went 2 → 3 so cached
+    indexes rebuild. csp-bench: unchanged (results and per-query files byte-identical; overall
+    NDCG@10 0.8572, recall@10 0.9657), although tokio and axum hold 7 newly matched files. `*_test.rs` also
     matches non-test sources with that suffix, such as axum's `axum-macros/src/axum_test.rs`
     (the `#[axum_test]` macro).
 
