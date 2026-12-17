@@ -38,7 +38,7 @@ Considered and not built:
 **Step 1.** `Edge` gains `lines` (sorted, deduplicated): every line of every call that produced the edge, at any confidence. `line` stays the first. `CallEntry.call_lines` is always serialized (AC-002). CLI and MCP get it through `render_graph`; the SDK and `index.d.ts` add it by hand. Rejected: max-confidence lines only. That can drop `call_line` from its own list.
 
 **Step 2, schema 8.**
-- `CallSite.qualifier` is the raw receiver or scope text, set only for a plain dotted or `::` path (capped at 128 chars).
+- `CallSite.qualifier` is the raw receiver or scope text, set only for a plain dotted or `::` path. It is capped at 128 chars by dropping whole leading segments, so the last segment Q is never cut; a single segment longer than the cap gives no qualifier.
 - `GraphSymbol.owner` is the owning type where `parent` cannot give it: the Rust `impl` target and the C++ out-of-line scope.
 - `FileGraph.aliases` maps alias to specifier.
 - `extract_graph` keeps one call per name node, and the bundled tags patterns match first. So when a later match on an already-seen name node carries `@qualifier`, the qualifier is set on the existing site rather than dropped.
@@ -59,7 +59,7 @@ Step 2 adds ADR-0013, which amends ADR-0010 §2 (name-only resolution) and §3 (
 ### Step 1: all call lines (PR 1)
 
 - [x] T001 [TDD] Accumulate every call line on a resolved edge (file: crates/csp/src/graph/resolve.rs) [FR-1, AC-001]
-  Validation: calls on lines 5, 9 and 12 to one callee yield one edge with lines [5, 9, 12] and line 5, including a lower-confidence call's line.
+  Validation: calls on lines 5, 9 and 12 to one callee yield one edge with lines [5, 9, 12] and line 5. (A lower-confidence call cannot reach the same edge; see the Decision Log.)
   Method: `cargo test -p code-search-please graph::resolve`
 - [x] T002 Show `call_lines` in `neighbors` and `impact` through CLI and MCP (file: crates/csp/src/graph/query.rs) (depends on T001) [FR-2, AC-001, AC-002, AC-011]
   Validation: AC-001, AC-002 and AC-011 hold in CLI and MCP JSON. `call_line` equals `call_lines[0]`. The README (EN and KO), `mcp-server.mdx` and `how-it-works.mdx` samples show the field.
@@ -76,11 +76,11 @@ Step 2 adds ADR-0013, which amends ADR-0010 §2 (name-only resolution) and §3 (
 - [ ] T005 Add qualifier, owner and alias facts at schema 8, with ADR-0013 (file: crates/csp/src/graph/mod.rs) [NFR-1, AC-009]
   Validation: an index saved at schema 7 is rebuilt, not read (AC-009). ADR-0013 records the amendment.
   Method: `cargo test -p code-search-please cache_orchestrator`
-- [ ] T006 Capture qualifiers and owners for Java, C# and C++ (file: crates/csp/src/chunking/queries/csp-graph-java.scm) (depends on T005) [FR-3, FR-7, AC-012]
+- [ ] T006 Capture qualifiers and owners for Java, C# and C++ in `csp-graph-java.scm`, `csp-graph-csharp.scm` and `csp-graph-cpp.scm` (file: crates/csp/src/chunking/queries/csp-graph-java.scm) (depends on T005) [FR-3, FR-7, AC-012]
   Validation: snippets give the right qualifier for `Foo.bar()`, `obj.bar()`, `ns::Foo::bar()` and `this.bar()` and owner `A` for a C++ `A::f`; `a().b()`, `super.f()` and `List<A>.of()` give none; each name node still yields one call.
   Method: `cargo test -p code-search-please chunking::graph`, plus the `--ignored` supplements table test
-- [ ] T007 Capture qualifiers, owners and aliases for TypeScript, Python and Rust, plus cheap qualifiers elsewhere (file: crates/csp/src/chunking/queries/csp-graph-rust.scm) (depends on T005) [FR-3, FR-7, AC-012]
-  Validation: snippets give qualifiers for `y.f()`, `self.f()`, `Foo::bar()` (newly captured) and `A::new()`, owner `Foo` for an `impl Foo` method, and aliases for `import x as y` and `use a::b as c`; non-path receivers give none; the table test names the languages left without qualifiers.
+- [ ] T007 Capture qualifiers, owners and aliases for TypeScript, Python and Rust in `csp-graph-typescript.scm`, `csp-graph-python.scm` and `csp-graph-rust.scm`, plus cheap qualifiers in the other `csp-graph-*.scm` supplements (file: crates/csp/src/chunking/queries/csp-graph-rust.scm) (depends on T005) [FR-3, FR-7, AC-012]
+  Validation: snippets give qualifiers for `y.f()`, `self.f()`, `Foo::bar()` (newly captured) and `A::new()`, owner `Foo` for an `impl Foo` method, and aliases for `import x as y` and `use a::b as c` (the Rust `use_as_clause` pattern, which today captures only `path` as `@import`, also captures its `alias` identifier); non-path receivers give none; the table test names the languages left without qualifiers.
   Method: `cargo test -p code-search-please chunking::graph`, plus the `--ignored` table test
 - [ ] T008 [TDD] Narrow candidates by qualifier, falling back to the bare name (file: crates/csp/src/graph/resolve/narrow.rs) (depends on T005) [FR-4, FR-6, AC-003, AC-004, AC-007, AC-013, AC-012]
   Validation: AC-003, AC-004, AC-007, AC-013 and AC-012's qualified case hold in all six languages' fact shapes; a type defined in two files still splits; lookups stay in the caller's partition; a C++ namespace qualifier never drops an existing link.

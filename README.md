@@ -398,7 +398,7 @@ By default the MCP server indexes only code files. To also index documentation, 
 
 #### Graph tools
 
-`def`, `neighbors` and `impact` read the call graph that `csp` builds while it indexes code. They take `repo` and `content` like `search`, and they reuse the same index cache, so no rebuild is needed. With several repos, the output carries a `repos` map from each prefix to its source, as `search` does.
+`def`, `neighbors` and `impact` read the call graph that `csp` builds while it indexes code. They take `repo` and `content` like `search`, and they reuse the same index cache, so no rebuild is needed. With several repos, the output carries a `repos` map from each prefix to its source, as `search` does. Only files whose language has a call-graph query have graph facts; files chunked by lines and other languages have none, so an empty result there does not mean the code has no calls.
 
 - **Target.** `neighbors` and `impact` take either `name`, or `file_path` and `line`, never both. A name matches exactly and is case-sensitive. A line selects the innermost symbol whose definition spans it, so a line inside a method targets the method, not its class. Passing neither form, or a mix, returns `Pass either name, or file_path and line.`
 - **Several definitions.** A name with more than one definition returns one group per definition, each with its own results.

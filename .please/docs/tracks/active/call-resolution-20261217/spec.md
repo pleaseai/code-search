@@ -12,13 +12,14 @@ call is matched to definitions by its bare name only. Three gaps follow:
   segment, so a call to one `bar` links to every `bar` in the index.
 - **Method calls ignore the receiver.** A call such as `this.save()` cannot be tied to the type it
   belongs to, so in large Java, C# and C++ code most links are ambiguous. On the 0.1.17 benchmark
-  corpus the ambiguous share of links runs from 51.4% (JavaScript) to 96.9% (Java).
+  corpus the ambiguous share of links runs from 51.4% (JavaScript) to 99.6% (SourcePawn), and is 96.9% for Java.
 - **Repeated calls lose their lines.** When one function calls another several times, the link keeps
   only the first call's line, so `neighbors` cannot show the other call sites.
 
 An ambiguous link is split evenly across its candidates and gets a low confidence, so `neighbors` and
 `impact` return many low-confidence callers on large codebases, and the covering test is found only
-for unique or locally resolved names.
+for unique or locally resolved names (a test reaches a result only through edges of confidence 0.8 or
+more, and `covering_test` is left out when none does).
 
 This track narrows each call to the right definition in three steps, shipped and measured one at a
 time in this order:
@@ -55,7 +56,8 @@ itself, this is a csp-only extension with no counterpart in upstream semble.
   qualifier (FR-4) or receiver type narrows to one candidate is linked with full confidence (1.0);
   one narrowed to several candidates is split across them as today.
 - [ ] FR-6: fall back to today's bare-name matching whenever a qualifier or receiver type does not
-  identify any candidate, so no call loses a link it has today.
+  identify any candidate, so no call loses a link it has today. A call form first captured by this
+  track (such as Rust `Foo::bar()`) had no link before, so when no rule narrows it, it still gets none.
 - [ ] FR-7: cover Java, C#, C++, TypeScript, Python and Rust for FR-3 to FR-5, add qualifier support
   for other languages whose call syntax already exposes the qualifier, and list each language left
   without qualifier or receiver support as a follow-up (user decision).
