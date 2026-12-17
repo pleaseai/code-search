@@ -64,6 +64,8 @@ pub struct CallEntry {
     pub start_line: u32,
     pub end_line: u32,
     pub call_line: u32,
+    /// Every line on which the caller makes the call, ascending; the first is `callLine`.
+    pub call_lines: Vec<u32>,
     pub confidence: f64,
 }
 
@@ -126,6 +128,8 @@ pub struct ImpactEntry {
     pub start_line: u32,
     pub end_line: u32,
     pub call_line: u32,
+    /// Every line on which the caller makes the call, ascending; the first is `callLine`.
+    pub call_lines: Vec<u32>,
     pub confidence: f64,
     pub distance: u32,
     /// The caller lives in a test file.
@@ -304,6 +308,7 @@ fn to_js_call_entry(entry: CoreCallEntry) -> CallEntry {
         start_line: entry.start_line,
         end_line: entry.end_line,
         call_line: entry.call_line,
+        call_lines: entry.call_lines,
         confidence: entry.confidence,
     }
 }
@@ -368,6 +373,7 @@ fn to_js_impact_entry(entry: CoreImpactEntry) -> ImpactEntry {
         start_line: caller.start_line,
         end_line: caller.end_line,
         call_line: caller.call_line,
+        call_lines: caller.call_lines,
         confidence: caller.confidence,
         distance: entry.distance,
         test: entry.test,

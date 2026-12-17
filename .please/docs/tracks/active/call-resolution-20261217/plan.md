@@ -61,7 +61,7 @@ Step 2 adds ADR-0013, which amends ADR-0010 §2 (name-only resolution) and §3 (
 - [x] T001 [TDD] Accumulate every call line on a resolved edge (file: crates/csp/src/graph/resolve.rs) [FR-1, AC-001]
   Validation: calls on lines 5, 9 and 12 to one callee yield one edge with lines [5, 9, 12] and line 5, including a lower-confidence call's line.
   Method: `cargo test -p code-search-please graph::resolve`
-- [ ] T002 Show `call_lines` in `neighbors` and `impact` through CLI and MCP (file: crates/csp/src/graph/query.rs) (depends on T001) [FR-2, AC-001, AC-002, AC-011]
+- [x] T002 Show `call_lines` in `neighbors` and `impact` through CLI and MCP (file: crates/csp/src/graph/query.rs) (depends on T001) [FR-2, AC-001, AC-002, AC-011]
   Validation: AC-001, AC-002 and AC-011 hold in CLI and MCP JSON. `call_line` equals `call_lines[0]`. The README (EN and KO), `mcp-server.mdx` and `how-it-works.mdx` samples show the field.
   Method: `cargo test --workspace`
 - [ ] T003 Expose `callLines` in the Node SDK (file: crates/csp-node/src/graph.rs) (depends on T002) [FR-2]
@@ -132,6 +132,8 @@ Step 2 adds ADR-0013, which amends ADR-0010 §2 (name-only resolution) and §3 (
   Evidence: `cargo test -p code-search-please graph::resolve` → 21 passed incl. every_call_line_is_kept_on_one_edge (lines [5, 9, 12], line 5); `cargo test --workspace` all green; clippy -D warnings clean
 - [x] (2026-12-17 16:00 KST) T002 Show `call_lines` in `neighbors` and `impact` through CLI and MCP
   Evidence: `cargo test --workspace` → 593 lib + 104 CLI + integration tests passed; new tests assert call_lines [5, 9, 12] in neighbors and [5, 12] in impact, JSON `call_lines` in MCP; docs `bun run typecheck && build && check` ok
+- [x] (2026-12-17 17:00 KST) T003 Expose `callLines` in the Node SDK
+  Evidence: `cargo test -p csp-node` → 11 passed; `bun run build:debug` + `node --test "__test__/*.test.mjs"` → 14 pass, 0 fail (incl. callLines [5, 7, 8] in neighbors and impact); `cargo test --workspace` green
 
 ## Decision Log
 

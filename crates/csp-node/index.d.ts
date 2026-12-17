@@ -101,6 +101,8 @@ export interface CallEntry {
   startLine: number
   endLine: number
   callLine: number
+  /** Every line on which the caller makes the call, ascending; the first is `callLine`. */
+  callLines: number[]
   confidence: number
 }
 /** Result of `definitions`. */
@@ -153,6 +155,8 @@ export interface ImpactEntry {
   startLine: number
   endLine: number
   callLine: number
+  /** Every line on which the caller makes the call, ascending; the first is `callLine`. */
+  callLines: number[]
   confidence: number
   distance: number
   /** The caller lives in a test file. */

@@ -81,6 +81,7 @@ test('neighbors by name lists direct callers and tests with their call lines', (
     startLine: 5,
     endLine: 8,
     callLine: 7,
+    callLines: [7],
     confidence: 1,
   }])
   assert.deepEqual(group.tests.map(t => [t.name, t.filePath, t.callLine, t.confidence]), [
@@ -121,6 +122,7 @@ test('impact walks transitive callers with distance and via', () => {
     group.callers.map(c => [c.name, c.distance, c.test, c.callLine]),
     [['loadConfig', 1, false, 7], ['testParse', 1, true, 4], ['main', 2, false, 4]],
   )
+  assert.deepEqual(group.callers.map(c => c.callLines), [[7], [4], [4]])
   assert.deepEqual(group.callers[0].via, via)
   assert.deepEqual(group.callers[2].via, { name: 'loadConfig', filePath: 'src/config.ts', line: 5 })
   assert.equal(group.callers[2].filePath, 'src/main.ts')
@@ -170,4 +172,33 @@ test('a target must be a name, or a file path with a line', () => {
   assert.throws(() => index.impact({}), { message })
   assert.throws(() => index.neighbors({ name: 'parseConfig', filePath: 'src/config.ts' }), { message })
   assert.throws(() => index.neighbors({ filePath: 'src/config.ts' }), { message })
+})
+
+test('a caller that calls the target on several lines lists them all once', async () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'csp-sdk-lines-')))
+  try {
+    writeFileSync(join(dir, 'a.ts'), [
+      'export function target() {',
+      '  return 1',
+      '}',
+      'export function caller() {',
+      '  target()',
+      '  const x = 1',
+      '  target()',
+      '  return target()',
+      '}',
+      '',
+    ].join('\n'))
+    const multi = await CspIndex.fromPath(dir, { content: [ContentType.Code] })
+    const [group] = multi.neighbors({ name: 'target' }).groups
+    assert.equal(group.callers.length, 1)
+    assert.equal(group.callers[0].callLine, 5)
+    assert.deepEqual(group.callers[0].callLines, [5, 7, 8])
+    const [impact] = multi.impact({ name: 'target' }).groups
+    assert.equal(impact.callers[0].callLine, 5)
+    assert.deepEqual(impact.callers[0].callLines, [5, 7, 8])
+  }
+  finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
