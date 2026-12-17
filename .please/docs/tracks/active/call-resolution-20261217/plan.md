@@ -73,7 +73,7 @@ Step 2 adds ADR-0013, which amends ADR-0010 §2 (name-only resolution) and §3 (
 
 ### Step 2: qualifiers (PR 2)
 
-- [ ] T005 Add qualifier, owner and alias facts at schema 8, with ADR-0013 (file: crates/csp/src/graph/mod.rs) [NFR-1, AC-009]
+- [x] T005 Add qualifier, owner and alias facts at schema 8, with ADR-0013 (file: crates/csp/src/graph/mod.rs) [NFR-1, AC-009]
   Validation: an index saved at schema 7 is rebuilt, not read (AC-009). ADR-0013 records the amendment.
   Method: `cargo test -p code-search-please cache_orchestrator`
 - [ ] T006 Capture qualifiers and owners for Java, C# and C++ in `csp-graph-java.scm`, `csp-graph-csharp.scm` and `csp-graph-cpp.scm` (file: crates/csp/src/chunking/queries/csp-graph-java.scm) (depends on T005) [FR-3, FR-7, AC-012]
