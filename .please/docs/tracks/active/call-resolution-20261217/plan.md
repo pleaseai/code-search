@@ -128,6 +128,9 @@ Step 2 adds ADR-0013, which amends ADR-0010 §2 (name-only resolution) and §3 (
 
 ## Progress
 
+- [x] (2026-12-17 12:00 KST) T001 Accumulate every call line on a resolved edge
+  Evidence: `cargo test -p code-search-please graph::resolve` → 21 passed incl. every_call_line_is_kept_on_one_edge (lines [5, 9, 12], line 5); `cargo test --workspace` all green; clippy -D warnings clean
+
 ## Decision Log
 
 - 2026-12-17: Step 3 also uses typed parameters and fields (user decision; spec FR-5, AC-014).

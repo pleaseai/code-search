@@ -74,6 +74,7 @@ enum Key {
 struct Arrival {
     confidence: f64,
     call_line: u32,
+    call_lines: Vec<u32>,
     via: SymbolId,
 }
 
@@ -143,6 +144,7 @@ fn walk(
                         Arrival {
                             confidence: edge.confidence,
                             call_line: edge.line,
+                            call_lines: edge.lines.clone(),
                             via,
                         },
                     );
@@ -183,6 +185,7 @@ fn group(
             caller_file: file,
             caller: symbol.map(|s| s.symbol),
             line: arrival.call_line,
+            lines: arrival.call_lines,
             callee: arrival.via,
             kind: crate::graph::EdgeKind::Calls,
             confidence: arrival.confidence,
