@@ -24,6 +24,9 @@ stored facts drop it.
      target or a C++ out-of-line scope.
    - `FileGraph.aliases`: import alias name to import specifier, in a deterministic map.
    - Empty fields are not serialized, so a file without them writes the same `graph.json` bytes.
+   - `CallSite.qualifier` and its `qualified_only` provenance flag are stored under the keys
+     `q` and `qo`, because they repeat on every qualified call. With full key names `graph.json`
+     grew 12.9% on the benchmark corpus, over the track's 10% budget.
    - `INDEX_SCHEMA_VERSION` goes 7 → 8, so every older cache rebuilds.
 2. **Narrow by the qualifier's last segment Q.** Candidates are filtered in this order:
    1. If Q is a type, namespace or module the partition defines, keep the candidates it owns.

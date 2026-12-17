@@ -86,14 +86,15 @@ pub struct CallSite {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub caller: Option<u32>,
     /// The raw receiver or scope text, set only for a plain dotted or `::`
-    /// path. Capped by [`cap_qualifier`].
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// path. Capped by [`cap_qualifier`]. Stored as `q`, like `qo` below, to
+    /// keep `graph.json` small, since the key repeats on every qualified call.
+    #[serde(rename = "q", default, skip_serializing_if = "Option::is_none")]
     pub qualifier: Option<String>,
     /// The call form was first captured by a qualifier pattern: no pattern
     /// without `@qualifier` (bundled tags or an earlier csp supplement) matched
     /// its name node. Qualifier narrowing leaves such a call with no edge when
     /// no rule narrows it.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(rename = "qo", default, skip_serializing_if = "std::ops::Not::not")]
     pub qualified_only: bool,
 }
 
@@ -166,5 +167,19 @@ mod qualifier_tests {
             serde_json::to_string(&site).unwrap(),
             r#"{"name":"f","line":1}"#
         );
+    }
+
+    #[test]
+    fn qualifier_fields_use_short_keys_and_round_trip() {
+        let site = CallSite {
+            name: "f".into(),
+            line: 1,
+            caller: None,
+            qualifier: Some("Foo".into()),
+            qualified_only: true,
+        };
+        let json = serde_json::to_string(&site).unwrap();
+        assert_eq!(json, r#"{"name":"f","line":1,"q":"Foo","qo":true}"#);
+        assert_eq!(serde_json::from_str::<CallSite>(&json).unwrap(), site);
     }
 }
