@@ -174,3 +174,61 @@ fn bindings_for_constructor_locals_parameters_and_fields() {
         );
     }
 }
+
+#[test]
+#[ignore = "downloads tree-sitter grammars from GitHub releases"]
+fn self_this_and_bound_receivers_resolve_to_their_type_end_to_end() {
+    // AC-012: `A` (its `save` on line 2) and `B` both define `save`; `A`'s
+    // `run` calls it on `self`/`this` and on a local of type `A`.
+    let cases: [(&str, &str); 6] = [
+        (
+            "java",
+            "class A {\n  void save() {}\n  void run() { this.save(); A x = new A(); x.save(); }\n}\nclass B { void save() {} }\n",
+        ),
+        (
+            "csharp",
+            "class A {\n  void Save() {}\n  void Run() { this.Save(); var x = new A(); x.Save(); }\n}\nclass B { void Save() {} }\n",
+        ),
+        (
+            "cpp",
+            "class A {\n  void save() {}\n  void run() { this->save(); A x; x.save(); }\n};\nclass B { void save() {} };\n",
+        ),
+        (
+            "typescript",
+            "class A {\n  save() {}\n  run() { this.save(); const x = new A(); x.save(); }\n}\nclass B { save() {} }\n",
+        ),
+        (
+            "python",
+            "class A:\n    def save(self): pass\n    def run(self):\n        self.save(); x = A(); x.save()\nclass B:\n    def save(self): pass\n",
+        ),
+        (
+            "rust",
+            "struct A;\nimpl A { fn save(&self) {} fn run(&self) { self.save(); let x = A::new(); x.save(); } }\nimpl B { fn save(&self) {} }\n",
+        ),
+    ];
+    for (language, src) in cases {
+        let ast = crate::chunking::core::try_chunk_with_definitions(src, language, 750)
+            .unwrap_or_else(|e| panic!("{language}: {e:?}"));
+        let file = ast.graph.unwrap_or_else(|| panic!("{language}: no graph"));
+        let graphs = crate::graph::FileGraphs::from([("a".to_string(), file)]);
+        let graph = crate::graph::resolve(&graphs, &[], false);
+        let saves: Vec<(u32, f64)> = graph
+            .edges()
+            .iter()
+            .filter_map(|e| {
+                let callee = graph.symbol(e.callee)?;
+                callee
+                    .name
+                    .eq_ignore_ascii_case("save")
+                    .then_some((callee.line, e.confidence))
+            })
+            .collect();
+        assert!(!saves.is_empty(), "{language}: no edge to save");
+        assert!(
+            saves
+                .iter()
+                .all(|&(line, confidence)| line == 2 && confidence == 1.0),
+            "{language}: {saves:?}"
+        );
+    }
+}

@@ -10,6 +10,13 @@
 //! When neither rule keeps a candidate the caller falls back to the bare-name
 //! list, except for a call form first captured with a qualifier
 //! (`CallSite::qualified_only`), which then gets no edge.
+//!
+//! Before those rules, a receiver with a type known in the caller's file
+//! (#275 step 3) supplies Q for rule 1 alone: `self`, `this`, `Self` and `cls`
+//! name the caller's owner, `self.x` / `this.x` a field binding of it, and a
+//! bare `x` the nearest binding in the caller's scope chain, then the owner's
+//! fields, then the file. When that type owns no candidate the rules above
+//! run on the qualifier as written.
 
 use std::collections::{HashMap, HashSet};
 
@@ -17,7 +24,8 @@ use super::{FileGraph, SymbolId};
 use crate::graph::imports::{module_key, resolve_imports, ModuleIndex};
 use crate::graph::CallSite;
 
-/// Qualifiers that name the receiver, not a type; step 3 resolves them.
+/// Qualifiers that name the receiver, not a type; the receiver rule resolves
+/// all but `super`.
 const SELF_LIKE: [&str; 5] = ["self", "this", "Self", "cls", "super"];
 
 /// The last segment of a qualifier path.
@@ -31,6 +39,8 @@ fn last_segment(qualifier: &str) -> &str {
 
 /// What narrowing reads about the caller's file.
 pub(super) struct FileScope<'a> {
+    /// The caller's file.
+    pub(super) graph: &'a FileGraph,
     pub(super) imported: &'a HashSet<u32>,
     /// Alias name → the files its specifier resolves to.
     pub(super) aliased: HashMap<&'a str, HashSet<u32>>,
@@ -60,7 +70,11 @@ impl<'a> FileScope<'a> {
                 (alias.as_str(), files)
             })
             .collect();
-        Self { imported, aliased }
+        Self {
+            graph,
+            imported,
+            aliased,
+        }
     }
 }
 
@@ -108,6 +122,88 @@ fn owner_of(symbols: &[crate::graph::GraphSymbol], symbol: u32) -> Option<&str> 
     None
 }
 
+/// The type `symbol` is a member of, for a `self`-like receiver: up its parent
+/// chain, the first `owner`, or the first symbol that is not a function or
+/// method (so a nested function or closure finds its enclosing class).
+fn receiver_owner(symbols: &[crate::graph::GraphSymbol], symbol: u32) -> Option<&str> {
+    let mut at = symbol;
+    loop {
+        let s = symbols.get(at as usize)?;
+        if let Some(owner) = &s.owner {
+            return Some(owner);
+        }
+        if !matches!(s.kind.as_str(), "function" | "method") {
+            return Some(&s.name);
+        }
+        at = s.parent?;
+    }
+}
+
+/// The types bound to `name` in scope `at`, or `None` when it binds none.
+fn bound_in<'a>(graph: &'a FileGraph, name: &str, at: Option<u32>) -> Option<Vec<&'a str>> {
+    let mut types: Vec<&str> = Vec::new();
+    for b in graph
+        .bindings
+        .iter()
+        .filter(|b| b.name == name && b.scope == at)
+    {
+        if !types.contains(&b.ty.as_str()) {
+            types.push(&b.ty);
+        }
+    }
+    (!types.is_empty()).then_some(types)
+}
+
+/// The types of the field `name` of the type named `owner` in `graph`.
+fn field_types<'a>(graph: &'a FileGraph, owner: &str, name: &str) -> Option<Vec<&'a str>> {
+    graph.symbols.iter().enumerate().find_map(|(i, s)| {
+        let is_type = s.name == owner && !matches!(s.kind.as_str(), "function" | "method");
+        is_type
+            .then(|| bound_in(graph, name, u32::try_from(i).ok()))
+            .flatten()
+    })
+}
+
+/// The receiver types of `call` known in its file (`graph`), or `None`.
+fn receiver_types<'a>(call: &CallSite, graph: &'a FileGraph) -> Option<Vec<&'a str>> {
+    let mut segments = call
+        .qualifier
+        .as_deref()?
+        .split("::")
+        .flat_map(|part| part.split('.'));
+    let owner = || receiver_owner(&graph.symbols, call.caller?);
+    match (segments.next()?, segments.next(), segments.next()) {
+        (s, None, _) if s != "super" && SELF_LIKE.contains(&s) => Some(vec![owner()?]),
+        (x, None, _) => {
+            let mut at = call.caller;
+            while let Some(symbol) = at {
+                if let Some(types) = bound_in(graph, x, Some(symbol)) {
+                    return Some(types);
+                }
+                at = graph.symbols.get(symbol as usize)?.parent;
+            }
+            owner()
+                .and_then(|o| field_types(graph, o, x))
+                .or_else(|| bound_in(graph, x, None))
+        }
+        (s, Some(x), None) if s != "super" && s != "Self" && SELF_LIKE.contains(&s) => {
+            field_types(graph, owner()?, x)
+        }
+        _ => None,
+    }
+}
+
+/// The candidates owned by a type, namespace or module named in `owners`.
+fn owned_by(candidates: &[SymbolId], facts: &[&FileGraph], owners: &[&str]) -> Vec<SymbolId> {
+    candidates
+        .iter()
+        .copied()
+        .filter(|c| {
+            owner_of(&facts[c.file as usize].symbols, c.symbol).is_some_and(|o| owners.contains(&o))
+        })
+        .collect()
+}
+
 /// The candidates `call` narrows to, or `None` when no rule applies or none
 /// keeps a candidate. `files` and `facts` are indexed by file id.
 pub(super) fn narrow(
@@ -117,15 +213,17 @@ pub(super) fn narrow(
     facts: &[&FileGraph],
     candidates: &[SymbolId],
 ) -> Option<Vec<SymbolId>> {
+    if let Some(types) = receiver_types(call, scope.graph) {
+        let owned = owned_by(candidates, facts, &types);
+        if !owned.is_empty() {
+            return Some(owned);
+        }
+    }
     let q = last_segment(call.qualifier.as_deref()?);
     if q.is_empty() || SELF_LIKE.contains(&q) {
         return None;
     }
-    let owned: Vec<SymbolId> = candidates
-        .iter()
-        .copied()
-        .filter(|c| owner_of(&facts[c.file as usize].symbols, c.symbol) == Some(q))
-        .collect();
+    let owned = owned_by(candidates, facts, &[q]);
     if !owned.is_empty() {
         return Some(owned);
     }
