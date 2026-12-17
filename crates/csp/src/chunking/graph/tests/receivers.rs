@@ -1,0 +1,176 @@
+//! Receiver binding extraction tests (#275 step 3).
+
+use super::*;
+use crate::graph::Binding;
+
+/// `(name, type, scope symbol name)` of each binding, for readable asserts.
+fn named(symbols: &[GraphSymbol], bindings: &[Binding]) -> Vec<(String, String, Option<String>)> {
+    bindings
+        .iter()
+        .map(|b| {
+            let scope = b.scope.map(|s| symbols[s as usize].name.clone());
+            (b.name.clone(), b.ty.clone(), scope)
+        })
+        .collect()
+}
+
+fn has(
+    language: &str,
+    got: &[(String, String, Option<String>)],
+    name: &str,
+    ty: &str,
+    scope: Option<&str>,
+) {
+    assert!(
+        got.iter()
+            .any(|(n, t, s)| n == name && t == ty && s.as_deref() == scope),
+        "{language}: ({name}, {ty}, {scope:?}) not in {got:?}"
+    );
+}
+
+#[test]
+fn offline_python_bindings_for_locals_parameters_and_fields() {
+    let src = "\
+import models
+
+class Service:
+    repo: Repo
+
+    def __init__(self, store: Store):
+        self.cache = models.Cache()
+        self.log: Logger = make()
+        store.open()
+
+    def run(self, opt: Optional[Repo] = None):
+        x = Repo(1)
+        y = helper()
+        unused = Repo(2)
+        x.save()
+        opt.save()
+        self.cache.get()
+        self.log.info()
+        self.repo.save()
+        y.go()
+";
+    let f = graph_facts(src);
+    let got = named(&f.symbols, &f.bindings);
+    has("python", &got, "x", "Repo", Some("run"));
+    has("python", &got, "store", "Store", Some("__init__"));
+    has("python", &got, "opt", "Optional", Some("run"));
+    // `self.x = A()` and `self.x: A` are fields of the class.
+    has("python", &got, "cache", "Cache", Some("Service"));
+    has("python", &got, "log", "Logger", Some("Service"));
+    has("python", &got, "repo", "Repo", Some("Service"));
+    // A plain callee is recorded as it is written; resolution decides.
+    has("python", &got, "y", "helper", Some("run"));
+    // A name no call uses as its receiver is not kept.
+    assert!(got.iter().all(|(n, _, _)| n != "unused"), "{got:?}");
+    assert_eq!(got.len(), 7, "{got:?}");
+}
+
+#[test]
+fn offline_python_self_field_outside_a_class_is_dropped() {
+    let f = graph_facts("def f(self):\n    self.x = A()\n    self.x.g()\n");
+    assert!(f.bindings.is_empty(), "{:?}", f.bindings);
+}
+
+#[test]
+#[ignore = "downloads tree-sitter grammars from GitHub releases"]
+fn bindings_for_constructor_locals_parameters_and_fields() {
+    type Wanted<'a> = &'a [(&'a str, &'a str, Option<&'a str>)];
+    let cases: [(&str, &str, Wanted); 5] = [
+        (
+            "java",
+            "class S {\n  private Repo repo;\n  void f(Store store) {\n    var x = new Repo();\n    Cache<K> c = get();\n    x.save(); store.open(); repo.save(); this.repo.save(); c.get();\n  }\n}\n",
+            &[
+                ("x", "Repo", Some("f")),
+                ("store", "Store", Some("f")),
+                ("repo", "Repo", Some("S")),
+                ("c", "Cache", Some("f")),
+            ],
+        ),
+        (
+            "csharp",
+            "class S {\n  private Repo repo;\n  Log Logger { get; set; }\n  void F(Store store) {\n    var x = new Repo();\n    Cache c = Get();\n    x.Save(); store.Open(); repo.Save(); this.Logger.Info(); c.Get();\n  }\n}\n",
+            &[
+                ("x", "Repo", Some("F")),
+                ("store", "Store", Some("F")),
+                ("repo", "Repo", Some("S")),
+                ("Logger", "Log", Some("S")),
+                ("c", "Cache", Some("F")),
+            ],
+        ),
+        (
+            "cpp",
+            "class S {\n  Repo* repo;\n  void f(const Store& store, Pool* pool) {\n    Repo a;\n    Repo b(1);\n    Repo* c = new Repo();\n    auto d = Repo(2);\n    auto e = new Repo();\n    a.save(); b.save(); c->save(); d.save(); e->save(); store.open(); pool->get(); repo->save();\n  }\n};\n",
+            // A C++ function symbol spans only its declarator, so the body's
+            // locals and the parameters belong to the class, as the body's
+            // calls do.
+            &[
+                ("a", "Repo", Some("S")),
+                ("b", "Repo", Some("S")),
+                ("c", "Repo", Some("S")),
+                ("d", "Repo", Some("S")),
+                ("e", "Repo", Some("S")),
+                ("store", "Store", Some("S")),
+                ("pool", "Pool", Some("S")),
+                ("repo", "Repo", Some("S")),
+            ],
+        ),
+        (
+            "typescript",
+            "class S {\n  repo: Repo;\n  cache = new Cache();\n  constructor(private store: Store) {}\n  run(opt: Repo, n?: Num) {\n    const x = new Repo();\n    let y: Promise<Repo> = get();\n    x.save(); opt.save(); n.go(); this.repo.save(); this.cache.get(); this.store.open(); y.then();\n  }\n}\n",
+            &[
+                ("x", "Repo", Some("run")),
+                ("opt", "Repo", Some("run")),
+                ("n", "Num", Some("run")),
+                ("repo", "Repo", Some("S")),
+                ("cache", "Cache", Some("S")),
+                ("store", "Store", Some("S")),
+                ("y", "Promise", Some("run")),
+            ],
+        ),
+        (
+            "rust",
+            "struct S { repo: Repo }\nimpl S {\n  fn f(&self, store: &mut Store, r: &'a a::Repo<T>) {\n    let x = Repo::new();\n    let y: Cache = make();\n    let z = Repo { id: 1 };\n    x.save(); store.open(); r.save(); y.get(); z.save(); self.repo.save();\n  }\n}\n",
+            &[
+                ("x", "Repo", Some("f")),
+                ("store", "Store", Some("f")),
+                ("r", "Repo", Some("f")),
+                ("y", "Cache", Some("f")),
+                ("z", "Repo", Some("f")),
+                ("repo", "Repo", Some("S")),
+            ],
+        ),
+    ];
+    for (language, src, wanted) in cases {
+        let ast = crate::chunking::core::try_chunk_with_definitions(src, language, 750)
+            .unwrap_or_else(|e| panic!("{language}: {e:?}"));
+        let graph = ast.graph.unwrap_or_else(|| panic!("{language}: no graph"));
+        let got = named(&graph.symbols, &graph.bindings);
+        for (name, ty, scope) in wanted {
+            has(language, &got, name, ty, *scope);
+        }
+        // A local's scope lies on the caller chain of the call it is the
+        // receiver of, so the resolver's scope walk reaches it.
+        for b in graph.bindings.iter().filter(|b| b.scope.is_some()) {
+            let receiver = graph
+                .calls
+                .iter()
+                .find(|c| c.qualifier.as_deref() == Some(b.name.as_str()));
+            if let Some(call) = receiver {
+                let mut chain = call.caller;
+                while chain.is_some() && chain != b.scope {
+                    chain = graph.symbols[chain.unwrap() as usize].parent;
+                }
+                assert_eq!(chain, b.scope, "{language}: {b:?} vs {call:?}");
+            }
+        }
+        // `var`, `auto` and the like never become a type.
+        assert!(
+            got.iter()
+                .all(|(_, t, _)| !["var", "auto", "let"].contains(&t.as_str())),
+            "{language}: {got:?}"
+        );
+    }
+}

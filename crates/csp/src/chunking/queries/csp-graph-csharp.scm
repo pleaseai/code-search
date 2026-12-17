@@ -20,3 +20,11 @@
 (invocation_expression function: (member_access_expression expression: _ @qualifier name: (generic_name (identifier) @name))) @reference.call
 (invocation_expression function: (conditional_access_expression condition: _ @qualifier (member_binding_expression name: (identifier) @name))) @reference.call
 (invocation_expression function: (conditional_access_expression condition: _ @qualifier (member_binding_expression name: (generic_name (identifier) @name)))) @reference.call
+
+; Receiver bindings, for receiver narrowing: typed locals and `var x = new A()`,
+; parameters, fields and properties. `var` itself is not a type and is dropped.
+(local_declaration_statement (variable_declaration type: (_) @binding.type (variable_declarator name: (identifier) @binding.name)))
+(local_declaration_statement (variable_declaration type: (implicit_type) (variable_declarator name: (identifier) @binding.name (object_creation_expression type: (_) @binding.type))))
+(parameter type: (_) @binding.type name: (identifier) @binding.name)
+(field_declaration (variable_declaration type: (_) @binding.type (variable_declarator name: (identifier) @binding.field)))
+(property_declaration type: (_) @binding.type name: (identifier) @binding.field)

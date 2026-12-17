@@ -51,6 +51,27 @@ pub struct FileGraph {
     /// deterministic order.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub aliases: BTreeMap<String, String>,
+    /// Receivers with a type known in the file (declared locals, parameters
+    /// and fields, constructor assignments), kept only for names some call in
+    /// the file uses as its receiver. Stored as `b` to keep `graph.json` small.
+    #[serde(rename = "b", default, skip_serializing_if = "Vec::is_empty")]
+    pub bindings: Vec<Binding>,
+}
+
+/// A name bound to a type in one scope: `A x`, `x: A`, `x = new A()`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Binding {
+    #[serde(rename = "n")]
+    pub name: String,
+    /// The type's plain name: the outermost type's last path segment, without
+    /// generic arguments, references, pointers or a nullable `?`.
+    #[serde(rename = "t")]
+    pub ty: String,
+    /// Index in [`FileGraph::symbols`] of the symbol the binding belongs to:
+    /// the enclosing function or method for a local or parameter, the
+    /// enclosing type for a field; `None` at file level.
+    #[serde(rename = "s", default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<u32>,
 }
 
 /// A symbol a file defines. Lines are 1-indexed and count `\n` only, like
@@ -190,5 +211,30 @@ mod qualifier_tests {
         let json = serde_json::to_string(&site).unwrap();
         assert_eq!(json, r#"{"name":"f","line":1,"q":"Foo","qo":true}"#);
         assert_eq!(serde_json::from_str::<CallSite>(&json).unwrap(), site);
+    }
+
+    #[test]
+    fn bindings_use_short_keys_and_round_trip() {
+        let graph = FileGraph {
+            bindings: vec![
+                Binding {
+                    name: "repo".into(),
+                    ty: "A".into(),
+                    scope: Some(2),
+                },
+                Binding {
+                    name: "x".into(),
+                    ty: "B".into(),
+                    scope: None,
+                },
+            ],
+            ..FileGraph::default()
+        };
+        let json = serde_json::to_string(&graph).unwrap();
+        assert_eq!(
+            json,
+            r#"{"b":[{"n":"repo","t":"A","s":2},{"n":"x","t":"B"}]}"#
+        );
+        assert_eq!(serde_json::from_str::<FileGraph>(&json).unwrap(), graph);
     }
 }

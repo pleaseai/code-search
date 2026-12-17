@@ -671,6 +671,7 @@ fn chunk_tree(
                 calls: facts.calls,
                 imports: facts.imports,
                 aliases: facts.aliases,
+                bindings: facts.bindings,
             };
             (Some(definitions), Some(graph))
         }

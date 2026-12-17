@@ -91,7 +91,7 @@ Step 2 adds ADR-0013, which amends ADR-0010 §2 (name-only resolution) and §3 (
 
 ### Step 3: receiver types (PR 3)
 
-- [ ] T010 Extract same-file bindings for locals, parameters, fields and constructor assignments at schema 9 (file: crates/csp/src/chunking/graph.rs) [FR-5, NFR-1, AC-009]
+- [x] T010 Extract same-file bindings for locals, parameters, fields and constructor assignments at schema 9 (file: crates/csp/src/chunking/graph.rs) [FR-5, NFR-1, AC-009]
   Validation: snippets in the six languages give bindings for a constructor-assigned local, a typed parameter and a field. An index saved at schema 8 is rebuilt.
   Method: `cargo test -p code-search-please chunking::graph`, plus `cache_orchestrator`
 - [ ] T011 [TDD] Narrow method calls by receiver type, including `self` and `this` (file: crates/csp/src/graph/resolve/narrow.rs) (depends on T010) [FR-5, FR-6, AC-005, AC-006, AC-014, AC-013, AC-012]
@@ -146,6 +146,8 @@ Step 2 adds ADR-0013, which amends ADR-0010 §2 (name-only resolution) and §3 (
   Evidence: RED `cargo test -p code-search-please graph::resolve` → 10 failed, 28 passed (new narrow_tests, no narrowing yet); GREEN → 38 passed, 0 failed; `cargo test --workspace` green (618 lib, 104 CLI); clippy -D warnings clean
 - [x] (2026-12-17 17:23 KST) T009 Measure step 2 and record the follow-up languages
   Evidence: `csp-bench run --per-query` on the step 2 head vs the step 1 run → `compare --fail-on-regression` reports 1251 same, 0 up, 0 down; per-query file byte-identical; NDCG@10 0.8572, recall@10 0.9657. Ambiguous share rises nowhere (javascript 51.4→46.4%, rust 93.9→91.2%, csharp 92.0→91.1%, java 96.9→96.6%, cpp 95.3→94.6%, python 69.3→69.0%, ruby 80.0→79.6%, swift 94.8→94.3%, typescript 92.2→91.6%; c, go, elixir, kotlin, lua, scala, sourcepawn unchanged). Unresolved calls fall in java, csharp, python, ruby and typescript. Split by call form (scratch per-call count, reverted; re-run after the review fixes): the forms 0.1.17 already captured are never more often unresolved than at step 1 in any language (cpp 21,504 → 21,504, rust 8,679 → 8,669), and the totals rise in cpp and rust only by the newly captured forms (cpp 2,068 new calls, 1,949 unresolved; rust 7,642 new calls, 5,726 unresolved), which got no edge at 0.1.17 either. The re-run's per-query file is byte-identical to steps 1 and 2. graph.json 27.95 → 30.37 MiB (+8.7%) after 70576a2; index time 21.4 s → 23.8 s (1.11×). how-it-works.mdx describes qualifier narrowing and lists the follow-ups; docs typecheck, build and check pass.
+- [x] (2026-12-17 19:38 KST) T010 Extract same-file bindings for locals, parameters, fields and constructor assignments at schema 9
+  Evidence: `cargo test -p code-search-please --lib chunking::graph` → 13 passed, 4 ignored, incl. offline Python bindings (locals, typed and `Optional[..]` parameters, class-body, `self.x = A()` and `self.x: A` fields) and binding_types_keep_the_outer_plain_name; `-- --ignored` → 4 passed incl. bindings_for_constructor_locals_parameters_and_fields for Java, C#, C++, TypeScript and Rust (real grammars); `cargo test -p code-search-please cache_orchestrator` → 24 passed incl. load_or_build_rebuilds_a_schema_8_cache; `cargo test --workspace` green (630 lib + 104 CLI); `cargo test -p code-search-please --lib graph -- --ignored` → 6 passed; clippy -D warnings clean
 
 ## Decision Log
 
@@ -155,8 +157,15 @@ Step 2 adds ADR-0013, which amends ADR-0010 §2 (name-only resolution) and §3 (
 - 2026-12-17 (T001): T001's "lower-confidence call's line" clause cannot occur: one caller reaches one callee through one name and one candidate list, so all its calls to it share a confidence. Lines still accumulate regardless of confidence.
 - 2026-12-17 (plan review FYI): rule 1 counts namespace and module parents as owners; a call narrowed to its own caller is recursion and gets no edge. Rule 2's file-stem match can mis-narrow a local named like an imported module (`config.get()`) until step 3's binding-first precedence; accepted for step 2.
 - 2026-12-17 (T009): graph.json grew 12.9% with full key names, over the 10% STOP budget. User chose to shrink and re-measure: `CallSite.qualifier` and `qualified_only` serialize as `q` and `qo` (70576a2), giving +8.7%. Schema stays at 8.
+- 2026-12-17 (T010): a binding is stored only when some call in its file uses its name as the receiver (`x.f()`, or `self.x.f()` / `this.x.f()` / `cls.x.f()`), and duplicates are dropped. Lookups never leave the file, so no other binding is read; this keeps `graph.json` growth small. Keys are `b`, `n`, `t`, `s`.
+- 2026-12-17 (T010): a declared type wins over the constructor form: the constructor patterns require no declared type (`!type`; Java needs the `var` type, C# `implicit_type`, C++ `auto`), so `A x = new B()` records A only. `var`, `auto`, `dynamic`, `let` and `Self` are never types. The Python form records a plain or dotted callee as written (`y = helper()` gives `helper`); resolution's rule 1 finds no owner named so and falls back.
+- 2026-12-17 (T010): TypeScript class fields initialized with `new A()` (no annotation) are recorded too, as the field form of the constructor assignment.
+- 2026-12-17 (T010): C++ function symbols span only their declarator, so a call in a body has the class (inline method) or the file (free or out-of-line function) as its caller. A new optional `@binding.scope` capture locates a C++ parameter's scope at its `function_definition`, so parameters and body locals sit where the body's calls are. Free-function parameters therefore share file scope.
 
 ## Surprises & Discoveries
+
+- Observation: C++ (and C) function symbols from the bundled tags query span only the `function_declarator`, so calls in a function body get the class (inline method) or no caller (free or out-of-line function). Receiver bindings follow the calls (`@binding.scope`); `this->f()` in an out-of-line `A::f` has no caller and so no owner. C++ `this->x.f()` gives no qualifier (`->` is not a plain path), so a C++ field is found only through a bare `x.f()`. Follow-ups.
+  Evidence: the T010 ignored test's caller-chain check failed for a parameter scoped to `f` while the body's call had caller `S`.
 
 - Observation: C++ `ns::A::h` definitions are not captured by the bundled tags query, so they have no symbol and no owner. T009 lists it as a follow-up.
   Evidence: `void A::f() {}` gives symbol f with owner A; `void ns::A::h() {}` gives no symbol (observed while writing the T006 ignored test).

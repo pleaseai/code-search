@@ -12,3 +12,15 @@
 (import_from_statement name: (aliased_import name: (dotted_name) @alias.path alias: (identifier) @alias))
 ; The receiver of a method call, for qualifier narrowing.
 (call function: (attribute object: (_) @qualifier attribute: (identifier) @name)) @reference.call
+
+; Receiver bindings, for receiver narrowing: `x = A(..)` (a plain or dotted
+; callee), annotated `x: A`, typed parameters, and `self.x = A(..)` /
+; `self.x: A` as fields of the enclosing class.
+(assignment left: (identifier) @binding.name !type right: (call function: [(identifier) (attribute)] @binding.type))
+(assignment left: (identifier) @binding.name type: (type) @binding.type)
+(typed_parameter (identifier) @binding.name type: (type) @binding.type)
+(typed_default_parameter name: (identifier) @binding.name type: (type) @binding.type)
+((assignment left: (attribute object: (identifier) @_self attribute: (identifier) @binding.field) !type right: (call function: [(identifier) (attribute)] @binding.type))
+  (#eq? @_self "self"))
+((assignment left: (attribute object: (identifier) @_self attribute: (identifier) @binding.field) type: (type) @binding.type)
+  (#eq? @_self "self"))
