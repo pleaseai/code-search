@@ -1,6 +1,10 @@
 //! Unit tests for the build and merge dispatch (no JS runtime needed).
 
 use super::*;
+use std::collections::BTreeMap;
+
+use crate::graph::*;
+use csp::graph::{ImpactResult as CoreImpactResult, SymbolTarget as CoreSymbolTarget};
 
 fn options_with_index_dir(dir: &Path) -> Option<LoadOptions> {
     Some(LoadOptions {
@@ -146,8 +150,21 @@ fn a_negative_limit_is_rejected_instead_of_wrapping() {
         to_core_limit(Some(-1.0)),
         Err("limit must be at least 1, got -1".to_string())
     );
+    assert_eq!(
+        to_core_limit(Some(-1e20)),
+        Err("limit must be at least 1, got -100000000000000000000".to_string())
+    );
     assert_eq!(to_core_limit(Some(0.0)), Ok(Some(0)));
     assert_eq!(to_core_limit(None), Ok(None));
+}
+
+#[test]
+fn a_depth_beyond_the_safe_range_gets_the_core_range_message() {
+    assert_eq!(
+        to_core_depth(1e20),
+        Err("depth must be between 1 and 10, got 100000000000000000000".to_string())
+    );
+    assert_eq!(to_core_depth(3.0), Ok(3));
 }
 
 #[test]
@@ -213,6 +230,10 @@ fn to_integer_rejects_non_integers_with_js_style_values() {
     );
     assert_eq!(
         to_integer("limit", 1e20),
-        Err("limit must be an integer, got 100000000000000000000".to_string())
+        Err("limit must be at most 9007199254740991, got 100000000000000000000".to_string())
+    );
+    assert_eq!(
+        to_integer("limit", -1e20),
+        Err("limit must be at least -9007199254740991, got -100000000000000000000".to_string())
     );
 }

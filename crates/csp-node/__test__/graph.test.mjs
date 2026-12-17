@@ -148,7 +148,9 @@ test('bad impact options throw the core messages', () => {
   assert.throws(() => index.impact(target, { limit: -1 }), { message: 'limit must be at least 1, got -1' })
   assert.throws(() => index.impact(target, { depth: 10.9 }), { message: 'depth must be an integer, got 10.9' })
   assert.throws(() => index.impact(target, { depth: Infinity }), { message: 'depth must be an integer, got Infinity' })
-  assert.throws(() => index.impact(target, { limit: 1e20 }), { message: 'limit must be an integer, got 100000000000000000000' })
+  assert.throws(() => index.impact(target, { limit: 1e20 }), { message: 'limit must be at most 9007199254740991, got 100000000000000000000' })
+  assert.throws(() => index.impact(target, { limit: -1e20 }), { message: 'limit must be at least 1, got -100000000000000000000' })
+  assert.throws(() => index.impact(target, { depth: 1e20 }), { message: 'depth must be between 1 and 10, got 100000000000000000000' })
 })
 
 test('bad neighbors limits throw', () => {
