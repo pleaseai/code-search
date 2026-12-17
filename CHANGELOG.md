@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.1.17](https://github.com/pleaseai/code-search/compare/v0.1.16...v0.1.17) (2026-12-17)
+
+
+### Features
+
+* **graph:** add def, neighbors and impact graph query tools ([#268](https://github.com/pleaseai/code-search/issues/268)) ([ce6aeee](https://github.com/pleaseai/code-search/commit/ce6aeee78eaacf4587c9343caea526d64ff3bb61))
+* **graph:** record call-graph edges and report each result's covering test ([#267](https://github.com/pleaseai/code-search/issues/267)) ([89d76bb](https://github.com/pleaseai/code-search/commit/89d76bbd226466fedfa12662123c589fcac6d890)), closes [#132](https://github.com/pleaseai/code-search/issues/132)
+* **ranking:** detect symbol definitions from the parse tree ([#265](https://github.com/pleaseai/code-search/issues/265)) ([6bd7f2f](https://github.com/pleaseai/code-search/commit/6bd7f2fb52ac9857f54a5fa45f230e5e5b2fff22))
+* **sdk:** expose definitions, neighbors and impact in @pleaseai/csp-sdk ([#288](https://github.com/pleaseai/code-search/issues/288)) ([c170a8e](https://github.com/pleaseai/code-search/commit/c170a8e49ed3cf6c676b07a3689e13992cb14e2c))
+* **search:** report opt-in ranking signals on search and find_related ([#269](https://github.com/pleaseai/code-search/issues/269)) ([5c209e1](https://github.com/pleaseai/code-search/commit/5c209e1c390d9e0b2785c21bcd2f4adf166ceffa))
+
+
+### Bug Fixes
+
+* **graph:** validate impact options before loading or building the index ([#287](https://github.com/pleaseai/code-search/issues/287)) ([c13e534](https://github.com/pleaseai/code-search/commit/c13e534332f21355fc110248f6f2aa96ea313574))
+* **ranking:** treat Rust tests.rs and *_tests.rs files as test files ([#286](https://github.com/pleaseai/code-search/issues/286)) ([c6a6b75](https://github.com/pleaseai/code-search/commit/c6a6b75e715989edd9da202a0dd11d013bc5ca97)), closes [#278](https://github.com/pleaseai/code-search/issues/278)
+
+
+### Documentation
+
+* **architecture:** rewrite ARCHITECTURE.md for the Rust workspace ([#282](https://github.com/pleaseai/code-search/issues/282)) ([18e071b](https://github.com/pleaseai/code-search/commit/18e071b560c7a7cf976021a1d20b77a9da8aa893))
+* **claude-md:** list --signals, --max-snippet-lines and the MCP signals option ([#281](https://github.com/pleaseai/code-search/issues/281)) ([f1c7528](https://github.com/pleaseai/code-search/commit/f1c7528afd4d181579588c560904707ebf8c1779))
+* list csp clear in CLAUDE.md and all five MCP tools in mcp_server.rs ([#285](https://github.com/pleaseai/code-search/issues/285)) ([e3e520d](https://github.com/pleaseai/code-search/commit/e3e520ddcf1d3f06521cc7b7e4c1ec4394b615d7))
+
 ## [0.1.16](https://github.com/pleaseai/code-search/compare/v0.1.15...v0.1.16) (2026-12-11)
 
 
