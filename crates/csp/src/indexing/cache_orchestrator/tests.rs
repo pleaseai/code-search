@@ -778,6 +778,6 @@ fn assert_old_graph_schema_is_rebuilt(version: u32) {
     assert!(rebuilt.chunks.iter().all(|c| c.content != stale));
     assert_eq!(
         read_json(&manifest_path)["schemaVersion"],
-        serde_json::json!(9)
+        serde_json::json!(crate::indexing::index::INDEX_SCHEMA_VERSION)
     );
 }

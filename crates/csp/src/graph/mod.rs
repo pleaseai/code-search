@@ -64,7 +64,9 @@ pub struct Binding {
     #[serde(rename = "n")]
     pub name: String,
     /// The type's plain name: the outermost type's last path segment, without
-    /// generic arguments, references, pointers or a nullable `?`.
+    /// generic arguments, references, pointers or a nullable `?`. Empty for a
+    /// name declared without a type (an untyped parameter), which shadows
+    /// outer bindings but narrows nothing.
     #[serde(rename = "t")]
     pub ty: String,
     /// Index in [`FileGraph::symbols`] of the symbol the binding belongs to:
@@ -227,13 +229,18 @@ mod qualifier_tests {
                     ty: "B".into(),
                     scope: None,
                 },
+                Binding {
+                    name: "y".into(),
+                    ty: String::new(),
+                    scope: Some(1),
+                },
             ],
             ..FileGraph::default()
         };
         let json = serde_json::to_string(&graph).unwrap();
         assert_eq!(
             json,
-            r#"{"b":[{"n":"repo","t":"A","s":2},{"n":"x","t":"B"}]}"#
+            r#"{"b":[{"n":"repo","t":"A","s":2},{"n":"x","t":"B"},{"n":"y","t":"","s":1}]}"#
         );
         assert_eq!(serde_json::from_str::<FileGraph>(&json).unwrap(), graph);
     }

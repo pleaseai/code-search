@@ -6,8 +6,9 @@
 //! (`queries/csp-graph-<grammar>.scm`) that adds the call captures the bundled
 //! query lacks (C, C++, C#, Swift) and `@import` captures. A call is a match
 //! with a `@reference.call` capture and a `@name`; an import is an `@import`
-//! capture's text. A receiver binding is a `@binding.type` with a
-//! `@binding.name` (a local or parameter) or a `@binding.field`; an optional
+//! capture's text. A receiver binding is a `@binding.name` (a local or
+//! parameter) or a `@binding.field`, with its `@binding.type` when declared (a
+//! name without one is bound to an unknown type); an optional
 //! `@binding.scope` node is where its scope is looked up instead of the name.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -365,9 +366,17 @@ pub(super) fn extract_graph(
         }
         let local = capture(graph.binding_name).map(|c| (c, false));
         if let Some((bound, field)) = local.or(capture(graph.binding_field).map(|c| (c, true))) {
-            let ty = capture(graph.binding_type)
-                .and_then(|t| t.node.utf8_text(text.as_bytes()).ok())
-                .and_then(bindings::binding_type);
+            // A pattern without `@binding.type` declares the name with no
+            // known type (an untyped parameter), recorded as an empty type;
+            // a captured type that is no plain name is dropped.
+            let ty = match capture(graph.binding_type) {
+                Some(t) => t
+                    .node
+                    .utf8_text(text.as_bytes())
+                    .ok()
+                    .and_then(bindings::binding_type),
+                None => Some(String::new()),
+            };
             let name = bound.node.utf8_text(text.as_bytes()).ok();
             if let (Some(ty), Some(name)) = (ty, name.filter(|n| is_identifier(n))) {
                 let at = capture(graph.binding_scope).unwrap_or(bound);

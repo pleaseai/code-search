@@ -15,18 +15,27 @@
 //! (#275 step 3) supplies Q for rule 1 alone: `self`, `this`, `Self` and `cls`
 //! name the caller's owner, `self.x` / `this.x` a field binding of it, and a
 //! bare `x` the nearest binding in the caller's scope chain, then the owner's
-//! fields, then the file. When that type owns no candidate the rules above
-//! run on the qualifier as written.
+//! fields, then the file. Only a language with an implicit `this` (Java, C#,
+//! C, C++) reads a class scope or the owner's fields through a bare name;
+//! elsewhere the walk visits the caller and its enclosing functions only. A
+//! name declared without a known type (an untyped parameter) stops the walk
+//! and narrows nothing. When that type owns no candidate the rules above run
+//! on the qualifier as written.
 
 use std::collections::{HashMap, HashSet};
 
 use super::{FileGraph, SymbolId};
 use crate::graph::imports::{module_key, resolve_imports, ModuleIndex};
-use crate::graph::CallSite;
+use crate::graph::{CallSite, GraphSymbol};
+use crate::indexing::files::detect_language;
 
 /// Qualifiers that name the receiver, not a type; the receiver rule resolves
 /// all but `super`.
 const SELF_LIKE: [&str; 5] = ["self", "this", "Self", "cls", "super"];
+
+/// Languages where a bare name can read a field of the enclosing class
+/// (an implicit `this`).
+const IMPLICIT_THIS: [&str; 4] = ["java", "csharp", "c", "cpp"];
 
 /// The last segment of a qualifier path.
 fn last_segment(qualifier: &str) -> &str {
@@ -44,6 +53,8 @@ pub(super) struct FileScope<'a> {
     pub(super) imported: &'a HashSet<u32>,
     /// Alias name → the files its specifier resolves to.
     pub(super) aliased: HashMap<&'a str, HashSet<u32>>,
+    /// Whether a bare name can read a field of the caller's class.
+    pub(super) implicit_this: bool,
 }
 
 impl<'a> FileScope<'a> {
@@ -74,6 +85,7 @@ impl<'a> FileScope<'a> {
             graph,
             imported,
             aliased,
+            implicit_this: detect_language(file.1).is_some_and(|l| IMPLICIT_THIS.contains(&l)),
         }
     }
 }
@@ -106,7 +118,7 @@ fn item_module(spec: &str) -> Option<&str> {
 
 /// The name of the type, namespace or module that owns `symbol`: its `owner`,
 /// else its nearest parent that is not a function or method.
-fn owner_of(symbols: &[crate::graph::GraphSymbol], symbol: u32) -> Option<&str> {
+fn owner_of(symbols: &[GraphSymbol], symbol: u32) -> Option<&str> {
     let s = symbols.get(symbol as usize)?;
     if let Some(owner) = &s.owner {
         return Some(owner);
@@ -122,50 +134,90 @@ fn owner_of(symbols: &[crate::graph::GraphSymbol], symbol: u32) -> Option<&str> 
     None
 }
 
+/// The type a `self`-like receiver names.
+#[derive(Clone, Copy)]
+enum Owner<'a> {
+    /// A type symbol of the caller's file, by index: its fields are exactly
+    /// the bindings scoped to it.
+    Symbol(u32),
+    /// A type known only by name (a Rust `impl` or C++ out-of-line `owner`).
+    Named(&'a str),
+}
+
+impl<'a> Owner<'a> {
+    fn name(self, symbols: &'a [GraphSymbol]) -> Option<&'a str> {
+        match self {
+            Owner::Symbol(at) => symbols.get(at as usize).map(|s| s.name.as_str()),
+            Owner::Named(name) => Some(name),
+        }
+    }
+}
+
+fn is_function(s: &GraphSymbol) -> bool {
+    matches!(s.kind.as_str(), "function" | "method")
+}
+
 /// The type `symbol` is a member of, for a `self`-like receiver: up its parent
 /// chain, the first `owner`, or the first symbol that is not a function or
 /// method (so a nested function or closure finds its enclosing class).
-fn receiver_owner(symbols: &[crate::graph::GraphSymbol], symbol: u32) -> Option<&str> {
+fn receiver_owner(symbols: &[GraphSymbol], symbol: u32) -> Option<Owner<'_>> {
     let mut at = symbol;
     loop {
         let s = symbols.get(at as usize)?;
         if let Some(owner) = &s.owner {
-            return Some(owner);
+            return Some(Owner::Named(owner));
         }
-        if !matches!(s.kind.as_str(), "function" | "method") {
-            return Some(&s.name);
+        if !is_function(s) {
+            return Some(Owner::Symbol(at));
         }
         at = s.parent?;
     }
 }
 
-/// The types bound to `name` in scope `at`, or `None` when it binds none.
+/// The types bound to `name` in scope `at`, or `None` when it binds none. A
+/// name declared there only without a known type (an empty `ty`) gives an
+/// empty list: it shadows any outer binding, but narrows nothing. Lambdas and
+/// closures own no scope, so their untyped parameters share the enclosing one;
+/// a typed binding there wins over them.
 fn bound_in<'a>(graph: &'a FileGraph, name: &str, at: Option<u32>) -> Option<Vec<&'a str>> {
     let mut types: Vec<&str> = Vec::new();
+    let mut found = false;
     for b in graph
         .bindings
         .iter()
         .filter(|b| b.name == name && b.scope == at)
     {
-        if !types.contains(&b.ty.as_str()) {
+        found = true;
+        if !b.ty.is_empty() && !types.contains(&b.ty.as_str()) {
             types.push(&b.ty);
         }
     }
-    (!types.is_empty()).then_some(types)
+    found.then_some(types)
 }
 
-/// The types of the field `name` of the type named `owner` in `graph`.
-fn field_types<'a>(graph: &'a FileGraph, owner: &str, name: &str) -> Option<Vec<&'a str>> {
-    graph.symbols.iter().enumerate().find_map(|(i, s)| {
-        let is_type = s.name == owner && !matches!(s.kind.as_str(), "function" | "method");
-        is_type
-            .then(|| bound_in(graph, name, u32::try_from(i).ok()))
-            .flatten()
-    })
+/// A scope a bare name can read without an implicit `this`: a function,
+/// method, namespace or module, not a class-like type.
+fn is_lexical_scope(s: &GraphSymbol) -> bool {
+    is_function(s) || matches!(s.kind.as_str(), "namespace" | "module")
 }
 
-/// The receiver types of `call` known in its file (`graph`), or `None`.
-fn receiver_types<'a>(call: &CallSite, graph: &'a FileGraph) -> Option<Vec<&'a str>> {
+/// The types of the field `name` of `owner` in `graph`. A type known only by
+/// name reads the first type symbol so named.
+fn field_types<'a>(graph: &'a FileGraph, owner: Owner<'_>, name: &str) -> Option<Vec<&'a str>> {
+    match owner {
+        Owner::Symbol(at) => bound_in(graph, name, Some(at)),
+        Owner::Named(owner) => graph.symbols.iter().enumerate().find_map(|(i, s)| {
+            (s.name == owner && !is_function(s))
+                .then(|| bound_in(graph, name, u32::try_from(i).ok()))
+                .flatten()
+        }),
+    }
+}
+
+/// The receiver types of `call` known in its file, or `None`. An empty list
+/// is a receiver declared without a known type.
+fn receiver_types<'a>(call: &CallSite, scope: &FileScope<'a>) -> Option<Vec<&'a str>> {
+    let graph = scope.graph;
     let mut segments = call
         .qualifier
         .as_deref()?
@@ -173,16 +225,29 @@ fn receiver_types<'a>(call: &CallSite, graph: &'a FileGraph) -> Option<Vec<&'a s
         .flat_map(|part| part.split('.'));
     let owner = || receiver_owner(&graph.symbols, call.caller?);
     match (segments.next()?, segments.next(), segments.next()) {
-        (s, None, _) if s != "super" && SELF_LIKE.contains(&s) => Some(vec![owner()?]),
+        (s, None, _) if s != "super" && SELF_LIKE.contains(&s) => {
+            Some(vec![owner()?.name(&graph.symbols)?])
+        }
         (x, None, _) => {
+            // Without an implicit `this`, a bare name never reads a class
+            // scope: past the caller itself, only enclosing functions,
+            // namespaces and modules count.
             let mut at = call.caller;
+            let mut first = true;
             while let Some(symbol) = at {
-                if let Some(types) = bound_in(graph, x, Some(symbol)) {
-                    return Some(types);
+                let s = graph.symbols.get(symbol as usize)?;
+                if first || scope.implicit_this || is_lexical_scope(s) {
+                    if let Some(types) = bound_in(graph, x, Some(symbol)) {
+                        return Some(types);
+                    }
                 }
-                at = graph.symbols.get(symbol as usize)?.parent;
+                first = false;
+                at = s.parent;
             }
-            owner()
+            scope
+                .implicit_this
+                .then(owner)
+                .flatten()
                 .and_then(|o| field_types(graph, o, x))
                 .or_else(|| bound_in(graph, x, None))
         }
@@ -213,7 +278,7 @@ pub(super) fn narrow(
     facts: &[&FileGraph],
     candidates: &[SymbolId],
 ) -> Option<Vec<SymbolId>> {
-    if let Some(types) = receiver_types(call, scope.graph) {
+    if let Some(types) = receiver_types(call, scope) {
         let owned = owned_by(candidates, facts, &types);
         if !owned.is_empty() {
             return Some(owned);

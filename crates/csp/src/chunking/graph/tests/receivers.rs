@@ -75,34 +75,102 @@ fn offline_python_self_field_outside_a_class_is_dropped() {
 }
 
 #[test]
+fn offline_python_untyped_parameters_bind_an_unknown_type() {
+    let src = "\
+def run(self, x, y=1, *rest):
+    f = lambda z: z.go()
+    x.save()
+    y.save()
+    self.save()
+";
+    let f = graph_facts(src);
+    let got = named(&f.symbols, &f.bindings);
+    has("python", &got, "x", "", Some("run"));
+    has("python", &got, "y", "", Some("run"));
+    // A lambda has no symbol: its parameters land in the enclosing function.
+    has("python", &got, "z", "", Some("run"));
+    // `self` and `cls` are receivers, not parameters to shadow.
+    assert!(got.iter().all(|(n, _, _)| n != "self"), "{got:?}");
+}
+
+#[test]
+fn offline_python_untyped_parameter_shadows_a_module_binding() {
+    // `x = A()` at module level does not type `run`'s parameter `x`; a typed
+    // parameter still narrows.
+    let src = "\
+class A:
+    def save(self): pass
+class B:
+    def save(self): pass
+x = A()
+def run(x):
+    x.save()
+def typed(y: B):
+    y.save()
+";
+    let f = graph_facts(src);
+    let file = crate::graph::FileGraph {
+        symbols: f.symbols,
+        calls: f.calls,
+        bindings: f.bindings,
+        ..crate::graph::FileGraph::default()
+    };
+    let graphs = crate::graph::FileGraphs::from([("m.py".to_string(), file)]);
+    let graph = crate::graph::resolve(&graphs, &[], false);
+    let from = |caller: &str| -> Vec<(u32, f64)> {
+        let mut got: Vec<(u32, f64)> = graph
+            .edges()
+            .iter()
+            .filter(|e| {
+                e.caller_symbol()
+                    .and_then(|id| graph.symbol(id))
+                    .is_some_and(|s| s.name == caller)
+            })
+            .map(|e| (graph.symbol(e.callee).unwrap().line, e.confidence))
+            .collect();
+        got.sort_by_key(|&(line, _)| line);
+        got
+    };
+    let run = from("run");
+    assert_eq!(run.len(), 2, "{run:?}");
+    assert!(run.iter().all(|&(_, c)| c < 1.0), "{run:?}");
+    assert_eq!(from("typed"), vec![(4, 1.0)]);
+}
+
+#[test]
 #[ignore = "downloads tree-sitter grammars from GitHub releases"]
 fn bindings_for_constructor_locals_parameters_and_fields() {
     type Wanted<'a> = &'a [(&'a str, &'a str, Option<&'a str>)];
     let cases: [(&str, &str, Wanted); 5] = [
         (
             "java",
-            "class S {\n  private Repo repo;\n  void f(Store store) {\n    var x = new Repo();\n    Cache<K> c = get();\n    x.save(); store.open(); repo.save(); this.repo.save(); c.get();\n  }\n}\n",
+            "class S {\n  private Repo repo;\n  void f(Store store) {\n    var x = new Repo();\n    Cache<K> c = get();\n    x.save(); store.open(); repo.save(); this.repo.save(); c.get();\n    run(l -> l.go()); run((m, n) -> m.go());\n  }\n}\n",
             &[
                 ("x", "Repo", Some("f")),
                 ("store", "Store", Some("f")),
                 ("repo", "Repo", Some("S")),
                 ("c", "Cache", Some("f")),
+                // Untyped lambda parameters: an unknown type.
+                ("l", "", Some("f")),
+                ("m", "", Some("f")),
             ],
         ),
         (
             "csharp",
-            "class S {\n  private Repo repo;\n  Log Logger { get; set; }\n  void F(Store store) {\n    var x = new Repo();\n    Cache c = Get();\n    x.Save(); store.Open(); repo.Save(); this.Logger.Info(); c.Get();\n  }\n}\n",
+            "class S {\n  private Repo repo;\n  Log Logger { get; set; }\n  void F(Store store) {\n    var x = new Repo();\n    Cache c = Get();\n    x.Save(); store.Open(); repo.Save(); this.Logger.Info(); c.Get();\n    Run(l => l.Go()); Run((m, n) => m.Go());\n  }\n}\n",
             &[
                 ("x", "Repo", Some("F")),
                 ("store", "Store", Some("F")),
                 ("repo", "Repo", Some("S")),
                 ("Logger", "Log", Some("S")),
                 ("c", "Cache", Some("F")),
+                ("l", "", Some("F")),
+                ("m", "", Some("F")),
             ],
         ),
         (
             "cpp",
-            "class S {\n  Repo* repo;\n  void f(const Store& store, Pool* pool) {\n    Repo a;\n    Repo b(1);\n    Repo* c = new Repo();\n    auto d = Repo(2);\n    auto e = new Repo();\n    a.save(); b.save(); c->save(); d.save(); e->save(); store.open(); pool->get(); repo->save();\n  }\n};\n",
+            "class S {\n  Repo* repo;\n  void f(const Store& store, Pool* pool) {\n    Repo a;\n    Repo b(1);\n    Repo* c = new Repo();\n    auto d = Repo(2);\n    auto e = new Repo();\n    Repo* g;\n    a.save(); b.save(); c->save(); d.save(); e->save(); store.open(); pool->get(); repo->save(); g->save();\n  }\n};\n",
             // A C++ function symbol spans only its declarator, so the body's
             // locals and the parameters belong to the class, as the body's
             // calls do.
@@ -112,6 +180,7 @@ fn bindings_for_constructor_locals_parameters_and_fields() {
                 ("c", "Repo", Some("S")),
                 ("d", "Repo", Some("S")),
                 ("e", "Repo", Some("S")),
+                ("g", "Repo", Some("S")),
                 ("store", "Store", Some("S")),
                 ("pool", "Pool", Some("S")),
                 ("repo", "Repo", Some("S")),
@@ -119,7 +188,7 @@ fn bindings_for_constructor_locals_parameters_and_fields() {
         ),
         (
             "typescript",
-            "class S {\n  repo: Repo;\n  cache = new Cache();\n  constructor(private store: Store) {}\n  run(opt: Repo, n?: Num) {\n    const x = new Repo();\n    let y: Promise<Repo> = get();\n    x.save(); opt.save(); n.go(); this.repo.save(); this.cache.get(); this.store.open(); y.then();\n  }\n}\n",
+            "class S {\n  repo: Repo;\n  cache = new Cache();\n  constructor(private store: Store) {}\n  run(opt: Repo, n?: Num, u, v?) {\n    const x = new Repo();\n    let y: Promise<Repo> = get();\n    x.save(); opt.save(); n.go(); this.repo.save(); this.cache.get(); this.store.open(); y.then();\n    u.go(); v.go(); run(w => w.go());\n  }\n}\n",
             &[
                 ("x", "Repo", Some("run")),
                 ("opt", "Repo", Some("run")),
@@ -128,11 +197,14 @@ fn bindings_for_constructor_locals_parameters_and_fields() {
                 ("cache", "Cache", Some("S")),
                 ("store", "Store", Some("S")),
                 ("y", "Promise", Some("run")),
+                ("u", "", Some("run")),
+                ("v", "", Some("run")),
+                ("w", "", Some("run")),
             ],
         ),
         (
             "rust",
-            "struct S { repo: Repo }\nimpl S {\n  fn f(&self, store: &mut Store, r: &'a a::Repo<T>) {\n    let x = Repo::new();\n    let y: Cache = make();\n    let z = Repo { id: 1 };\n    x.save(); store.open(); r.save(); y.get(); z.save(); self.repo.save();\n  }\n}\n",
+            "struct S { repo: Repo }\nimpl S {\n  fn f(&self, store: &mut Store, r: &'a a::Repo<T>) {\n    let x = Repo::new();\n    let y: Cache = make();\n    let z = Repo { id: 1 };\n    let m = Repo::make_b();\n    let d = Repo::default();\n    let g = |c| c.go();\n    x.save(); store.open(); r.save(); y.get(); z.save(); self.repo.save(); m.save(); d.save();\n  }\n}\n",
             &[
                 ("x", "Repo", Some("f")),
                 ("store", "Store", Some("f")),
@@ -140,6 +212,8 @@ fn bindings_for_constructor_locals_parameters_and_fields() {
                 ("y", "Cache", Some("f")),
                 ("z", "Repo", Some("f")),
                 ("repo", "Repo", Some("S")),
+                ("d", "Repo", Some("f")),
+                ("c", "", Some("f")),
             ],
         ),
     ];
@@ -165,6 +239,11 @@ fn bindings_for_constructor_locals_parameters_and_fields() {
                 }
                 assert_eq!(chain, b.scope, "{language}: {b:?} vs {call:?}");
             }
+        }
+        // Only a constructor-like associated function binds its type: Rust's
+        // `let m = Repo::make_b()` binds nothing.
+        if language == "rust" {
+            assert!(got.iter().all(|(n, _, _)| n != "m"), "{got:?}");
         }
         // `var`, `auto` and the like never become a type.
         assert!(
@@ -231,4 +310,24 @@ fn self_this_and_bound_receivers_resolve_to_their_type_end_to_end() {
             "{language}: {saves:?}"
         );
     }
+}
+
+#[test]
+#[ignore = "downloads tree-sitter grammars from GitHub releases"]
+fn an_untyped_lambda_parameter_shadows_a_typed_field() {
+    // `repo -> repo.save()` in `S.f`: the lambda's `repo` is not the field
+    // `Repo repo`, so the call is not narrowed to `Repo.save`.
+    let src = "class Repo { void save() {} }\nclass Cache { void save() {} }\nclass S {\n  Repo repo;\n  void f() { run(repo -> repo.save()); }\n}\n";
+    let ast = crate::chunking::core::try_chunk_with_definitions(src, "java", 750).unwrap();
+    let file = ast.graph.expect("graph");
+    let graphs = crate::graph::FileGraphs::from([("S.java".to_string(), file)]);
+    let graph = crate::graph::resolve(&graphs, &[], false);
+    let saves: Vec<u32> = graph
+        .edges()
+        .iter()
+        .filter_map(|e| graph.symbol(e.callee))
+        .filter(|s| s.name == "save")
+        .map(|s| s.line)
+        .collect();
+    assert_eq!(saves.len(), 2, "{saves:?}");
 }

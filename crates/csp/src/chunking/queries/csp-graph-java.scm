@@ -16,3 +16,8 @@
   (#eq? @_var "var"))
 (formal_parameter type: (_) @binding.type name: (identifier) @binding.name)
 (field_declaration type: (_) @binding.type declarator: (variable_declarator name: (identifier) @binding.field))
+; Lambda parameters without a type declare the name with an unknown type, so
+; a field of that name does not type it. A lambda has no symbol: they land in
+; the enclosing method's scope.
+(lambda_expression parameters: (identifier) @binding.name)
+(inferred_parameters (identifier) @binding.name)

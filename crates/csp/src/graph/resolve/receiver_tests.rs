@@ -266,3 +266,149 @@ fn a_binding_in_another_file_is_not_read() {
     let graph = resolve(&graphs, &chunks, false);
     assert_eq!(targets(&graph, "M.java").len(), 2);
 }
+
+#[test]
+fn a_field_is_read_from_the_callers_own_class_not_a_same_named_one() {
+    // `Left.Service` and `Right.Service` both have a `repo` field;
+    // `self.repo.save()` in `Right.Service.run` reads `Right.Service`'s.
+    let file = FileGraph {
+        symbols: vec![
+            member("Left", "class", (1, 10), None, None),
+            member("Service", "class", (2, 10), Some(0), None),
+            member("Right", "class", (11, 30), None, None),
+            member("Service", "class", (12, 30), Some(2), None),
+            member("run", "function", (13, 20), Some(3), None),
+        ],
+        calls: vec![qcall("save", 14, Some(4), "self.repo", false)],
+        bindings: vec![bind("repo", "A", Some(1)), bind("repo", "B", Some(3))],
+        ..FileGraph::default()
+    };
+    let (graphs, chunks) = graph_of(vec![
+        ("a.py", named_class("A", "save")),
+        ("b.py", named_class("B", "save")),
+        ("svc.py", file),
+    ]);
+    let graph = resolve(&graphs, &chunks, false);
+    assert_eq!(
+        targets(&graph, "svc.py"),
+        vec![("b.py".into(), "save".into(), 1.0)]
+    );
+}
+
+/// A class `S` (symbol 0) with a field `repo: Repo` and a method `f`
+/// (symbol 1), a file-level `repo: Cache`, and `repo.save()` called from
+/// `caller`.
+fn field_and_global(caller: u32) -> FileGraph {
+    FileGraph {
+        symbols: vec![
+            member("S", "class", (1, 30), None, None),
+            member("f", "method", (2, 20), Some(0), None),
+        ],
+        calls: vec![qcall("save", 5, Some(caller), "repo", false)],
+        bindings: vec![bind("repo", "Repo", Some(0)), bind("repo", "Cache", None)],
+        ..FileGraph::default()
+    }
+}
+
+#[test]
+fn a_bare_name_reads_fields_only_with_an_implicit_this() {
+    // Python, Rust and TypeScript never read a field through a bare name, so
+    // `repo` in `S.f` is the file's `repo`; Java, C# and C++ read the field.
+    for (path, want) in [
+        ("s.py", "cache.py"),
+        ("s.rs", "cache.rs"),
+        ("s.ts", "cache.ts"),
+        ("S.java", "repo.java"),
+        ("S.cs", "repo.cs"),
+        ("s.cpp", "repo.cpp"),
+    ] {
+        let ext = path.rsplit('.').next().unwrap();
+        let repo = format!("repo.{ext}");
+        let cache = format!("cache.{ext}");
+        let (graphs, chunks) = graph_of(vec![
+            (repo.as_str(), named_class("Repo", "save")),
+            (cache.as_str(), named_class("Cache", "save")),
+            (path, field_and_global(1)),
+        ]);
+        let graph = resolve(&graphs, &chunks, false);
+        assert_eq!(
+            targets(&graph, path),
+            vec![(want.into(), "save".into(), 1.0)],
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn a_call_in_a_class_body_sees_that_class_bindings() {
+    // A call made directly in the class body (its caller is the class).
+    let (graphs, chunks) = graph_of(vec![
+        ("repo.py", named_class("Repo", "save")),
+        ("cache.py", named_class("Cache", "save")),
+        ("s.py", field_and_global(0)),
+    ]);
+    let graph = resolve(&graphs, &chunks, false);
+    assert_eq!(
+        targets(&graph, "s.py"),
+        vec![("repo.py".into(), "save".into(), 1.0)]
+    );
+}
+
+#[test]
+fn a_name_declared_without_a_type_stops_the_lookup() {
+    // `x = A()` at file level and `def run(x): x.save()`: the untyped
+    // parameter shadows the file's `x`, so nothing narrows by type.
+    let mut main = caller_file(vec![qcall("save", 5, Some(0), "x", false)]);
+    main.bindings = vec![bind("x", "A", None), bind("x", "", Some(0))];
+    let (graphs, chunks) = graph_of(vec![
+        ("a.py", named_class("A", "save")),
+        ("b.py", named_class("B", "save")),
+        ("m.py", main),
+    ]);
+    let graph = resolve(&graphs, &chunks, false);
+    assert_eq!(targets(&graph, "m.py").len(), 2);
+}
+
+#[test]
+fn an_untyped_lambda_parameter_keeps_a_same_scope_typed_binding() {
+    // `def run(x: A): f = lambda x: x; x.save()`: the lambda owns no scope,
+    // so its untyped `x` lands next to the typed parameter in `run`, and the
+    // typed one still narrows a call outside the lambda.
+    let mut main = caller_file(vec![qcall("save", 5, Some(0), "x", false)]);
+    main.bindings = vec![bind("x", "A", Some(0)), bind("x", "", Some(0))];
+    let (graphs, chunks) = graph_of(vec![
+        ("a.py", named_class("A", "save")),
+        ("b.py", named_class("B", "save")),
+        ("m.py", main),
+    ]);
+    let graph = resolve(&graphs, &chunks, false);
+    assert_eq!(
+        targets(&graph, "m.py"),
+        vec![("a.py".into(), "save".into(), 1.0)]
+    );
+}
+
+#[test]
+fn a_bare_name_reads_an_enclosing_namespace_binding() {
+    // `namespace N { const repo = new Repo(); function f() { repo.save() } }`
+    // with a file-level `repo: Cache`: the namespace binding is nearer.
+    let file = FileGraph {
+        symbols: vec![
+            member("N", "namespace", (1, 30), None, None),
+            member("f", "function", (2, 20), Some(0), None),
+        ],
+        calls: vec![qcall("save", 5, Some(1), "repo", false)],
+        bindings: vec![bind("repo", "Repo", Some(0)), bind("repo", "Cache", None)],
+        ..FileGraph::default()
+    };
+    let (graphs, chunks) = graph_of(vec![
+        ("repo.ts", named_class("Repo", "save")),
+        ("cache.ts", named_class("Cache", "save")),
+        ("n.ts", file),
+    ]);
+    let graph = resolve(&graphs, &chunks, false);
+    assert_eq!(
+        targets(&graph, "n.ts"),
+        vec![("repo.ts".into(), "save".into(), 1.0)]
+    );
+}

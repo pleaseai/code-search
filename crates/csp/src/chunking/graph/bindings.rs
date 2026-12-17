@@ -31,8 +31,15 @@ pub(super) fn binding_type(text: &str) -> Option<String> {
                 .trim_start_matches(|c: char| c.is_alphanumeric() || c == '_')
                 .trim_start();
         }
-        for suffix in ["*", "&", "?", "const"] {
+        for suffix in ["*", "&", "?"] {
             t = t.strip_suffix(suffix).unwrap_or(t).trim_end();
+        }
+        // A trailing `const` only as its own word (`Foo* const`, not
+        // `Reconst`).
+        if let Some(rest) = t.strip_suffix("const") {
+            if rest.ends_with(|c: char| c.is_whitespace() || c == '*' || c == '&') {
+                t = rest.trim_end();
+            }
         }
         if t == before {
             break;
@@ -68,7 +75,8 @@ pub(super) fn binding_type(text: &str) -> Option<String> {
 pub(super) fn field_scope(symbols: &[GraphSymbol], inner: Option<u32>) -> Option<u32> {
     let mut at = inner?;
     loop {
-        let s = symbols.get(at as usize)?;
+        // `inner` and the parents come from `symbols` itself.
+        let s = &symbols[at as usize];
         if !matches!(s.kind.as_str(), "function" | "method") {
             return Some(at);
         }
@@ -115,6 +123,9 @@ fn binding_types_keep_the_outer_plain_name() {
         ("Foo*", Some("Foo")),
         ("const Foo&", Some("Foo")),
         ("Foo?", Some("Foo")),
+        ("Reconst", Some("Reconst")),
+        ("Foo* const", Some("Foo")),
+        ("const Foo* const", Some("Foo")),
         ("std::vector<A>", Some("vector")),
         ("Optional[Foo]", Some("Optional")),
         ("Option<Foo>", Some("Option")),

@@ -35,3 +35,8 @@
 (required_parameter (accessibility_modifier) pattern: (identifier) @binding.field type: (type_annotation (_) @binding.type))
 (public_field_definition name: (property_identifier) @binding.field type: (type_annotation (_) @binding.type))
 (public_field_definition name: (property_identifier) @binding.field !type value: (new_expression constructor: (_) @binding.type))
+; Untyped parameters (no `@binding.type`) declare the name with an unknown
+; type, so an outer binding of it does not type the parameter.
+(required_parameter pattern: (identifier) @binding.name !type)
+(optional_parameter pattern: (identifier) @binding.name !type)
+(arrow_function parameter: (identifier) @binding.name)

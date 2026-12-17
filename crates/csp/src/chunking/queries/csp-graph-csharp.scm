@@ -28,3 +28,8 @@
 (parameter type: (_) @binding.type name: (identifier) @binding.name)
 (field_declaration (variable_declaration type: (_) @binding.type (variable_declarator name: (identifier) @binding.field)))
 (property_declaration type: (_) @binding.type name: (identifier) @binding.field)
+; Implicitly typed lambda parameters declare the name with an unknown type, so
+; a field of that name does not type it. A lambda has no symbol: they land in
+; the enclosing method's scope.
+(lambda_expression parameters: (implicit_parameter) @binding.name)
+(lambda_expression parameters: (parameter_list (parameter !type name: (identifier) @binding.name)))
