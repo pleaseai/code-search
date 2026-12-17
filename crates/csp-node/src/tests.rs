@@ -151,6 +151,20 @@ fn a_negative_limit_is_rejected_instead_of_wrapping() {
 }
 
 #[test]
+fn an_impact_limit_above_u32_max_is_echoed_unchanged() {
+    let limit = u32::MAX as usize + 6;
+    let result = to_js_impact_result(CoreImpactResult {
+        target: CoreSymbolTarget::Name("x".to_string()),
+        depth: 1,
+        min_confidence: 0.0,
+        limit,
+        groups: Vec::new(),
+        message: None,
+    });
+    assert_eq!(result.limit, limit as i64);
+}
+
+#[test]
 fn omitted_keys_use_the_js_field_names_in_the_core_order() {
     let omitted = BTreeMap::from([
         ("tests".to_string(), 1),

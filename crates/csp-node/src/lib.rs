@@ -248,7 +248,7 @@ pub struct ImpactResult {
     pub target: SymbolTarget,
     pub depth: u32,
     pub min_confidence: f64,
-    pub limit: u32,
+    pub limit: i64,
     pub groups: Vec<ImpactGroup>,
     pub message: Option<String>,
 }
@@ -752,7 +752,7 @@ fn to_js_impact_result(result: CoreImpactResult) -> ImpactResult {
         target: to_js_target(result.target),
         depth: result.depth,
         min_confidence: result.min_confidence,
-        limit: result.limit as u32,
+        limit: i64::try_from(result.limit).unwrap_or(i64::MAX),
         groups: result.groups.into_iter().map(to_js_impact_group).collect(),
         message: result.message,
     }
