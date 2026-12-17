@@ -1,4 +1,4 @@
-//! `graph.json`: the persisted per-file call-graph facts (schema v7, #132),
+//! `graph.json`: the persisted per-file call-graph facts (schema v7, #132; v8 adds qualifiers, owners and aliases, #275),
 //! keyed by indexed path like the `files` manifest. Resolved edges are not
 //! persisted: they depend on other files' symbols, so they are rebuilt from
 //! these facts on every load.

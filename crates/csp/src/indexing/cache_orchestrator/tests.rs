@@ -731,3 +731,44 @@ fn load_or_build_rebuilds_a_schema_5_cache() {
         serde_json::json!(crate::indexing::index::INDEX_SCHEMA_VERSION)
     );
 }
+
+#[test]
+fn load_or_build_rebuilds_a_schema_7_cache() {
+    // A cache written by csp 0.1.17 (schema 7) has call sites without
+    // qualifiers, owners and aliases: it is rebuilt, not reused incrementally.
+    let home = tempdir().unwrap();
+    let (src, cache_dir) = build_valid_cache(home.path());
+    let src_str = src.path().to_string_lossy().into_owned();
+    let manifest_path = cache_dir.join("manifest.json");
+    let mut manifest = read_json(&manifest_path);
+    manifest["schemaVersion"] = serde_json::json!(7);
+    write_json(&manifest_path, &manifest);
+    let chunks_path = cache_dir.join("chunks.json");
+    let mut chunks = read_json(&chunks_path);
+    for chunk in chunks.as_array_mut().unwrap() {
+        chunk["content"] = serde_json::json!("stale schema-7 chunk");
+    }
+    write_json(&chunks_path, &chunks);
+
+    assert!(load_previous_for_incremental(
+        &cache_dir,
+        DEFAULT_MODEL_NAME,
+        &load_retriever(),
+        &query_model(DEFAULT_MODEL_NAME),
+        DEFAULT_CONTENT
+    )
+    .is_none());
+    let opts = LoadOrBuildOptions {
+        base_dir: Some(home.path().join(".csp")),
+        ..Default::default()
+    };
+    let rebuilt = load_or_build_index(&src_str, &opts).unwrap();
+    assert!(rebuilt
+        .chunks
+        .iter()
+        .all(|c| c.content != "stale schema-7 chunk"));
+    assert_eq!(
+        read_json(&manifest_path)["schemaVersion"],
+        serde_json::json!(8)
+    );
+}

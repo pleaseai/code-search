@@ -11,6 +11,8 @@
 //!   [`AMBIGUOUS_LOCAL_CONFIDENCE`] and the others get no edge;
 //! - otherwise each of the `k` matches scores `1/k`.
 //!
+//! A call with a qualifier is first narrowed by it ([`narrow`], ADR 0013).
+//!
 //! Edges are deduplicated per (caller, callee), keeping the highest
 //! confidence. A call made from a test file is a [`EdgeKind::Tests`] edge.
 
@@ -22,6 +24,7 @@ use super::{FileGraph, FileGraphs, GraphSymbol};
 use crate::types::Chunk;
 
 mod covering;
+mod narrow;
 mod query_index;
 pub use covering::{CoveringTest, COVERING_MAX_HOPS, COVERING_MIN_CONFIDENCE};
 
@@ -339,6 +342,7 @@ pub fn resolve(graphs: &FileGraphs, chunks: &[Chunk], merged: bool) -> CallGraph
         let (imported, unresolved_imports) =
             resolve_imports(&modules[part], (file, path), &graph.imports);
         file_imports.push(imported.iter().copied().collect());
+        let scope = narrow::FileScope::new(graph, &imported, &modules[part], (file, path));
         let entry = stats.entry(language_of(path)).or_default();
         entry.files += 1;
         entry.symbols += graph.symbols.len();
@@ -350,7 +354,14 @@ pub fn resolve(graphs: &FileGraphs, chunks: &[Chunk], merged: bool) -> CallGraph
             let candidates = by_name
                 .get(&(part, call.name.as_str()))
                 .map_or(&[][..], Vec::as_slice);
-            let picked = pick(candidates, caller, file, &imported);
+            let narrowed = narrow::narrow(call, &scope, &files, &facts, candidates);
+            // A call form first captured with a qualifier that no rule
+            // narrowed gets no edge, as at 0.1.17.
+            let picked = match narrowed {
+                Some(list) => pick(&list, caller, file, &imported),
+                None if call.qualified_only => Vec::new(),
+                None => pick(candidates, caller, file, &imported),
+            };
             if picked.is_empty() {
                 entry.unresolved_calls += 1;
             }
@@ -431,6 +442,8 @@ pub fn resolve(graphs: &FileGraphs, chunks: &[Chunk], merged: bool) -> CallGraph
     }
 }
 
+#[cfg(test)]
+mod narrow_tests;
 #[cfg(test)]
 mod query_index_tests;
 #[cfg(test)]

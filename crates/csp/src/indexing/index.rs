@@ -35,8 +35,9 @@ use crate::types::{Chunk, ContentType, IndexStats};
 /// `slot` on every `chunks.json` entry, so a load detects swapped chunks that
 /// share a `startLine` (#168). v6: each chunk's extracted `definitions` in
 /// `chunks.json`, read by the definition boosts (#131). v7: per-file call-graph
-/// facts in `graph.json` (#132).
-pub const INDEX_SCHEMA_VERSION: u32 = 7;
+/// facts in `graph.json` (#132). v8: call qualifiers, symbol owners and import
+/// aliases in `graph.json` (#275).
+pub const INDEX_SCHEMA_VERSION: u32 = 8;
 
 /// Default content selection (code-only).
 pub const DEFAULT_CONTENT: &[ContentType] = &[ContentType::Code];

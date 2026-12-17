@@ -184,6 +184,7 @@ fn index_with_covered_chunk() -> CspIndex {
         start_line: start,
         end_line: end,
         parent: None,
+        owner: None,
     };
     let chunk = |path: &str, name: &str, start: u32, end: u32, content: &str| Chunk {
         content: content.to_string(),
@@ -214,6 +215,8 @@ fn index_with_covered_chunk() -> CspIndex {
                     name: "helper".into(),
                     line: 4,
                     caller: Some(0),
+                    qualifier: None,
+                    qualified_only: false,
                 }],
                 ..FileGraph::default()
             },

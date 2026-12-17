@@ -10,6 +10,7 @@ pub(super) fn sym(name: &str, start: u32, end: u32) -> GraphSymbol {
         start_line: start,
         end_line: end,
         parent: None,
+        owner: None,
     }
 }
 
@@ -18,6 +19,8 @@ pub(super) fn call(name: &str, line: u32, caller: Option<u32>) -> CallSite {
         name: name.into(),
         line,
         caller,
+        qualifier: None,
+        qualified_only: false,
     }
 }
 

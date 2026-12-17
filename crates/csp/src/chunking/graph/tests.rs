@@ -16,6 +16,11 @@ fn python() -> Language {
 /// Symbols, calls and imports of `src` as the chunker extracts them, with one
 /// chunk covering the whole file.
 fn facts(src: &str) -> (Vec<GraphSymbol>, Vec<CallSite>, Vec<String>) {
+    let f = graph_facts(src);
+    (f.symbols, f.calls, f.imports)
+}
+
+fn graph_facts(src: &str) -> GraphFacts {
     let mut parser = Parser::new();
     parser.set_language(&python()).unwrap();
     let tree = parser.parse(src, None).unwrap();
@@ -40,6 +45,7 @@ fn symbol(name: &str, kind: &str, lines: (u32, u32, u32), parent: Option<u32>) -
         start_line: lines.1,
         end_line: lines.2,
         parent,
+        owner: None,
     }
 }
 
@@ -48,6 +54,8 @@ fn call(name: &str, line: u32, caller: Option<u32>) -> CallSite {
         name: name.into(),
         line,
         caller,
+        qualifier: None,
+        qualified_only: false,
     }
 }
 
@@ -82,7 +90,10 @@ main()
         vec![
             call("helper", 7, Some(1)),
             call("Store", 10, Some(2)),
-            call("get", 11, Some(2)),
+            CallSite {
+                qualifier: Some("s".into()),
+                ..call("get", 11, Some(2))
+            },
             call("main", 13, None),
         ]
     );
@@ -130,7 +141,12 @@ fn a_language_without_a_graph_query_records_symbols_only() {
         end: src.len(),
     }];
     let (_, spans) = extract_symbols(&tags, &tree, src, &whole);
-    let (symbols, calls, imports) = extract_graph(None, &tree, src, spans);
+    let GraphFacts {
+        symbols,
+        calls,
+        imports,
+        ..
+    } = extract_graph(None, &tree, src, spans);
     assert_eq!(symbols.len(), 1);
     assert!(calls.is_empty() && imports.is_empty());
 }
@@ -257,3 +273,5 @@ fn graph_supplements_compile_and_capture_calls_and_imports() {
         assert_eq!(graph.imports, *wanted_imports, "{language}");
     }
 }
+
+mod qualifiers;

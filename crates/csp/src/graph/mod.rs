@@ -47,6 +47,10 @@ pub struct FileGraph {
     /// source order without duplicates.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub imports: Vec<String>,
+    /// Import alias name → the import specifier it stands for, in a
+    /// deterministic order.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub aliases: BTreeMap<String, String>,
 }
 
 /// A symbol a file defines. Lines are 1-indexed and count `\n` only, like
@@ -66,6 +70,10 @@ pub struct GraphSymbol {
     /// one; `None` when the file itself contains it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<u32>,
+    /// The owning type where `parent` cannot give it: a Rust `impl` target or
+    /// a C++ out-of-line definition's scope.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
 }
 
 /// A call site: the called name as written, and where it is.
@@ -77,9 +85,110 @@ pub struct CallSite {
     /// call; `None` for a call at file level.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub caller: Option<u32>,
+    /// The raw receiver or scope text, set only for a plain dotted or `::`
+    /// path. Capped by [`cap_qualifier`]. Stored as `q`, like `qo` below, to
+    /// keep `graph.json` small, since the key repeats on every qualified call.
+    #[serde(rename = "q", default, skip_serializing_if = "Option::is_none")]
+    pub qualifier: Option<String>,
+    /// The call form was first captured by a qualifier pattern: no pattern
+    /// without `@qualifier` (bundled tags or an earlier csp supplement) matched
+    /// its name node. Qualifier narrowing leaves such a call with no edge when
+    /// no rule narrows it.
+    #[serde(rename = "qo", default, skip_serializing_if = "std::ops::Not::not")]
+    pub qualified_only: bool,
+}
+
+/// Longest qualifier kept, in chars.
+pub const MAX_QUALIFIER_CHARS: usize = 128;
+
+/// Cap a qualifier path at [`MAX_QUALIFIER_CHARS`] by dropping whole leading
+/// segments, so the last segment is never cut. Segments are split on `.` and
+/// `::`. A last segment longer than the cap gives `None`.
+pub fn cap_qualifier(path: &str) -> Option<String> {
+    let mut left = path.chars().count();
+    let mut rest = (left <= MAX_QUALIFIER_CHARS).then_some(path);
+    // One pass: the first segment boundary that leaves at most the cap.
+    let mut chars = path.char_indices().peekable();
+    while rest.is_none() {
+        let (i, c) = chars.next()?;
+        left -= 1;
+        let len = match c {
+            '.' => 1,
+            ':' if chars.peek().is_some_and(|&(_, n)| n == ':') => {
+                chars.next();
+                left -= 1;
+                2
+            }
+            _ => continue,
+        };
+        if left <= MAX_QUALIFIER_CHARS {
+            rest = Some(&path[i + len..]);
+        }
+    }
+    rest.filter(|r| !r.is_empty()).map(str::to_string)
 }
 
 /// Graph facts keyed by indexed path, like the `files` manifest. A file with
 /// no entry had no graph extracted (line-chunked, or its language has no
 /// tags query).
 pub type FileGraphs = BTreeMap<String, FileGraph>;
+
+#[cfg(test)]
+mod qualifier_tests {
+    use super::*;
+
+    #[test]
+    fn short_qualifier_is_kept_whole() {
+        assert_eq!(cap_qualifier("a.b::c").as_deref(), Some("a.b::c"));
+    }
+
+    #[test]
+    fn long_qualifier_drops_leading_segments_and_keeps_the_last() {
+        let seg = "s".repeat(40);
+        let path = format!("{seg}.{seg}::{seg}.{seg}.last");
+        let capped = cap_qualifier(&path).unwrap();
+        assert!(capped.chars().count() <= MAX_QUALIFIER_CHARS);
+        assert!(capped.ends_with(".last"));
+        assert!(path.ends_with(&capped));
+        // Whole segments only: the result starts at a segment boundary.
+        assert!(capped.starts_with(&seg));
+    }
+
+    #[test]
+    fn oversized_single_segment_gives_none() {
+        assert_eq!(cap_qualifier(&"x".repeat(MAX_QUALIFIER_CHARS + 1)), None);
+        let path = format!("a.{}", "x".repeat(MAX_QUALIFIER_CHARS + 1));
+        assert_eq!(cap_qualifier(&path), None);
+    }
+
+    #[test]
+    fn empty_fields_are_not_serialized() {
+        let graph = FileGraph::default();
+        assert_eq!(serde_json::to_string(&graph).unwrap(), "{}");
+        let site = CallSite {
+            name: "f".into(),
+            line: 1,
+            caller: None,
+            qualifier: None,
+            qualified_only: false,
+        };
+        assert_eq!(
+            serde_json::to_string(&site).unwrap(),
+            r#"{"name":"f","line":1}"#
+        );
+    }
+
+    #[test]
+    fn qualifier_fields_use_short_keys_and_round_trip() {
+        let site = CallSite {
+            name: "f".into(),
+            line: 1,
+            caller: None,
+            qualifier: Some("Foo".into()),
+            qualified_only: true,
+        };
+        let json = serde_json::to_string(&site).unwrap();
+        assert_eq!(json, r#"{"name":"f","line":1,"q":"Foo","qo":true}"#);
+        assert_eq!(serde_json::from_str::<CallSite>(&json).unwrap(), site);
+    }
+}
