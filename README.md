@@ -749,7 +749,7 @@ for r in &results {
 }
 ```
 
-`CspIndex::definitions(name)`, `neighbors(&SymbolTarget, limit)` and `impact(&SymbolTarget, &ImpactOptions)` answer the graph queries from the same index and return serializable structs (`csp::graph::DefResult`, `NeighborsResult`, `ImpactResult`). A `SymbolTarget` is `Name(String)` or `Location { file_path, line }`. `neighbors` and `impact` return `Err` with a message naming the range when an option is out of range. The `@pleaseai/csp-sdk` bindings do not expose these queries yet.
+`CspIndex::definitions(name)`, `neighbors(&SymbolTarget, limit)` and `impact(&SymbolTarget, &ImpactOptions)` answer the graph queries from the same index and return serializable structs (`csp::graph::DefResult`, `NeighborsResult`, `ImpactResult`). A `SymbolTarget` is `Name(String)` or `Location { file_path, line }`. `neighbors` and `impact` return `Err` with a message naming the range when an option is out of range. The `@pleaseai/csp-sdk` bindings expose the same three queries (sync), with camelCase fields; a target is `{ name }` or `{ filePath, line }`, and `impact` takes `{ depth, minConfidence, limit }`.
 
 `CspIndex::from_path_incremental(path, &options, index_dir)` builds the same index but reuses the unchanged files of one saved in `index_dir` with `save`. A file that was split by lines only because its grammar couldn't be loaded is re-chunked once that grammar loads. When `index_dir` holds no index, or one built with other settings, it builds in full.
 

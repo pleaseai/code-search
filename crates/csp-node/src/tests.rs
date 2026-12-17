@@ -99,3 +99,72 @@ fn merge_parts_prefixes_paths_and_lists_sources_in_merge_order() {
     let err = merge_parts(twice).err().unwrap();
     assert!(err.contains("more than once"), "{err}");
 }
+
+fn target(name: Option<&str>, file_path: Option<&str>, line: Option<i64>) -> SymbolTarget {
+    SymbolTarget {
+        name: name.map(str::to_string),
+        file_path: file_path.map(str::to_string),
+        line,
+    }
+}
+
+#[test]
+fn a_name_or_a_file_path_with_a_line_is_a_valid_target() {
+    assert_eq!(
+        to_core_target(target(Some("foo"), None, None)),
+        Ok(CoreSymbolTarget::Name("foo".to_string()))
+    );
+    assert_eq!(
+        to_core_target(target(None, Some("a.ts"), Some(3))),
+        Ok(CoreSymbolTarget::Location {
+            file_path: "a.ts".to_string(),
+            line: 3
+        })
+    );
+}
+
+#[test]
+fn any_other_target_combination_is_rejected() {
+    for t in [
+        target(None, None, None),
+        target(Some("foo"), Some("a.ts"), None),
+        target(Some("foo"), Some("a.ts"), Some(3)),
+        target(Some("foo"), None, Some(3)),
+        target(None, Some("a.ts"), None),
+        target(None, None, Some(3)),
+    ] {
+        assert_eq!(
+            to_core_target(t),
+            Err("Pass either name, or filePath and line.".to_string())
+        );
+    }
+}
+
+#[test]
+fn a_negative_limit_is_rejected_instead_of_wrapping() {
+    assert_eq!(
+        to_core_limit(Some(-1)),
+        Err("limit must be at least 1, got -1".to_string())
+    );
+    assert_eq!(to_core_limit(Some(0)), Ok(Some(0)));
+    assert_eq!(to_core_limit(None), Ok(None));
+}
+
+#[test]
+fn omitted_keys_use_the_js_field_names_in_the_core_order() {
+    let omitted = BTreeMap::from([
+        ("tests".to_string(), 1),
+        ("callers".to_string(), 2),
+        ("imported_by".to_string(), 5),
+    ]);
+    let mapped = to_js_omitted(omitted);
+    // The core's sorted order, as the CLI prints it, so JS key order is stable.
+    assert_eq!(
+        mapped.into_iter().collect::<Vec<_>>(),
+        vec![
+            ("callers".to_string(), 2),
+            ("importedBy".to_string(), 5),
+            ("tests".to_string(), 1),
+        ]
+    );
+}

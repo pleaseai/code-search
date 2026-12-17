@@ -64,7 +64,19 @@ both.search('auth middleware')[0].chunk.filePath // e.g. 'web/src/auth.ts'
 both.sources // { api: '/abs/path/api', web: '/abs/path/web' }
 ```
 
-`CspIndex` exposes `fromPath`, `fromGit`, and `loadFromDisk` (async), plus `merge`, `search`, `findRelated`, `save`, and `stats` (sync). `fromPath`'s `indexDir` option is only read: an index there that was built with other settings is ignored and the index is built in full, and nothing is written until you call `save`. `fromGit` rejects `indexDir`. Chunk fields are camel-cased at the JS boundary: `chunk.filePath`, `chunk.startLine`, `chunk.endLine`.
+`CspIndex` exposes `fromPath`, `fromGit`, and `loadFromDisk` (async), plus `merge`, `search`, `findRelated`, `definitions`, `neighbors`, `impact`, `save`, and `stats` (sync). `fromPath`'s `indexDir` option is only read: an index there that was built with other settings is ignored and the index is built in full, and nothing is written until you call `save`. `fromGit` rejects `indexDir`. Chunk fields are camel-cased at the JS boundary: `chunk.filePath`, `chunk.startLine`, `chunk.endLine`.
+
+`definitions(name)`, `neighbors(target, { limit })` and `impact(target, { depth, minConfidence, limit })` answer the graph queries and return plain objects with camelCase fields. A `target` is `{ name }` or `{ filePath, line }`; anything else throws `Pass either name, or filePath and line.` An out-of-range option throws a message naming the range, such as `depth must be between 1 and 10, got 0`.
+
+```ts
+index.definitions('parseConfig').definitions[0].filePath // e.g. 'src/config.ts'
+
+const [group] = index.neighbors({ name: 'parseConfig' }).groups
+group.callers.map(c => `${c.name} (${c.filePath}:${c.callLine})`)
+
+// Transitive callers, nearest first; each has `distance`, `test` and `via`
+index.impact({ name: 'parseConfig' }, { depth: 2 }).groups[0].callers
+```
 
 `CspIndex.merge(parts)` takes `{ source, index }` objects, where `source` is the local path or git URL the index was built from, and returns one index that searches them all. Each repo gets a label, the source's basename (`-2`, `-3`, … on a repeated name), and its file paths become `<label>/<path>`. The `sources` getter maps each label back to its source, in merge order (sorted by source), except that JS lists integer-like labels such as `123` first; it is empty on an index that wasn't merged. The inputs are copied and stay usable. `merge` throws on an empty list, the same repo twice, or indexes built with different models or sparse retrievers, and a merged index lives in memory only: `save` throws on it.
 
