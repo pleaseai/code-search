@@ -64,10 +64,10 @@ Step 2 adds ADR-0013, which amends ADR-0010 §2 (name-only resolution) and §3 (
 - [x] T002 Show `call_lines` in `neighbors` and `impact` through CLI and MCP (file: crates/csp/src/graph/query.rs) (depends on T001) [FR-2, AC-001, AC-002, AC-011]
   Validation: AC-001, AC-002 and AC-011 hold in CLI and MCP JSON. `call_line` equals `call_lines[0]`. The README (EN and KO), `mcp-server.mdx` and `how-it-works.mdx` samples show the field.
   Method: `cargo test --workspace`
-- [ ] T003 Expose `callLines` in the Node SDK (file: crates/csp-node/src/graph.rs) (depends on T002) [FR-2]
+- [x] T003 Expose `callLines` in the Node SDK (file: crates/csp-node/src/graph.rs) (depends on T002) [FR-2]
   Validation: SDK `neighbors` and `impact` return the same lines as the CLI. `index.d.ts`, the SDK README and `library.mdx` document the field.
   Method: `cargo test -p csp-node`, then `bun run build:debug` and `node --test "__test__/*.test.mjs"` in crates/csp-node
-- [ ] T004 Measure step 1 against a fresh 0.1.17 baseline (file: benchmarks/src/run.rs) [FR-8, NFR-2, AC-008, AC-010]
+- [x] T004 Measure step 1 against a fresh 0.1.17 baseline (file: benchmarks/src/run.rs) [FR-8, NFR-2, AC-008, AC-010]
   Validation: the runs on `main` and after step 1 give identical NDCG@10, recall@10 and per-query files. The PR body carries the per-language ambiguous table (AC-008, AC-010).
   Method: `cargo run --release -p csp-bench -- run --per-query <run>.queries.json --output <run>.json` once with `<run>` as `<base>` and once as `<step>`, then `compare <base>.json <step>.json --fail-on-regression --base-queries <base>.queries.json --candidate-queries <step>.queries.json`, which must report every query as same (no up, no down)
 
@@ -134,6 +134,8 @@ Step 2 adds ADR-0013, which amends ADR-0010 §2 (name-only resolution) and §3 (
   Evidence: `cargo test --workspace` → 593 lib + 104 CLI + integration tests passed; new tests assert call_lines [5, 9, 12] in neighbors and [5, 12] in impact, JSON `call_lines` in MCP; docs `bun run typecheck && build && check` ok
 - [x] (2026-12-17 17:00 KST) T003 Expose `callLines` in the Node SDK
   Evidence: `cargo test -p csp-node` → 11 passed; `bun run build:debug` + `node --test "__test__/*.test.mjs"` → 14 pass, 0 fail (incl. callLines [5, 7, 8] in neighbors and impact); `cargo test --workspace` green
+- [x] (2026-12-17 16:20 KST) T004 Measure step 1 against a fresh 0.1.17 baseline
+  Evidence: `csp-bench run --per-query` on 3a80295 (baseline) and on the step 1 head → results JSON byte-identical (and identical to the committed `benchmarks/results/csp-default.json`), all 1,251 per-query records byte-identical, per-language call-graph table identical (NDCG@10 0.8572, recall@10 0.9657). No code change was needed in `benchmarks/src/run.rs`.
 
 ## Decision Log
 
