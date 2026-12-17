@@ -263,6 +263,17 @@ fn group(graph: &CallGraph, id: SymbolId, limit: usize) -> Option<NeighborsGroup
     })
 }
 
+/// The `neighbors` list size with the default filled in, or the error for 0.
+/// Callers run this before loading an index, so a bad limit fails without a
+/// build (#274).
+pub fn neighbor_limit(limit: Option<usize>) -> Result<usize, String> {
+    let limit = limit.unwrap_or(DEFAULT_NEIGHBOR_LIMIT);
+    if limit == 0 {
+        return Err("limit must be at least 1, got 0".to_string());
+    }
+    Ok(limit)
+}
+
 /// Direct callers, callees, tests and imports of the target. Each list holds
 /// at most `limit` entries (default [`DEFAULT_NEIGHBOR_LIMIT`]); a `limit` of
 /// 0 is an error.
@@ -271,10 +282,7 @@ pub fn neighbors(
     target: &SymbolTarget,
     limit: Option<usize>,
 ) -> Result<NeighborsResult, String> {
-    let limit = limit.unwrap_or(DEFAULT_NEIGHBOR_LIMIT);
-    if limit == 0 {
-        return Err("limit must be at least 1, got 0".to_string());
-    }
+    let limit = neighbor_limit(limit)?;
     let mut result = NeighborsResult {
         target: target.clone(),
         groups: Vec::new(),

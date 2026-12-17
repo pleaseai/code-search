@@ -3,7 +3,7 @@
 //! same bytes; errors go to stderr with exit 1.
 
 use clap::Args;
-use csp::graph::ImpactOptions;
+use csp::graph::{neighbor_limit, ImpactOptions};
 use csp::indexing::index::CspIndex;
 use csp::mcp::{def_output, graph_target, impact_output, neighbors_output};
 
@@ -120,7 +120,8 @@ pub(crate) fn answer(index: &CspIndex, query: &Query) -> Result<String, String> 
 fn check(query: &Query) -> Result<(), String> {
     match query {
         Query::Impact { options, .. } => options.validate().map(|_| ()),
-        Query::Def { .. } | Query::Neighbors { .. } => Ok(()),
+        Query::Neighbors { limit, .. } => neighbor_limit(*limit).map(|_| ()),
+        Query::Def { .. } => Ok(()),
     }
 }
 

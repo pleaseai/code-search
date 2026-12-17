@@ -303,6 +303,23 @@ fn impact_rejects_a_bad_option_before_loading_an_index() {
 }
 
 #[test]
+fn neighbors_rejects_a_zero_limit_before_loading_an_index() {
+    let mut cache = IndexCache::with_seam(NeverLoads);
+    let out = neighbors_tool(
+        &mut cache,
+        Some("/tmp/x"),
+        None,
+        Some("parse"),
+        None,
+        None,
+        Some(0),
+        None,
+        CODE,
+    );
+    assert_eq!(out, "limit must be at least 1, got 0");
+}
+
+#[test]
 fn a_target_needs_a_name_or_a_file_and_line() {
     let msg = "Pass either name, or file_path and line.";
     assert!(graph_target(Some("a"), None, None).is_ok());
