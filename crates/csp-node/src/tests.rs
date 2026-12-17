@@ -100,7 +100,7 @@ fn merge_parts_prefixes_paths_and_lists_sources_in_merge_order() {
     assert!(err.contains("more than once"), "{err}");
 }
 
-fn target(name: Option<&str>, file_path: Option<&str>, line: Option<i64>) -> SymbolTarget {
+fn target(name: Option<&str>, file_path: Option<&str>, line: Option<f64>) -> SymbolTarget {
     SymbolTarget {
         name: name.map(str::to_string),
         file_path: file_path.map(str::to_string),
@@ -115,7 +115,7 @@ fn a_name_or_a_file_path_with_a_line_is_a_valid_target() {
         Ok(CoreSymbolTarget::Name("foo".to_string()))
     );
     assert_eq!(
-        to_core_target(target(None, Some("a.ts"), Some(3))),
+        to_core_target(target(None, Some("a.ts"), Some(3.0))),
         Ok(CoreSymbolTarget::Location {
             file_path: "a.ts".to_string(),
             line: 3
@@ -128,10 +128,10 @@ fn any_other_target_combination_is_rejected() {
     for t in [
         target(None, None, None),
         target(Some("foo"), Some("a.ts"), None),
-        target(Some("foo"), Some("a.ts"), Some(3)),
-        target(Some("foo"), None, Some(3)),
+        target(Some("foo"), Some("a.ts"), Some(3.0)),
+        target(Some("foo"), None, Some(3.0)),
         target(None, Some("a.ts"), None),
-        target(None, None, Some(3)),
+        target(None, None, Some(3.0)),
     ] {
         assert_eq!(
             to_core_target(t),
@@ -143,10 +143,10 @@ fn any_other_target_combination_is_rejected() {
 #[test]
 fn a_negative_limit_is_rejected_instead_of_wrapping() {
     assert_eq!(
-        to_core_limit(Some(-1)),
+        to_core_limit(Some(-1.0)),
         Err("limit must be at least 1, got -1".to_string())
     );
-    assert_eq!(to_core_limit(Some(0)), Ok(Some(0)));
+    assert_eq!(to_core_limit(Some(0.0)), Ok(Some(0)));
     assert_eq!(to_core_limit(None), Ok(None));
 }
 
@@ -180,5 +180,39 @@ fn omitted_keys_use_the_js_field_names_in_the_core_order() {
             ("importedBy".to_string(), 5),
             ("tests".to_string(), 1),
         ]
+    );
+}
+
+#[test]
+fn to_integer_accepts_whole_numbers() {
+    assert_eq!(to_integer("limit", 5.0), Ok(5));
+    assert_eq!(to_integer("limit", -1.0), Ok(-1));
+    assert_eq!(
+        to_integer("limit", 9_007_199_254_740_991.0),
+        Ok(9_007_199_254_740_991)
+    );
+}
+
+#[test]
+fn to_integer_rejects_non_integers_with_js_style_values() {
+    assert_eq!(
+        to_integer("depth", 10.9),
+        Err("depth must be an integer, got 10.9".to_string())
+    );
+    assert_eq!(
+        to_integer("line", f64::NAN),
+        Err("line must be an integer, got NaN".to_string())
+    );
+    assert_eq!(
+        to_integer("depth", f64::INFINITY),
+        Err("depth must be an integer, got Infinity".to_string())
+    );
+    assert_eq!(
+        to_integer("limit", f64::NEG_INFINITY),
+        Err("limit must be an integer, got -Infinity".to_string())
+    );
+    assert_eq!(
+        to_integer("limit", 1e20),
+        Err("limit must be an integer, got 100000000000000000000".to_string())
     );
 }

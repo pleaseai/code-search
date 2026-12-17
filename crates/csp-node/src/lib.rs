@@ -122,25 +122,25 @@ pub struct MergePart {
 pub struct SymbolTarget {
     pub name: Option<String>,
     pub file_path: Option<String>,
-    pub line: Option<i64>,
+    pub line: Option<f64>,
 }
 
 /// Options for `neighbors`.
 #[napi(object)]
 pub struct NeighborsOptions {
     /// Maximum entries per list (default 50, at least 1).
-    pub limit: Option<i64>,
+    pub limit: Option<f64>,
 }
 
 /// Options for `impact`.
 #[napi(object)]
 pub struct ImpactOptions {
     /// How many caller hops to walk, 1 to 10 (default 3).
-    pub depth: Option<i64>,
+    pub depth: Option<f64>,
     /// Lowest edge confidence followed, 0 to 1 (default 0.8).
     pub min_confidence: Option<f64>,
     /// Maximum callers per definition (default 50, at least 1).
-    pub limit: Option<i64>,
+    pub limit: Option<f64>,
 }
 
 /// A symbol definition.
@@ -591,7 +591,7 @@ fn impact_for(
         limit: None,
     });
     let core_options = CoreImpactOptions {
-        depth: options.depth,
+        depth: options.depth.map(|d| to_integer("depth", d)).transpose()?,
         min_confidence: options.min_confidence,
         limit: to_core_limit(options.limit)?,
     };
@@ -604,15 +604,38 @@ fn impact_for(
 fn to_core_target(target: SymbolTarget) -> std::result::Result<CoreSymbolTarget, String> {
     match (target.name, target.file_path, target.line) {
         (Some(name), None, None) => Ok(CoreSymbolTarget::Name(name)),
-        (None, Some(file_path), Some(line)) => Ok(CoreSymbolTarget::Location { file_path, line }),
+        (None, Some(file_path), Some(line)) => Ok(CoreSymbolTarget::Location {
+            file_path,
+            line: to_integer("line", line)?,
+        }),
         _ => Err(TARGET_MESSAGE.to_string()),
     }
 }
 
-/// A `limit` taken as `i64` so a negative one is rejected, not wrapped to a
-/// huge unsigned value. 0 passes through; the core rejects it.
-fn to_core_limit(limit: Option<i64>) -> std::result::Result<Option<usize>, String> {
-    match limit {
+/// Largest integer a JS number holds exactly (`Number.MAX_SAFE_INTEGER`).
+const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
+
+/// A JS number accepted as an integer: rejects NaN, infinities, fractions and
+/// magnitudes beyond `Number.MAX_SAFE_INTEGER` instead of silently truncating,
+/// zeroing or saturating them. Messages print the value the way JS does.
+fn to_integer(name: &str, value: f64) -> std::result::Result<i64, String> {
+    if value.is_finite() && value.fract() == 0.0 && value.abs() <= MAX_SAFE_INTEGER {
+        return Ok(value as i64);
+    }
+    let shown = if value.is_nan() {
+        "NaN".to_string()
+    } else if value.is_infinite() {
+        if value > 0.0 { "Infinity" } else { "-Infinity" }.to_string()
+    } else {
+        value.to_string()
+    };
+    Err(format!("{name} must be an integer, got {shown}"))
+}
+
+/// A `limit` taken as a signed integer so a negative one is rejected, not
+/// wrapped to a huge unsigned value. 0 passes through; the core rejects it.
+fn to_core_limit(limit: Option<f64>) -> std::result::Result<Option<usize>, String> {
+    match limit.map(|v| to_integer("limit", v)).transpose()? {
         Some(n) if n < 0 => Err(format!("limit must be at least 1, got {n}")),
         other => Ok(other.map(|n| n as usize)),
     }
@@ -643,7 +666,7 @@ fn to_js_target(target: CoreSymbolTarget) -> SymbolTarget {
         CoreSymbolTarget::Location { file_path, line } => SymbolTarget {
             name: None,
             file_path: Some(file_path),
-            line: Some(line),
+            line: Some(line as f64),
         },
     }
 }

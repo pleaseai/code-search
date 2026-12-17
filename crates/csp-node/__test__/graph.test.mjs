@@ -146,12 +146,20 @@ test('bad impact options throw the core messages', () => {
   assert.throws(() => index.impact(target, { minConfidence: 1.5 }), { message: 'min_confidence must be between 0 and 1, got 1.5' })
   assert.throws(() => index.impact(target, { limit: 0 }), { message: 'limit must be at least 1, got 0' })
   assert.throws(() => index.impact(target, { limit: -1 }), { message: 'limit must be at least 1, got -1' })
+  assert.throws(() => index.impact(target, { depth: 10.9 }), { message: 'depth must be an integer, got 10.9' })
+  assert.throws(() => index.impact(target, { depth: Infinity }), { message: 'depth must be an integer, got Infinity' })
+  assert.throws(() => index.impact(target, { limit: 1e20 }), { message: 'limit must be an integer, got 100000000000000000000' })
 })
 
 test('bad neighbors limits throw', () => {
   const target = { name: 'parseConfig' }
   assert.throws(() => index.neighbors(target, { limit: 0 }), { message: 'limit must be at least 1, got 0' })
   assert.throws(() => index.neighbors(target, { limit: -1 }), { message: 'limit must be at least 1, got -1' })
+  assert.throws(() => index.neighbors(target, { limit: NaN }), { message: 'limit must be an integer, got NaN' })
+})
+
+test('a fractional target line throws', () => {
+  assert.throws(() => index.neighbors({ filePath: 'src/config.ts', line: 2.7 }), { message: 'line must be an integer, got 2.7' })
 })
 
 test('a target must be a name, or a file path with a line', () => {
