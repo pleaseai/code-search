@@ -105,6 +105,11 @@ name = "csp"
 path = "src/bin/csp/main.rs"
 required-features = ["cli"]
 
+# Runs the `csp` binary, so it builds only when the binary does.
+[[test]]
+name = "impact_cli"
+required-features = ["cli"]
+
 [[bench]]
 name = "core"
 harness = false
