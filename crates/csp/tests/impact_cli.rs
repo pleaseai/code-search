@@ -33,8 +33,13 @@ fn assert_rejected_on_a_cold_cache(args: &[&str], message: &str) {
     let out = Command::new(env!("CARGO_BIN_EXE_csp"))
         .args(args)
         .arg(repo.path())
+        // Every cache root csp or its dependencies may honour points into the
+        // empty home, so a write anywhere shows up in the check below.
         .env("HOME", home.path())
         .env("USERPROFILE", home.path())
+        .env("XDG_CACHE_HOME", home.path())
+        .env("HF_HOME", home.path())
+        .env("LOCALAPPDATA", home.path())
         .output()
         .unwrap();
 
