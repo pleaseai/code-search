@@ -18,5 +18,9 @@
 (import_statement
   (import_clause (namespace_import (identifier) @alias))
   source: (string (string_fragment) @import))
+; A default import (`import z from 'm'`) binds `z` to the module too.
+(import_statement
+  (import_clause (identifier) @alias)
+  source: (string (string_fragment) @import))
 ; The receiver of a method call, for qualifier narrowing.
 (call_expression function: (member_expression object: _ @qualifier property: (property_identifier) @name)) @reference.call

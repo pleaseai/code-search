@@ -18,3 +18,5 @@
 ; The receiver of a call, for qualifier narrowing.
 (invocation_expression function: (member_access_expression expression: _ @qualifier name: (identifier) @name)) @reference.call
 (invocation_expression function: (member_access_expression expression: _ @qualifier name: (generic_name (identifier) @name))) @reference.call
+(invocation_expression function: (conditional_access_expression condition: _ @qualifier (member_binding_expression name: (identifier) @name))) @reference.call
+(invocation_expression function: (conditional_access_expression condition: _ @qualifier (member_binding_expression name: (generic_name (identifier) @name)))) @reference.call

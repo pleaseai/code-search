@@ -228,6 +228,40 @@ fn typescript_aliases_narrow_to_the_aliased_module() {
 }
 
 #[test]
+fn an_alias_wins_over_an_imported_file_with_its_name() {
+    // `import * as util from './helpers'; import {x} from './util'; util.f()`.
+    let mut main = caller_file(vec![qcall("f", 5, Some(0), "util", false)]);
+    main.imports = vec!["./helpers".into(), "./util".into()];
+    main.aliases.insert("util".into(), "./helpers".into());
+    let (graphs, chunks) = graph_of(vec![
+        ("src/helpers.ts", file_with(sym("f", 1, 5))),
+        ("src/util.ts", file_with(sym("f", 1, 5))),
+        ("src/main.ts", main),
+    ]);
+    let graph = resolve(&graphs, &chunks, false);
+    assert_eq!(
+        targets(&graph, "src/main.ts"),
+        vec![("src/helpers.ts".into(), "f".into(), 1.0)]
+    );
+}
+
+#[test]
+fn an_alias_shadows_a_same_named_import_even_without_candidates() {
+    // `util` is `./helpers`, which has no `g`: `./util`'s `g` is not the target,
+    // so a call form new to qualifiers gets no edge.
+    let mut main = caller_file(vec![qcall("g", 5, Some(0), "util", true)]);
+    main.imports = vec!["./helpers".into(), "./util".into()];
+    main.aliases.insert("util".into(), "./helpers".into());
+    let (graphs, chunks) = graph_of(vec![
+        ("src/helpers.ts", file_with(sym("f", 1, 5))),
+        ("src/util.ts", file_with(sym("g", 1, 5))),
+        ("src/main.ts", main),
+    ]);
+    let graph = resolve(&graphs, &chunks, false);
+    assert_eq!(targets(&graph, "src/main.ts"), vec![]);
+}
+
+#[test]
 fn rust_scoped_calls_narrow_by_impl_owner_then_module() {
     // `Foo::bar()`: impl methods carry owner `Foo`; a `mod` file is rule 2.
     let imp = |ty: &str| FileGraph {

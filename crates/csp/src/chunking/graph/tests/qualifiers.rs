@@ -25,6 +25,24 @@ fn only_plain_paths_are_qualifiers() {
 }
 
 #[test]
+fn owner_is_the_outer_type_not_a_path_in_its_generic_arguments() {
+    for (text, want) in [
+        ("Foo", Some("Foo")),
+        ("a::b::Foo", Some("Foo")),
+        ("Foo<T>", Some("Foo")),
+        ("Foo<crate::Bar>", Some("Foo")),
+        ("a::Foo<b::Bar<c::Baz>>", Some("Foo")),
+        ("ns::A", Some("A")),
+        ("<Foo as Tr>::Assoc", Some("Assoc")),
+        ("<Foo<T> as a::Tr>::Assoc<U>", Some("Assoc")),
+        ("&Foo", None),
+        ("", None),
+    ] {
+        assert_eq!(owner_name(text).as_deref(), want, "{text}");
+    }
+}
+
+#[test]
 #[ignore = "downloads tree-sitter grammars from GitHub releases"]
 fn java_csharp_and_cpp_calls_carry_qualifiers_and_owners() {
     // Each name node still yields one call; the qualifier is only attached.
@@ -45,7 +63,7 @@ fn java_csharp_and_cpp_calls_carry_qualifiers_and_owners() {
         ),
         (
             "csharp",
-            "class C { void F() { Foo.Bar(); obj.Bar(); this.Bar(); A().B(); base.F(); G(); List<A>.Of(); } }\n",
+            "class C { void F() { Foo.Bar(); obj.Bar(); this.Bar(); A().B(); base.F(); G(); List<A>.Of(); obj?.Baz(); } }\n",
             &[
                 ("Bar", Some("Foo")),
                 ("Bar", Some("obj")),
@@ -55,11 +73,12 @@ fn java_csharp_and_cpp_calls_carry_qualifiers_and_owners() {
                 ("F", None),
                 ("G", None),
                 ("Of", None),
+                ("Baz", Some("obj")),
             ],
         ),
         (
             "cpp",
-            "void A::f() {}\nvoid g() { r = ns::Foo::bar(); obj.bar(); this->bar(); a().b(); k(); }\n",
+            "void A::f() {}\nvoid g() { r = ns::Foo::bar(); obj.bar(); this->bar(); a().b(); k(); ns::Foo::make<T>(); }\n",
             &[
                 ("bar", Some("ns::Foo")),
                 ("bar", Some("obj")),
@@ -67,6 +86,7 @@ fn java_csharp_and_cpp_calls_carry_qualifiers_and_owners() {
                 ("b", None),
                 ("a", None),
                 ("k", None),
+                ("make", Some("Foo")),
             ],
         ),
     ];
@@ -74,6 +94,13 @@ fn java_csharp_and_cpp_calls_carry_qualifiers_and_owners() {
         let ast = crate::chunking::core::try_chunk_with_definitions(src, language, 750)
             .unwrap_or_else(|e| panic!("{language}: {e:?}"));
         let graph = ast.graph.unwrap_or_else(|| panic!("{language}: no graph"));
+        // Exactly the wanted calls: an over-broad pattern adds a call site.
+        assert_eq!(
+            graph.calls.len(),
+            wanted.len(),
+            "{language}: {:?}",
+            graph.calls
+        );
         for (name, qualifier) in wanted {
             assert!(
                 graph
@@ -98,7 +125,11 @@ fn java_csharp_and_cpp_calls_carry_qualifiers_and_owners() {
             .collect();
         match language {
             "java" => assert!(only.contains(&("bar", false)), "{only:?}"),
-            "csharp" => assert!(only.contains(&("Bar", false)), "{only:?}"),
+            "csharp" => {
+                assert!(only.contains(&("Bar", false)), "{only:?}");
+                // `obj?.Baz()` was a call before qualifiers were captured.
+                assert!(only.contains(&("Baz", false)), "{only:?}");
+            }
             _ => {
                 assert!(graph.calls.iter().any(|c| c.name == "bar"
                     && c.qualifier.as_deref() == Some("ns::Foo")
@@ -106,6 +137,10 @@ fn java_csharp_and_cpp_calls_carry_qualifiers_and_owners() {
                 assert!(graph.calls.iter().any(|c| c.name == "bar"
                     && c.qualifier.as_deref() == Some("obj")
                     && !c.qualified_only));
+                assert!(graph
+                    .calls
+                    .iter()
+                    .any(|c| c.name == "make" && c.qualified_only));
             }
         }
         if language == "cpp" {
@@ -144,7 +179,7 @@ fn every_supplement_captures_qualifiers_or_is_listed_without() {
 
 #[test]
 fn offline_python_facts_carry_qualifiers_and_aliases() {
-    let src = "import x as y\nfrom m import a as b, c\n\ndef f(self):\n    y.g()\n    self.h()\n    k().z()\n    plain()\n";
+    let src = "import x as y\nfrom m import a as b, c\nfrom .p import q as w\n\ndef f(self):\n    y.g()\n    self.h()\n    k().z()\n    plain()\n";
     let f = graph_facts(src);
     let q = |name: &str| {
         f.calls
@@ -159,16 +194,18 @@ fn offline_python_facts_carry_qualifiers_and_aliases() {
     assert_eq!(q("plain").qualifier, None);
     assert!(f.calls.iter().all(|c| !c.qualified_only));
     assert_eq!(f.aliases.get("y").map(String::as_str), Some("x"));
-    assert_eq!(f.aliases.get("b").map(String::as_str), Some("m"));
-    assert_eq!(f.aliases.len(), 2);
+    // A `from` import's alias names the imported item within its module.
+    assert_eq!(f.aliases.get("b").map(String::as_str), Some("m.a"));
+    assert_eq!(f.aliases.get("w").map(String::as_str), Some(".p.q"));
+    assert_eq!(f.aliases.len(), 3);
     // The import specifiers are unchanged by the alias captures.
-    assert_eq!(f.imports, ["x", "m"]);
+    assert_eq!(f.imports, ["x", "m", ".p"]);
 }
 
 #[test]
 #[ignore = "downloads tree-sitter grammars from GitHub releases"]
 fn rust_typescript_and_cheap_languages_carry_qualifiers_owners_and_aliases() {
-    let rust = "use a::b as c;\nuse d::e;\nstruct Foo;\nimpl Foo { fn m(&self) { y.f(); self.f(); Foo::bar(); A::new(); k().z(); } }\nimpl<T> Tr for Wrap<T> { fn t(&self) {} }\nfn free() {}\n";
+    let rust = "use a::b as c;\nuse d::e;\nuse g::{h as i, j::{k as l}};\nstruct Foo;\nimpl Foo { fn m(&self) { y.f(); self.f(); Foo::bar(); A::new(); k().z(); } }\nimpl<T> Tr for Wrap<T> { fn t(&self) {} }\nfn free() {}\n";
     let ast = crate::chunking::core::try_chunk_with_definitions(rust, "rust", 750).unwrap();
     let g = ast.graph.unwrap();
     let call = |name: &str, q: Option<&str>| {
@@ -195,10 +232,13 @@ fn rust_typescript_and_cheap_languages_carry_qualifiers_owners_and_aliases() {
     assert_eq!(owner("t").as_deref(), Some("Wrap"));
     assert_eq!(owner("free"), None);
     assert_eq!(g.aliases.get("c").map(String::as_str), Some("a::b"));
-    assert_eq!(g.aliases.len(), 1);
-    assert_eq!(g.imports, ["a::b", "d::e"]);
+    // A nested alias names its full path.
+    assert_eq!(g.aliases.get("i").map(String::as_str), Some("g::h"));
+    assert_eq!(g.aliases.get("l").map(String::as_str), Some("g::j::k"));
+    assert_eq!(g.aliases.len(), 3);
+    assert_eq!(g.imports, ["a::b", "d::e", "g::{h as i, j::{k as l}}"]);
 
-    let ts = "import { x as y } from 'm';\nimport * as ns from 'n';\nimport z from 'o';\nfunction f() { y.g(); this.h(); a().b(); k(); }\n";
+    let ts = "import { x as y } from 'm';\nimport * as ns from 'n';\nimport z from 'o';\nfunction f() { y.g(); this.h(); a().b(); k(); z.d(); }\n";
     let ast = crate::chunking::core::try_chunk_with_definitions(ts, "typescript", 750).unwrap();
     let g = ast.graph.unwrap();
     let find = |name: &str| g.calls.iter().find(|c| c.name == name).unwrap().clone();
@@ -208,7 +248,10 @@ fn rust_typescript_and_cheap_languages_carry_qualifiers_owners_and_aliases() {
     assert!(g.calls.iter().all(|c| !c.qualified_only));
     assert_eq!(g.aliases.get("y").map(String::as_str), Some("m"));
     assert_eq!(g.aliases.get("ns").map(String::as_str), Some("n"));
-    assert_eq!(g.aliases.len(), 2);
+    // A default import binds its name to the module.
+    assert_eq!(find("d").qualifier.as_deref(), Some("z"));
+    assert_eq!(g.aliases.get("z").map(String::as_str), Some("o"));
+    assert_eq!(g.aliases.len(), 3);
     assert_eq!(g.imports, ["m", "n", "o"]);
 
     let cheap: [(&str, &str, &str, &str); 6] = [

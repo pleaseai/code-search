@@ -105,18 +105,27 @@ pub const MAX_QUALIFIER_CHARS: usize = 128;
 /// segments, so the last segment is never cut. Segments are split on `.` and
 /// `::`. A last segment longer than the cap gives `None`.
 pub fn cap_qualifier(path: &str) -> Option<String> {
-    let mut rest = path;
-    while rest.chars().count() > MAX_QUALIFIER_CHARS {
-        let dot = rest.find('.').map(|i| (i, 1));
-        let colons = rest.find("::").map(|i| (i, 2));
-        let (i, len) = match (dot, colons) {
-            (Some(a), Some(b)) => a.min(b),
-            (Some(a), None) | (None, Some(a)) => a,
-            (None, None) => return None,
+    let mut left = path.chars().count();
+    let mut rest = (left <= MAX_QUALIFIER_CHARS).then_some(path);
+    // One pass: the first segment boundary that leaves at most the cap.
+    let mut chars = path.char_indices().peekable();
+    while rest.is_none() {
+        let (i, c) = chars.next()?;
+        left -= 1;
+        let len = match c {
+            '.' => 1,
+            ':' if chars.peek().is_some_and(|&(_, n)| n == ':') => {
+                chars.next();
+                left -= 1;
+                2
+            }
+            _ => continue,
         };
-        rest = &rest[i + len..];
+        if left <= MAX_QUALIFIER_CHARS {
+            rest = Some(&path[i + len..]);
+        }
     }
-    (!rest.is_empty()).then(|| rest.to_string())
+    rest.filter(|r| !r.is_empty()).map(str::to_string)
 }
 
 /// Graph facts keyed by indexed path, like the `files` manifest. A file with

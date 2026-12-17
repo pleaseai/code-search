@@ -19,3 +19,6 @@
 ; field; the qualifier node is the whole callee and extraction strips the name.
 (call_expression function: (qualified_identifier name: (qualified_identifier name: (identifier) @name)) @qualifier) @reference.call
 (call_expression function: (qualified_identifier name: (qualified_identifier name: (qualified_identifier name: (identifier) @name))) @qualifier) @reference.call
+; A nested templated call (`ns::Foo::make<T>()`) takes the inner scope as its
+; qualifier, so the template arguments stay out of it.
+(call_expression function: (qualified_identifier name: (qualified_identifier scope: (_) @qualifier name: (template_function name: (identifier) @name)))) @reference.call

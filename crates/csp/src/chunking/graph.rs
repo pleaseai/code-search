@@ -49,6 +49,7 @@ pub(super) struct GraphQuery {
     import: Option<u32>,
     qualifier: Option<u32>,
     alias: Option<u32>,
+    alias_path: Option<u32>,
 }
 
 /// The facts [`extract_graph`] reads from one file.
@@ -94,8 +95,8 @@ pub(super) fn graph_query_source(
     }
 }
 
-/// Compile `source`, keeping only the patterns with a `@reference.call` or
-/// `@import` capture. A source that fails to compile is reported once and
+/// Compile `source`, keeping only the patterns with a `@reference.call`,
+/// `@import` or `@alias` capture. A source that fails to compile is reported once and
 /// leaves the language without graph facts beyond its symbols.
 pub(super) fn compile_graph_source(
     language: &str,
@@ -117,6 +118,7 @@ pub(super) fn compile_graph_source(
     };
     let call = query.capture_index_for_name("reference.call");
     let import = query.capture_index_for_name("import");
+    let alias = query.capture_index_for_name("alias");
     let mut any_pattern = false;
     for pattern in 0..query.pattern_count() {
         let keeps = query
@@ -124,7 +126,7 @@ pub(super) fn compile_graph_source(
             .iter()
             .enumerate()
             .any(|(index, q)| {
-                *q != CaptureQuantifier::Zero && [call, import].contains(&Some(index as u32))
+                *q != CaptureQuantifier::Zero && [call, import, alias].contains(&Some(index as u32))
             });
         if keeps {
             any_pattern = true;
@@ -137,7 +139,7 @@ pub(super) fn compile_graph_source(
     }
     let name = query.capture_index_for_name("name");
     let qualifier = query.capture_index_for_name("qualifier");
-    let alias = query.capture_index_for_name("alias");
+    let alias_path = query.capture_index_for_name("alias.path");
     Some(GraphQuery {
         query,
         name,
@@ -145,6 +147,7 @@ pub(super) fn compile_graph_source(
         import,
         qualifier,
         alias,
+        alias_path,
     })
 }
 
@@ -193,11 +196,25 @@ fn plain_qualifier(text: &str) -> Option<String> {
     cap_qualifier(text)
 }
 
-/// The owner type named by `text`: its last `::` segment without generic
-/// arguments, when that is a plain identifier.
+/// The owner type named by `text`: the last `::` segment of the path once
+/// everything inside angle brackets is removed, when that is a plain
+/// identifier. So a path in generic arguments (`Foo<crate::Bar>`: `Foo`) never
+/// names the owner, and a projection keeps its tail (`<Foo as Tr>::Assoc`:
+/// `Assoc`).
 fn owner_name(text: &str) -> Option<String> {
-    let last = text.rsplit("::").next()?;
-    let last = last.split('<').next()?.trim();
+    let mut depth = 0usize;
+    let path: String = text
+        .chars()
+        .filter(|&c| {
+            match c {
+                '<' => depth += 1,
+                '>' => depth = depth.saturating_sub(1),
+                _ => return depth == 0,
+            }
+            false
+        })
+        .collect();
+    let last = path.rsplit("::").next()?.trim();
     is_identifier(last).then(|| last.to_string())
 }
 
@@ -234,6 +251,36 @@ fn innermost(spans: &[SymbolSpan], byte: usize) -> Option<u32> {
 
 /// The file's symbols (from `spans`, put in source order) and, when the
 /// grammar has a graph query, its call sites and imports.
+/// The full path an aliased `path` node names: the node's text behind the
+/// paths of its enclosing Rust `scoped_use_list`s (`use a::{b as c}` gives
+/// `a::b`) or the module of its Python `from` import (`from m import a as b`
+/// gives `m.a`, `from . import a as b` gives `.a`).
+fn alias_target(path: tree_sitter::Node, text: &str) -> Option<String> {
+    let src = |node: tree_sitter::Node| node.utf8_text(text.as_bytes()).ok().map(str::trim);
+    let mut target = src(path)?.to_string();
+    let mut node = path;
+    while let Some(parent) = node.parent() {
+        match parent.kind() {
+            "scoped_use_list" => {
+                if let Some(prefix) = parent.child_by_field_name("path").and_then(src) {
+                    target = format!("{prefix}::{target}");
+                }
+            }
+            "import_from_statement" => {
+                if let Some(module) = parent.child_by_field_name("module_name").and_then(src) {
+                    let dot = if module.ends_with('.') { "" } else { "." };
+                    target = format!("{module}{dot}{target}");
+                }
+                break;
+            }
+            "use_declaration" => break,
+            _ => {}
+        }
+        node = parent;
+    }
+    (!target.is_empty()).then_some(target)
+}
+
 pub(super) fn extract_graph(
     graph: Option<&GraphQuery>,
     tree: &Tree,
@@ -277,20 +324,26 @@ pub(super) fn extract_graph(
     while let Some(found) = matches.next() {
         let capture =
             |index: Option<u32>| index.and_then(|ix| found.captures.iter().find(|c| c.index == ix));
-        if let Some(import) = capture(graph.import) {
-            if let Ok(spec) = import.node.utf8_text(text.as_bytes()) {
-                let spec = spec.trim();
-                let alias =
-                    capture(graph.alias).and_then(|a| a.node.utf8_text(text.as_bytes()).ok());
-                if let Some(alias) = alias.filter(|a| !a.is_empty() && !spec.is_empty()) {
-                    aliases
-                        .entry(alias.to_string())
-                        .or_insert_with(|| spec.to_string());
-                }
-                if !spec.is_empty() && seen_imports.insert(spec.to_string()) {
-                    imports.push(spec.to_string());
-                }
+        let spec = capture(graph.import)
+            .and_then(|import| import.node.utf8_text(text.as_bytes()).ok())
+            .map(str::trim)
+            .filter(|spec| !spec.is_empty());
+        if let Some(spec) = spec {
+            if seen_imports.insert(spec.to_string()) {
+                imports.push(spec.to_string());
             }
+        }
+        let alias = capture(graph.alias)
+            .and_then(|a| a.node.utf8_text(text.as_bytes()).ok())
+            .filter(|a| !a.is_empty());
+        // An alias names its `@alias.path` (within the enclosing import), or
+        // else the module the same match imports.
+        let target = match capture(graph.alias_path) {
+            Some(path) => alias_target(path.node, text),
+            None => spec.map(str::to_string),
+        };
+        if let (Some(alias), Some(target)) = (alias, target) {
+            aliases.entry(alias.to_string()).or_insert(target);
         }
         let (Some(call), Some(name)) = (capture(graph.call), capture(graph.name)) else {
             continue;

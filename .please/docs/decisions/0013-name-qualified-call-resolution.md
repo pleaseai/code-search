@@ -30,7 +30,9 @@ stored facts drop it.
    - `INDEX_SCHEMA_VERSION` goes 7 → 8, so every older cache rebuilds.
 2. **Narrow by the qualifier's last segment Q.** Candidates are filtered in this order:
    1. If Q is a type, namespace or module the partition defines, keep the candidates it owns.
-   2. If Q is an alias, or the stem of an imported file, keep the candidates in those files.
+   2. If Q is an import alias, keep the candidates in the files it resolves to. Otherwise, if Q
+      is the stem of an imported file, keep the candidates in that file. An alias names its file
+      exactly, so a same-named imported file never adds candidates beside it.
    3. If a rule leaves nothing, or none applies, keep the bare-name candidates.
 3. **An unnarrowed new call form gets no edge.** A call form first captured in this step (for
    example Rust `Foo::bar()`) that no rule narrows gets no edge, as at 0.1.17. The fallback

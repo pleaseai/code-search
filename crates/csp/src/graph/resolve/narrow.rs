@@ -3,8 +3,9 @@
 //!
 //! The qualifier's last segment Q (split on `.` and `::`) narrows by:
 //! 1. owner: keep the candidates owned by a type, namespace or module named Q;
-//! 2. alias or import: keep the candidates in the files Q's alias, or an
-//!    imported file with stem Q, resolves to.
+//! 2. alias: keep the candidates in the files Q's import alias resolves to;
+//! 3. import: when Q is no alias, keep the candidates in an imported file
+//!    with stem Q.
 //!
 //! When neither rule keeps a candidate the caller falls back to the bare-name
 //! list, except for a call form first captured with a qualifier
@@ -93,17 +94,26 @@ pub(super) fn narrow(
     if !owned.is_empty() {
         return Some(owned);
     }
-    let by_alias = scope.aliased.get(q);
-    let by_stem = |file: u32| {
-        scope.imported.contains(&file)
-            && files
-                .get(file as usize)
-                .is_some_and(|p| module_key(p).rsplit('/').next() == Some(q))
+    // An alias names its module exactly, so it shadows an imported file that
+    // only shares its name, even when the aliased files keep no candidate.
+    let linked = if let Some(aliased) = scope.aliased.get(q) {
+        keep(candidates, |file| aliased.contains(&file))
+    } else {
+        keep(candidates, |file| {
+            scope.imported.contains(&file)
+                && files
+                    .get(file as usize)
+                    .is_some_and(|p| module_key(p).rsplit('/').next() == Some(q))
+        })
     };
-    let linked: Vec<SymbolId> = candidates
+    (!linked.is_empty()).then_some(linked)
+}
+
+/// The candidates whose file passes `in_file`.
+fn keep(candidates: &[SymbolId], in_file: impl Fn(u32) -> bool) -> Vec<SymbolId> {
+    candidates
         .iter()
         .copied()
-        .filter(|c| by_alias.is_some_and(|f| f.contains(&c.file)) || by_stem(c.file))
-        .collect();
-    (!linked.is_empty()).then_some(linked)
+        .filter(|c| in_file(c.file))
+        .collect()
 }

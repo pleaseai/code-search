@@ -1,6 +1,7 @@
 # ADR 0010 — Persist call-graph edges and report covering tests; ship no graph-based ranking signal
 
 - **Status**: Accepted
+  - Amended by [ADR-0013](0013-name-qualified-call-resolution.md). A call written with a qualifier is narrowed by that qualifier before the name rules of §2 apply, and the graph schema of §3 gains the qualifier, owner and alias fields.
 - **Date**: 2026-12-15
 - **Deciders**: csp maintainers
 - **Context**: [Issue #132](https://github.com/pleaseai/code-search/issues/132) (Epic [#129](https://github.com/pleaseai/code-search/issues/129)); track `call-graph-signals-20261215`
