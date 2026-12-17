@@ -85,7 +85,7 @@ Step 2 adds ADR-0013, which amends ADR-0010 §2 (name-only resolution) and §3 (
 - [x] T008 [TDD] Narrow candidates by qualifier, falling back to the bare name (file: crates/csp/src/graph/resolve/narrow.rs) (depends on T005) [FR-4, FR-6, AC-003, AC-004, AC-007, AC-013, AC-012]
   Validation: AC-003, AC-004, AC-007, AC-013 and AC-012's qualified case hold in all six languages' fact shapes; a type defined in two files still splits; lookups stay in the caller's partition; a C++ namespace qualifier never drops an existing link.
   Method: `cargo test -p code-search-please graph::resolve`
-- [ ] T009 Measure step 2 and record the follow-up languages (file: docs/src/content/docs/how-it-works.mdx) (depends on T006, T007, T008) [FR-8, NFR-2, AC-008, AC-010]
+- [x] T009 Measure step 2 and record the follow-up languages (file: docs/src/content/docs/how-it-works.mdx) (depends on T006, T007, T008) [FR-8, NFR-2, AC-008, AC-010]
   Validation: no language's ambiguous share is above its baseline, and NDCG@10, recall@10 and the per-query files equal the step 1 run (AC-008, AC-010). The docs describe qualifier narrowing.
   Method: `cargo run --release -p csp-bench -- run --per-query <run>.queries.json --output <run>.json` once with `<run>` as `<base>` and once as `<step>`, then `compare <base>.json <step>.json --fail-on-regression --base-queries <base>.queries.json --candidate-queries <step>.queries.json`, which must report every query as same (no up, no down)
 
@@ -144,6 +144,8 @@ Step 2 adds ADR-0013, which amends ADR-0010 §2 (name-only resolution) and §3 (
   Evidence: `cargo test -p code-search-please chunking::graph` → 9 passed, 3 ignored; `-- --ignored` → 3 passed (supplements table, java/csharp/cpp, rust/typescript/cheap-languages, real grammars); `cargo test --workspace` green; clippy -D warnings clean
 - [x] (2026-12-17 21:00 KST) T008 Narrow candidates by qualifier, falling back to the bare name
   Evidence: RED `cargo test -p code-search-please graph::resolve` → 10 failed, 28 passed (new narrow_tests, no narrowing yet); GREEN → 38 passed, 0 failed; `cargo test --workspace` green (618 lib, 104 CLI); clippy -D warnings clean
+- [x] (2026-12-17 17:23 KST) T009 Measure step 2 and record the follow-up languages
+  Evidence: `csp-bench run --per-query` on the step 2 head vs the step 1 run → `compare --fail-on-regression` reports 1251 same, 0 up, 0 down; per-query file byte-identical; NDCG@10 0.8572, recall@10 0.9657. Ambiguous share rises nowhere (javascript 51.4→46.4%, rust 93.9→91.2%, csharp 92.0→91.1%, java 96.9→96.6%, cpp 95.3→94.6%, python 69.3→69.0%, ruby 80.0→79.6%, swift 94.8→94.3%, typescript 92.2→91.6%; c, go, elixir, kotlin, lua, scala, sourcepawn unchanged). Unresolved calls fall in java, csharp, python, ruby and typescript; they rise in cpp (+1916) and rust (+5717), each below its count of newly captured call forms (+2035, +7642). graph.json 27.95 → 30.37 MiB (+8.7%) after 70576a2; index time 21.4 s → 23.8 s (1.11×). how-it-works.mdx describes qualifier narrowing and lists the follow-ups; docs typecheck, build and check pass.
 
 ## Decision Log
 
@@ -152,8 +154,11 @@ Step 2 adds ADR-0013, which amends ADR-0010 §2 (name-only resolution) and §3 (
 - 2026-12-17: `self`/`this` narrowing ships in step 3, per the spec's order.
 - 2026-12-17 (T001): T001's "lower-confidence call's line" clause cannot occur: one caller reaches one callee through one name and one candidate list, so all its calls to it share a confidence. Lines still accumulate regardless of confidence.
 - 2026-12-17 (plan review FYI): rule 1 counts namespace and module parents as owners; a call narrowed to its own caller is recursion and gets no edge. Rule 2's file-stem match can mis-narrow a local named like an imported module (`config.get()`) until step 3's binding-first precedence; accepted for step 2.
+- 2026-12-17 (T009): graph.json grew 12.9% with full key names, over the 10% STOP budget. User chose to shrink and re-measure: `CallSite.qualifier` and `qualified_only` serialize as `q` and `qo` (70576a2), giving +8.7%. Schema stays at 8.
 
 ## Surprises & Discoveries
 
 - Observation: C++ `ns::A::h` definitions are not captured by the bundled tags query, so they have no symbol and no owner. T009 lists it as a follow-up.
   Evidence: `void A::f() {}` gives symbol f with owner A; `void ns::A::h() {}` gives no symbol (observed while writing the T006 ignored test).
+- Observation: the new per-call qualifier field, not the new call forms, drives graph.json growth; languages that gained qualifiers grew 12–43% under full key names (rust +43%, go +23%, cpp +16%, java +15%).
+  Evidence: per-repo graph.json sizes from a temporary print in `benchmarks/src/variant.rs` (not committed), on main 465f436 vs the step 2 head.
