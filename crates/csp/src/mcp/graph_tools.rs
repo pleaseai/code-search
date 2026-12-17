@@ -129,6 +129,9 @@ pub fn impact_tool<S: LoadOrBuild>(
         Ok(target) => target,
         Err(e) => return e,
     };
+    if let Err(e) = options.validate() {
+        return e;
+    }
     match get_repo_index(repo, default_source, default_ref, content, cache) {
         Ok(index) => impact_output(&index, &target, options).unwrap_or_else(|e| e),
         Err(e) => e,

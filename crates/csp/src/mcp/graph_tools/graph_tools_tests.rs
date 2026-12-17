@@ -244,6 +244,64 @@ fn impact_returns_the_walk_and_rejects_bad_options() {
     assert_eq!(out, "depth must be between 1 and 10, got 0");
 }
 
+/// Fails the test if a tool loads or builds an index.
+struct NeverLoads;
+impl LoadOrBuild for NeverLoads {
+    fn load_or_build(
+        &self,
+        source: &str,
+        _c: &[ContentType],
+        _r: Option<&str>,
+    ) -> Result<CspIndex, String> {
+        panic!("loaded {source} for a call with a bad option");
+    }
+    fn fingerprint(&self, _s: &str, _c: &[ContentType]) -> Option<String> {
+        None
+    }
+}
+
+#[test]
+fn impact_rejects_a_bad_option_before_loading_an_index() {
+    let cases = [
+        (
+            ImpactOptions {
+                depth: Some(0),
+                ..Default::default()
+            },
+            "depth must be between 1 and 10, got 0",
+        ),
+        (
+            ImpactOptions {
+                min_confidence: Some(1.5),
+                ..Default::default()
+            },
+            "min_confidence must be between 0 and 1, got 1.5",
+        ),
+        (
+            ImpactOptions {
+                limit: Some(0),
+                ..Default::default()
+            },
+            "limit must be at least 1, got 0",
+        ),
+    ];
+    for (options, message) in cases {
+        let mut cache = IndexCache::with_seam(NeverLoads);
+        let out = impact_tool(
+            &mut cache,
+            Some("/tmp/x"),
+            None,
+            Some("parse"),
+            None,
+            None,
+            &options,
+            None,
+            CODE,
+        );
+        assert_eq!(out, message);
+    }
+}
+
 #[test]
 fn a_target_needs_a_name_or_a_file_and_line() {
     let msg = "Pass either name, or file_path and line.";

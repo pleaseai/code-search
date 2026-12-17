@@ -77,22 +77,25 @@ struct Arrival {
     via: SymbolId,
 }
 
-fn validate(options: &ImpactOptions) -> Result<(u32, f64, usize), String> {
-    let depth = options.depth.unwrap_or(DEFAULT_IMPACT_DEPTH);
-    if !(1..=MAX_DEPTH).contains(&depth) {
-        return Err(format!("depth must be between 1 and 10, got {depth}"));
+impl ImpactOptions {
+    /// The options with defaults filled in, as (depth, min_confidence, limit),
+    /// or the error for the first one out of range. Callers run this before
+    /// loading an index, so a bad option fails without a build (#274).
+    pub fn validate(&self) -> Result<(u32, f64, usize), String> {
+        let depth = self.depth.unwrap_or(DEFAULT_IMPACT_DEPTH);
+        if !(1..=MAX_DEPTH).contains(&depth) {
+            return Err(format!("depth must be between 1 and 10, got {depth}"));
+        }
+        let min = self.min_confidence.unwrap_or(DEFAULT_IMPACT_MIN_CONFIDENCE);
+        if !(0.0..=1.0).contains(&min) {
+            return Err(format!("min_confidence must be between 0 and 1, got {min}"));
+        }
+        let limit = self.limit.unwrap_or(DEFAULT_IMPACT_LIMIT);
+        if limit == 0 {
+            return Err("limit must be at least 1, got 0".to_string());
+        }
+        Ok((depth as u32, min, limit))
     }
-    let min = options
-        .min_confidence
-        .unwrap_or(DEFAULT_IMPACT_MIN_CONFIDENCE);
-    if !(0.0..=1.0).contains(&min) {
-        return Err(format!("min_confidence must be between 0 and 1, got {min}"));
-    }
-    let limit = options.limit.unwrap_or(DEFAULT_IMPACT_LIMIT);
-    if limit == 0 {
-        return Err("limit must be at least 1, got 0".to_string());
-    }
-    Ok((depth as u32, min, limit))
 }
 
 /// The sort key of a `via` candidate: (file path, line, name).
@@ -231,7 +234,7 @@ pub fn impact(
     target: &SymbolTarget,
     options: &ImpactOptions,
 ) -> Result<ImpactResult, String> {
-    let (depth, min_confidence, limit) = validate(options)?;
+    let (depth, min_confidence, limit) = options.validate()?;
     let mut result = ImpactResult {
         target: target.clone(),
         depth,

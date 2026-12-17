@@ -116,16 +116,28 @@ pub(crate) fn answer(index: &CspIndex, query: &Query) -> Result<String, String> 
     }
 }
 
-/// Load the index, answer the query, print it; the process exit code.
+/// Reject out-of-range options before any index is loaded or built (#274).
+fn check(query: &Query) -> Result<(), String> {
+    match query {
+        Query::Impact { options, .. } => options.validate().map(|_| ()),
+        Query::Def { .. } | Query::Neighbors { .. } => Ok(()),
+    }
+}
+
+/// Check the options, load the index, answer the query, print it; the process
+/// exit code.
 fn run(source: GraphSource, query: &Query) -> u8 {
     let content = resolve_content(&source.content);
-    let result = search::load_index(
-        source.index.as_deref(),
-        &source.paths,
-        content,
-        source.git_ref,
-    )
-    .and_then(|index| answer(&index, query));
+    let result = check(query)
+        .and_then(|()| {
+            search::load_index(
+                source.index.as_deref(),
+                &source.paths,
+                content,
+                source.git_ref,
+            )
+        })
+        .and_then(|index| answer(&index, query));
     match result {
         Ok(out) => {
             println!("{out}");
