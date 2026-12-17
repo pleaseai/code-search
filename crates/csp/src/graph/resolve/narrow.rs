@@ -47,12 +47,36 @@ impl<'a> FileScope<'a> {
             .aliases
             .iter()
             .map(|(alias, spec)| {
-                let (files, _) = resolve_imports(modules, file, std::slice::from_ref(spec));
+                let resolve = |spec: &str| resolve_imports(modules, file, &[spec.to_string()]).0;
+                let mut files = resolve(spec);
+                // An alias may name an item inside a module (`from .m import
+                // Foo as F` is `.m.Foo`); a relative path has no suffix
+                // fallback in the resolver, so retry with the module.
+                if files.is_empty() {
+                    if let Some(module) = item_module(spec) {
+                        files = resolve(module);
+                    }
+                }
                 (alias.as_str(), files)
             })
             .collect();
         Self { imported, aliased }
     }
+}
+
+/// `spec` without its last item segment (`.m.Foo` → `.m`, `self::a::Item` →
+/// `self::a`), or `None` for a file path or a single segment.
+fn item_module(spec: &str) -> Option<&str> {
+    let (module, item) = match spec.rsplit_once("::") {
+        Some(split) => split,
+        None if !spec.contains('/') => spec.rsplit_once('.')?,
+        None => return None,
+    };
+    let is_item = item
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_alphabetic() || c == '_');
+    (is_item && !module.is_empty()).then_some(module)
 }
 
 /// The name of the type, namespace or module that owns `symbol`: its `owner`,

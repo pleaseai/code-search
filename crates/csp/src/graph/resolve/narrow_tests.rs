@@ -194,6 +194,25 @@ fn python_alias_links_to_the_module_it_imports() {
 }
 
 #[test]
+fn a_relative_alias_of_an_item_links_to_its_module() {
+    // `from .helpers import Foo as F; F.run()`: the alias is `.helpers.Foo`,
+    // which names no file, so it falls back to `.helpers`.
+    let mut main = caller_file(vec![qcall("run", 5, Some(0), "F", false)]);
+    main.imports = vec![".helpers".into(), ".other".into()];
+    main.aliases.insert("F".into(), ".helpers.Foo".into());
+    let (graphs, chunks) = graph_of(vec![
+        ("pkg/helpers.py", file_with(sym("run", 1, 5))),
+        ("pkg/other.py", file_with(sym("run", 1, 5))),
+        ("pkg/main.py", main),
+    ]);
+    let graph = resolve(&graphs, &chunks, false);
+    assert_eq!(
+        targets(&graph, "pkg/main.py"),
+        vec![("pkg/helpers.py".into(), "run".into(), 1.0)]
+    );
+}
+
+#[test]
 fn an_imported_file_stem_narrows_like_a_module() {
     let mut main = caller_file(vec![qcall("f", 5, Some(0), "helpers", false)]);
     main.imports = vec!["helpers".into()];

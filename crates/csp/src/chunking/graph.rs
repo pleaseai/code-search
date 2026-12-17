@@ -249,8 +249,6 @@ fn innermost(spans: &[SymbolSpan], byte: usize) -> Option<u32> {
         .and_then(|i| u32::try_from(i).ok())
 }
 
-/// The file's symbols (from `spans`, put in source order) and, when the
-/// grammar has a graph query, its call sites and imports.
 /// The full path an aliased `path` node names: the node's text behind the
 /// paths of its enclosing Rust `scoped_use_list`s (`use a::{b as c}` gives
 /// `a::b`) or the module of its Python `from` import (`from m import a as b`
@@ -281,6 +279,8 @@ fn alias_target(path: tree_sitter::Node, text: &str) -> Option<String> {
     (!target.is_empty()).then_some(target)
 }
 
+/// The file's symbols (from `spans`, put in source order) and, when the
+/// grammar has a graph query, its call sites and imports.
 pub(super) fn extract_graph(
     graph: Option<&GraphQuery>,
     tree: &Tree,
