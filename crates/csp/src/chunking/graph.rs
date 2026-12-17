@@ -187,6 +187,7 @@ pub(super) fn extract_graph(
             start_line: span.start_line,
             end_line: span.end_line,
             parent: innermost(&spans[..i], span.start_byte),
+            owner: None,
         })
         .collect();
     let Some(graph) = graph else {
@@ -224,6 +225,7 @@ pub(super) fn extract_graph(
             name: called.to_string(),
             line: line_of(name.node.start_position().row),
             caller: innermost(&spans, call.node.start_byte()),
+            qualifier: None,
         };
         calls.push((name.node.start_byte(), site));
     }

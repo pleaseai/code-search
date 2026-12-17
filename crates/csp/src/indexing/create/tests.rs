@@ -322,6 +322,7 @@ fn incremental_reindex_carries_graph_facts_only_for_reused_files() {
             name: name.into(),
             line: 1,
             caller: None,
+            qualifier: None,
         }],
         ..FileGraph::default()
     };

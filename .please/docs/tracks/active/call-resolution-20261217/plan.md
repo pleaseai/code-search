@@ -136,6 +136,8 @@ Step 2 adds ADR-0013, which amends ADR-0010 §2 (name-only resolution) and §3 (
   Evidence: `cargo test -p csp-node` → 11 passed; `bun run build:debug` + `node --test "__test__/*.test.mjs"` → 14 pass, 0 fail (incl. callLines [5, 7, 8] in neighbors and impact); `cargo test --workspace` green
 - [x] (2026-12-17 16:20 KST) T004 Measure step 1 against a fresh 0.1.17 baseline
   Evidence: `csp-bench run --per-query` on 3a80295 (baseline) and on the step 1 head → results JSON byte-identical (and identical to the committed `benchmarks/results/csp-default.json`), all 1,251 per-query records byte-identical, per-language call-graph table identical (NDCG@10 0.8572, recall@10 0.9657). No code change was needed in `benchmarks/src/run.rs`.
+- [x] (2026-12-17 18:00 KST) T005 Add qualifier, owner and alias facts at schema 8, with ADR-0013
+  Evidence: `cargo test -p code-search-please cache_orchestrator` → 0 failed incl. load_or_build_rebuilds_a_schema_7_cache; `cargo test --workspace` green (598 lib + 104 CLI); clippy -D warnings clean; empty fields serialize to `{}` (test)
 
 ## Decision Log
 

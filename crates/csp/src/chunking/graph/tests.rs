@@ -40,6 +40,7 @@ fn symbol(name: &str, kind: &str, lines: (u32, u32, u32), parent: Option<u32>) -
         start_line: lines.1,
         end_line: lines.2,
         parent,
+        owner: None,
     }
 }
 
@@ -48,6 +49,7 @@ fn call(name: &str, line: u32, caller: Option<u32>) -> CallSite {
         name: name.into(),
         line,
         caller,
+        qualifier: None,
     }
 }
 

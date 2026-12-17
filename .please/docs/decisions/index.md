@@ -16,3 +16,4 @@
 | [0010](0010-call-graph-edges-and-signals.md) | Persist call-graph edges and report covering tests; ship no graph-based ranking signal | 2026-12-15 | Accepted |
 | [0011](0011-graph-query-tools.md) | Expose the call graph as def, neighbors and impact queries | 2026-12-15 | Accepted |
 | [0012](0012-search-output-shaping.md) | Search output shaping: signals, span merge and snippet budget | 2026-12-15 | Accepted |
+| [0013](0013-name-qualified-call-resolution.md) | Resolve calls by name and qualifier | 2026-12-17 | Accepted |

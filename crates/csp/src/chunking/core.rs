@@ -669,6 +669,7 @@ fn chunk_tree(
                 symbols,
                 calls,
                 imports,
+                aliases: Default::default(),
             };
             (Some(definitions), Some(graph))
         }

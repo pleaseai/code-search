@@ -172,7 +172,7 @@ enum Prepared {
     Unreadable,
     /// Over `max_file_bytes`; carries the display path for the warning.
     TooLarge(String),
-    Ready(PreparedFile),
+    Ready(Box<PreparedFile>),
 }
 
 struct PreparedFile {
@@ -238,13 +238,13 @@ fn prepare_file(
     } else {
         Payload::Fresh(chunk_and_encode(&bytes, &indexed_path, language, retriever))
     };
-    Prepared::Ready(PreparedFile {
+    Prepared::Ready(Box::new(PreparedFile {
         indexed_path,
         language,
         hash,
         chars,
         payload,
-    })
+    }))
 }
 
 /// Split a previous index into the parts the rebuild consumes: its sparse
@@ -382,7 +382,7 @@ fn create_index_with_grammars(
                     skipped_large.push(display);
                     continue;
                 }
-                Prepared::Ready(file) => file,
+                Prepared::Ready(file) => *file,
             };
             let PreparedFile {
                 indexed_path,
