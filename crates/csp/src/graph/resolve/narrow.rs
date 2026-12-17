@@ -1,0 +1,109 @@
+//! Qualifier narrowing (ADR 0013): a call's qualifier picks among the
+//! same-named candidates before [`super::pick`] scores them.
+//!
+//! The qualifier's last segment Q (split on `.` and `::`) narrows by:
+//! 1. owner: keep the candidates owned by a type, namespace or module named Q;
+//! 2. alias or import: keep the candidates in the files Q's alias, or an
+//!    imported file with stem Q, resolves to.
+//!
+//! When neither rule keeps a candidate the caller falls back to the bare-name
+//! list, except for a call form first captured with a qualifier
+//! (`CallSite::qualified_only`), which then gets no edge.
+
+use std::collections::{HashMap, HashSet};
+
+use super::{FileGraph, SymbolId};
+use crate::graph::imports::{module_key, resolve_imports, ModuleIndex};
+use crate::graph::CallSite;
+
+/// Qualifiers that name the receiver, not a type; step 3 resolves them.
+const SELF_LIKE: [&str; 5] = ["self", "this", "Self", "cls", "super"];
+
+/// The last segment of a qualifier path.
+fn last_segment(qualifier: &str) -> &str {
+    qualifier
+        .rsplit("::")
+        .next()
+        .and_then(|s| s.rsplit('.').next())
+        .unwrap_or(qualifier)
+}
+
+/// What narrowing reads about the caller's file.
+pub(super) struct FileScope<'a> {
+    pub(super) imported: &'a HashSet<u32>,
+    /// Alias name → the files its specifier resolves to.
+    pub(super) aliased: HashMap<&'a str, HashSet<u32>>,
+}
+
+impl<'a> FileScope<'a> {
+    pub(super) fn new(
+        graph: &'a FileGraph,
+        imported: &'a HashSet<u32>,
+        modules: &ModuleIndex,
+        file: (u32, &str),
+    ) -> Self {
+        let aliased = graph
+            .aliases
+            .iter()
+            .map(|(alias, spec)| {
+                let (files, _) = resolve_imports(modules, file, std::slice::from_ref(spec));
+                (alias.as_str(), files)
+            })
+            .collect();
+        Self { imported, aliased }
+    }
+}
+
+/// The name of the type, namespace or module that owns `symbol`: its `owner`,
+/// else its nearest parent that is not a function or method.
+fn owner_of(symbols: &[crate::graph::GraphSymbol], symbol: u32) -> Option<&str> {
+    let s = symbols.get(symbol as usize)?;
+    if let Some(owner) = &s.owner {
+        return Some(owner);
+    }
+    let mut parent = s.parent;
+    while let Some(p) = parent {
+        let up = symbols.get(p as usize)?;
+        if !matches!(up.kind.as_str(), "function" | "method") {
+            return Some(&up.name);
+        }
+        parent = up.parent;
+    }
+    None
+}
+
+/// The candidates `call` narrows to, or `None` when no rule applies or none
+/// keeps a candidate. `files` and `facts` are indexed by file id.
+pub(super) fn narrow(
+    call: &CallSite,
+    scope: &FileScope,
+    files: &[String],
+    facts: &[&FileGraph],
+    candidates: &[SymbolId],
+) -> Option<Vec<SymbolId>> {
+    let q = last_segment(call.qualifier.as_deref()?);
+    if q.is_empty() || SELF_LIKE.contains(&q) {
+        return None;
+    }
+    let owned: Vec<SymbolId> = candidates
+        .iter()
+        .copied()
+        .filter(|c| owner_of(&facts[c.file as usize].symbols, c.symbol) == Some(q))
+        .collect();
+    if !owned.is_empty() {
+        return Some(owned);
+    }
+    let by_alias = scope.aliased.get(q);
+    let by_stem = |file: u32| {
+        scope.imported.contains(&file)
+            && files
+                .get(file as usize)
+                .is_some_and(|p| module_key(p).rsplit('/').next() == Some(q))
+    };
+    let linked: Vec<SymbolId> = candidates
+        .iter()
+        .copied()
+        .filter(|c| by_alias.is_some_and(|f| f.contains(&c.file)) || by_stem(c.file))
+        .collect();
+    (!linked.is_empty()).then_some(linked)
+}

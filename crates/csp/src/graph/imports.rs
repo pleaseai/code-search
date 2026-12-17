@@ -86,7 +86,7 @@ fn strip_extension(path: &str) -> &str {
 
 /// The module key of an indexed file path: without its extension, and
 /// without a trailing directory file name (`a/mod.rs` → `a`).
-fn module_key(path: &str) -> String {
+pub(super) fn module_key(path: &str) -> String {
     let path = slashed(path);
     let stem = strip_extension(&path);
     let extension = path.get(stem.len() + 1..).unwrap_or("");

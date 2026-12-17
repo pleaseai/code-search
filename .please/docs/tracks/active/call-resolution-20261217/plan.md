@@ -142,6 +142,8 @@ Step 2 adds ADR-0013, which amends ADR-0010 §2 (name-only resolution) and §3 (
   Evidence: `cargo test -p code-search-please chunking::graph` → 7 passed, 2 ignored; with `-- --ignored` → 2 passed (supplements table + java_csharp_and_cpp_calls_carry_qualifiers_and_owners, real grammars); `cargo test --workspace` green; clippy -D warnings clean
 - [x] (2026-12-17 20:00 KST) T007 Capture qualifiers, owners and aliases for TypeScript, Python and Rust, plus cheap qualifiers elsewhere
   Evidence: `cargo test -p code-search-please chunking::graph` → 9 passed, 3 ignored; `-- --ignored` → 3 passed (supplements table, java/csharp/cpp, rust/typescript/cheap-languages, real grammars); `cargo test --workspace` green; clippy -D warnings clean
+- [x] (2026-12-17 21:00 KST) T008 Narrow candidates by qualifier, falling back to the bare name
+  Evidence: RED `cargo test -p code-search-please graph::resolve` → 10 failed, 28 passed (new narrow_tests, no narrowing yet); GREEN → 38 passed, 0 failed; `cargo test --workspace` green (618 lib, 104 CLI); clippy -D warnings clean
 
 ## Decision Log
 
