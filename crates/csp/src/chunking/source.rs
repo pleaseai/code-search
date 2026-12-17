@@ -21,10 +21,12 @@ pub const DESIRED_CHUNK_LENGTH_CHARS: usize = 750;
 /// fallback, the line numbering below, the extension → language map in
 /// `indexing/files.rs`, or which definitions are extracted (the tags queries,
 /// `DEFINITION_KINDS`, the attribution to chunks), or which call-graph facts
-/// are extracted (the graph queries in `chunking/graph.rs`). A bump makes every
-/// cached index rebuild in full (ADR-0005). `DESIRED_CHUNK_LENGTH_CHARS` is
-/// recorded separately. v2: call-graph facts (#132).
-pub const CHUNKER_VERSION: u32 = 2;
+/// are extracted (the graph queries in `chunking/graph.rs`, and which files
+/// count as tests: `is_test_path`, stored as `FileGraph::test`). A bump makes
+/// every cached index rebuild in full (ADR-0005). `DESIRED_CHUNK_LENGTH_CHARS`
+/// is recorded separately. v2: call-graph facts (#132). v3: Rust in-module test
+/// files count as tests (#278).
+pub const CHUNKER_VERSION: u32 = 3;
 
 /// The chunks of one file, plus why it was line-chunked when it had a grammar.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -33,7 +33,8 @@ fn compile(pattern: &str) -> Regex {
     Regex::new(pattern).expect("penalty regex is valid")
 }
 
-/// Test files across common languages (see the upstream `TEST_FILE_RE`).
+/// Test files across common languages (see the upstream `TEST_FILE_RE`), plus
+/// Rust in-module test files, which upstream does not match (#278).
 static TEST_FILE_RE: LazyLock<Regex> = LazyLock::new(|| {
     compile(concat!(
         r"(?:^|/)(?:",
@@ -51,6 +52,7 @@ static TEST_FILE_RE: LazyLock<Regex> = LazyLock::new(|| {
         r"|[^/]*_test\.dart|test_[^/]*\.dart",
         r"|[^/]*_spec\.lua|[^/]*_test\.lua|test_[^/]*\.lua",
         r"|test_helper[^/]*\.\w+",
+        r"|tests\.rs|[^/]*_tests?\.rs",
         r")$",
     ))
 });
@@ -303,6 +305,27 @@ mod tests {
             assert!(is_test_path(path), "{path}");
         }
         for path in ["src/a.py", "src/testing_utils.py", "contest/a.rs"] {
+            assert!(!is_test_path(path), "{path}");
+        }
+    }
+
+    #[test]
+    fn rust_in_module_test_files_are_test_paths() {
+        for path in [
+            "src/search/tests.rs",
+            "tests.rs",
+            "src/search/signals_tests.rs",
+            "src/foo_test.rs",
+            "src\\mcp\\repo_tests.rs",
+        ] {
+            assert!(is_test_path(path), "{path}");
+        }
+        for path in [
+            "src/tests_util.rs",
+            "src/attest.rs",
+            "src/contests.rs",
+            "src/tests.rsx",
+        ] {
             assert!(!is_test_path(path), "{path}");
         }
     }
