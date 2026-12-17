@@ -259,3 +259,102 @@ fn graph_supplements_compile_and_capture_calls_and_imports() {
         assert_eq!(graph.imports, *wanted_imports, "{language}");
     }
 }
+
+#[test]
+fn only_plain_paths_are_qualifiers() {
+    for (text, want) in [
+        ("Foo", Some("Foo")),
+        ("obj", Some("obj")),
+        ("this", Some("this")),
+        ("a.b.c", Some("a.b.c")),
+        ("ns::Foo", Some("ns::Foo")),
+        ("a()", None),
+        ("super", None),
+        ("base", None),
+        ("List<A>", None),
+        ("a[0]", None),
+        ("a->b", None),
+        ("\"s\"", None),
+        ("1", None),
+        ("", None),
+    ] {
+        assert_eq!(plain_qualifier(text).as_deref(), want, "{text}");
+    }
+}
+
+#[test]
+#[ignore = "downloads tree-sitter grammars from GitHub releases"]
+fn java_csharp_and_cpp_calls_carry_qualifiers_and_owners() {
+    // Each name node still yields one call; the qualifier is only attached.
+    type Wanted<'a> = &'a [(&'a str, Option<&'a str>)];
+    let cases: [(&str, &str, Wanted); 3] = [
+        (
+            "java",
+            "class C { void f() { Foo.bar(); obj.bar(); this.bar(); a().b(); super.f(); g(); } }\n",
+            &[
+                ("bar", Some("Foo")),
+                ("bar", Some("obj")),
+                ("bar", Some("this")),
+                ("b", None),
+                ("a", None),
+                ("f", None),
+                ("g", None),
+            ],
+        ),
+        (
+            "csharp",
+            "class C { void F() { Foo.Bar(); obj.Bar(); this.Bar(); A().B(); base.F(); G(); List<A>.Of(); } }\n",
+            &[
+                ("Bar", Some("Foo")),
+                ("Bar", Some("obj")),
+                ("Bar", Some("this")),
+                ("B", None),
+                ("A", None),
+                ("F", None),
+                ("G", None),
+                ("Of", None),
+            ],
+        ),
+        (
+            "cpp",
+            "void A::f() {}\nvoid g() { r = ns::Foo::bar(); obj.bar(); this->bar(); a().b(); k(); }\n",
+            &[
+                ("bar", Some("ns::Foo")),
+                ("bar", Some("obj")),
+                ("bar", Some("this")),
+                ("b", None),
+                ("a", None),
+                ("k", None),
+            ],
+        ),
+    ];
+    for (language, src, wanted) in cases {
+        let ast = crate::chunking::core::try_chunk_with_definitions(src, language, 750)
+            .unwrap_or_else(|e| panic!("{language}: {e:?}"));
+        let graph = ast.graph.unwrap_or_else(|| panic!("{language}: no graph"));
+        for (name, qualifier) in wanted {
+            assert!(
+                graph
+                    .calls
+                    .iter()
+                    .any(|c| c.name == *name && c.qualifier.as_deref() == *qualifier),
+                "{language}: {name} / {qualifier:?} not in {:?}",
+                graph.calls
+            );
+        }
+        // One call per name node: no name is listed twice on a line.
+        let mut seen = HashSet::new();
+        for c in &graph.calls {
+            let key = (c.line, c.name.clone(), c.qualifier.clone());
+            assert!(seen.insert(key), "{language}: duplicate call {c:?}");
+        }
+        if language == "cpp" {
+            let owners: Vec<(&str, Option<&str>)> = graph
+                .symbols
+                .iter()
+                .map(|s| (s.name.as_str(), s.owner.as_deref()))
+                .collect();
+            assert!(owners.contains(&("f", Some("A"))), "{owners:?}");
+        }
+    }
+}

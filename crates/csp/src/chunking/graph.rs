@@ -8,12 +8,12 @@
 //! with a `@reference.call` capture and a `@name`; an import is an `@import`
 //! capture's text.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use tree_sitter::{CaptureQuantifier, Language, Query, QueryCursor, StreamingIterator, Tree};
 
 use super::core::warn_once;
-use crate::graph::{CallSite, GraphSymbol};
+use crate::graph::{cap_qualifier, CallSite, GraphSymbol};
 
 /// csp's graph supplements, keyed by grammar name.
 const GRAPH_SUPPLEMENTS: [(&str, &str); 16] = [
@@ -47,6 +47,7 @@ pub(super) struct GraphQuery {
     name: Option<u32>,
     call: Option<u32>,
     import: Option<u32>,
+    qualifier: Option<u32>,
 }
 
 /// A symbol with the byte range of its whole definition, as definition
@@ -60,6 +61,8 @@ pub(super) struct SymbolSpan {
     pub(super) end_byte: usize,
     pub(super) start_line: u32,
     pub(super) end_line: u32,
+    /// The owning type of a C++ out-of-line definition (`void A::f() {}`).
+    pub(super) owner: Option<String>,
 }
 
 /// The graph query source: `bundled` (the grammar's tags query, when it has
@@ -124,11 +127,13 @@ pub(super) fn compile_graph_source(
         return None;
     }
     let name = query.capture_index_for_name("name");
+    let qualifier = query.capture_index_for_name("qualifier");
     Some(GraphQuery {
         query,
         name,
         call,
         import,
+        qualifier,
     })
 }
 
@@ -151,8 +156,46 @@ impl SymbolSpan {
             end_byte: def.end_byte(),
             start_line: line_of(def.start_position().row),
             end_line: line_of(def.end_position().row),
+            owner: None,
         }
     }
+}
+
+/// Whether `s` is a plain identifier (letters, digits, `_`, `$`; not starting
+/// with a digit).
+fn is_identifier(s: &str) -> bool {
+    let mut chars = s.chars();
+    chars
+        .next()
+        .is_some_and(|c| c.is_alphabetic() || c == '_' || c == '$')
+        && chars.all(|c| c.is_alphanumeric() || c == '_' || c == '$')
+}
+
+/// The qualifier for a receiver or scope node's text: set only for a plain
+/// dotted or `::` path of identifiers, so calls, generics, indexing and
+/// literals give `None`. `super` and `base` are not qualifiers; `this` is.
+fn plain_qualifier(text: &str) -> Option<String> {
+    let mut segments = text.split("::").flat_map(|part| part.split('.'));
+    if !segments.all(|s| is_identifier(s) && !matches!(s, "super" | "base" | "null" | "nullptr")) {
+        return None;
+    }
+    cap_qualifier(text)
+}
+
+/// The owner of a definition whose name node sits in a `A::f` or `ns::A::f`
+/// scoped name: the last scope segment, without template arguments.
+pub(super) fn scope_owner(name_node: tree_sitter::Node, text: &str) -> Option<String> {
+    let parent = name_node.parent()?;
+    if parent.kind() != "qualified_identifier" {
+        return None;
+    }
+    let scope = parent
+        .child_by_field_name("scope")?
+        .utf8_text(text.as_bytes())
+        .ok()?;
+    let last = scope.rsplit("::").next()?;
+    let last = last.split('<').next()?.trim();
+    is_identifier(last).then(|| last.to_string())
 }
 
 /// The innermost of `spans` (sorted by start byte) whose range contains `byte`.
@@ -187,16 +230,16 @@ pub(super) fn extract_graph(
             start_line: span.start_line,
             end_line: span.end_line,
             parent: innermost(&spans[..i], span.start_byte),
-            owner: None,
+            owner: span.owner.clone(),
         })
         .collect();
     let Some(graph) = graph else {
         return (symbols, Vec::new(), Vec::new());
     };
 
-    let mut calls = Vec::new();
+    let mut calls: Vec<(usize, CallSite)> = Vec::new();
     let mut imports: Vec<String> = Vec::new();
-    let mut seen_calls: HashSet<usize> = HashSet::new();
+    let mut seen_calls: HashMap<usize, usize> = HashMap::new();
     let mut seen_imports: HashSet<String> = HashSet::new();
     let mut cursor = QueryCursor::new();
     let mut matches = cursor.matches(&graph.query, tree.root_node(), text.as_bytes());
@@ -214,10 +257,29 @@ pub(super) fn extract_graph(
         let (Some(call), Some(name)) = (capture(graph.call), capture(graph.name)) else {
             continue;
         };
-        // One name node can match several patterns; the first match wins.
-        if !seen_calls.insert(name.node.start_byte()) {
+        let qualifier = capture(graph.qualifier)
+            .and_then(|q| {
+                // A qualifier node that ends where the name does is the whole
+                // scoped callee (`ns::Foo::bar`); the scope is what precedes
+                // the last `::`.
+                let end = if q.node.end_byte() == name.node.end_byte() {
+                    name.node.start_byte().checked_sub(2)?
+                } else {
+                    q.node.end_byte()
+                };
+                text.get(q.node.start_byte()..end)
+            })
+            .and_then(plain_qualifier);
+        // One name node can match several patterns; the first match makes the
+        // call. A later match that carries a qualifier sets it on that call.
+        if let Some(&at) = seen_calls.get(&name.node.start_byte()) {
+            let site: &mut CallSite = &mut calls[at].1;
+            if site.qualifier.is_none() {
+                site.qualifier = qualifier;
+            }
             continue;
         }
+        seen_calls.insert(name.node.start_byte(), calls.len());
         let Ok(called) = name.node.utf8_text(text.as_bytes()) else {
             continue;
         };
@@ -225,7 +287,7 @@ pub(super) fn extract_graph(
             name: called.to_string(),
             line: line_of(name.node.start_position().row),
             caller: innermost(&spans, call.node.start_byte()),
-            qualifier: None,
+            qualifier,
         };
         calls.push((name.node.start_byte(), site));
     }

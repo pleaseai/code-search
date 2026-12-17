@@ -14,3 +14,7 @@
 
 (using_directive (qualified_name) @import)
 (using_directive . (identifier) @import .)
+
+; The receiver of a call, for qualifier narrowing.
+(invocation_expression function: (member_access_expression expression: _ @qualifier name: (identifier) @name)) @reference.call
+(invocation_expression function: (member_access_expression expression: _ @qualifier name: (generic_name (identifier) @name))) @reference.call

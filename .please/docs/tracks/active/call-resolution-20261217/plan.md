@@ -138,6 +138,8 @@ Step 2 adds ADR-0013, which amends ADR-0010 §2 (name-only resolution) and §3 (
   Evidence: `csp-bench run --per-query` on 3a80295 (baseline) and on the step 1 head → results JSON byte-identical (and identical to the committed `benchmarks/results/csp-default.json`), all 1,251 per-query records byte-identical, per-language call-graph table identical (NDCG@10 0.8572, recall@10 0.9657). No code change was needed in `benchmarks/src/run.rs`.
 - [x] (2026-12-17 18:00 KST) T005 Add qualifier, owner and alias facts at schema 8, with ADR-0013
   Evidence: `cargo test -p code-search-please cache_orchestrator` → 0 failed incl. load_or_build_rebuilds_a_schema_7_cache; `cargo test --workspace` green (598 lib + 104 CLI); clippy -D warnings clean; empty fields serialize to `{}` (test)
+- [x] (2026-12-17 19:00 KST) T006 Capture qualifiers and owners for Java, C# and C++
+  Evidence: `cargo test -p code-search-please chunking::graph` → 7 passed, 2 ignored; with `-- --ignored` → 2 passed (supplements table + java_csharp_and_cpp_calls_carry_qualifiers_and_owners, real grammars); `cargo test --workspace` green; clippy -D warnings clean
 
 ## Decision Log
 

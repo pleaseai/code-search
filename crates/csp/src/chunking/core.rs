@@ -345,7 +345,9 @@ pub(super) fn extract_symbols(
         let Ok(name) = node.utf8_text(text.as_bytes()) else {
             continue;
         };
-        spans.push(SymbolSpan::new(name.to_string(), kind, node, def_node));
+        let mut span = SymbolSpan::new(name.to_string(), kind, node, def_node);
+        span.owner = super::graph::scope_owner(node, text);
+        spans.push(span);
         per_chunk[slot].push(Definition {
             name: name.to_string(),
             kind: kind.to_string(),

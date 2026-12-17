@@ -10,3 +10,12 @@
 
 (preproc_include path: (string_literal (string_content) @import))
 (preproc_include path: (system_lib_string) @import)
+
+; The receiver or scope of a call, for qualifier narrowing.
+(call_expression function: (field_expression argument: (_) @qualifier field: (field_identifier) @name)) @reference.call
+(call_expression function: (qualified_identifier scope: (_) @qualifier name: (identifier) @name)) @reference.call
+(call_expression function: (qualified_identifier scope: (_) @qualifier name: (template_function name: (identifier) @name))) @reference.call
+; A nested scope (`ns::Foo::bar`) parses as a qualified name in the name
+; field; the qualifier node is the whole callee and extraction strips the name.
+(call_expression function: (qualified_identifier name: (qualified_identifier name: (identifier) @name)) @qualifier) @reference.call
+(call_expression function: (qualified_identifier name: (qualified_identifier name: (qualified_identifier name: (identifier) @name))) @qualifier) @reference.call
