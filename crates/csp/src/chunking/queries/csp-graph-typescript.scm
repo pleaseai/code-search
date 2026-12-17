@@ -24,3 +24,21 @@
   source: (string (string_fragment) @import))
 ; The receiver of a method call, for qualifier narrowing.
 (call_expression function: (member_expression object: _ @qualifier property: (property_identifier) @name)) @reference.call
+
+; Receiver bindings, for receiver narrowing: annotated locals and parameters,
+; `const x = new A()`, class fields and parameter properties
+; (`constructor(private repo: A)`).
+(variable_declarator name: (identifier) @binding.name type: (type_annotation (_) @binding.type))
+(variable_declarator name: (identifier) @binding.name !type value: (new_expression constructor: (_) @binding.type))
+(required_parameter pattern: (identifier) @binding.name type: (type_annotation (_) @binding.type))
+(optional_parameter pattern: (identifier) @binding.name type: (type_annotation (_) @binding.type))
+(required_parameter (accessibility_modifier) pattern: (identifier) @binding.field type: (type_annotation (_) @binding.type))
+(public_field_definition name: (property_identifier) @binding.field type: (type_annotation (_) @binding.type))
+(public_field_definition name: (property_identifier) @binding.field !type value: (new_expression constructor: (_) @binding.type))
+; Untyped parameters (no `@binding.type`) declare the name with an unknown
+; type, so an outer binding of it does not type the parameter.
+(required_parameter pattern: (identifier) @binding.name !type)
+(optional_parameter pattern: (identifier) @binding.name !type)
+(arrow_function parameter: (identifier) @binding.name)
+; A rest parameter holds an array, whatever its element type.
+(required_parameter pattern: (rest_pattern (identifier) @binding.name))

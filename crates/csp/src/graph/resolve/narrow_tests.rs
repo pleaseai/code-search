@@ -6,7 +6,7 @@ use super::*;
 use crate::graph::CallSite;
 
 /// A type-like or member symbol with an explicit kind, parent and owner.
-fn member(
+pub(super) fn member(
     name: &str,
     kind: &str,
     lines: (u32, u32),
@@ -21,7 +21,13 @@ fn member(
     }
 }
 
-fn qcall(name: &str, line: u32, caller: Option<u32>, qualifier: &str, only: bool) -> CallSite {
+pub(super) fn qcall(
+    name: &str,
+    line: u32,
+    caller: Option<u32>,
+    qualifier: &str,
+    only: bool,
+) -> CallSite {
     CallSite {
         name: name.into(),
         line,
@@ -37,7 +43,7 @@ fn caller_fn() -> GraphSymbol {
 
 /// Callee `file::name` edges of every call from "main" in `caller_path`, with
 /// confidence.
-fn targets(graph: &CallGraph, caller_path: &str) -> Vec<(String, String, f64)> {
+pub(super) fn targets(graph: &CallGraph, caller_path: &str) -> Vec<(String, String, f64)> {
     graph
         .edges()
         .iter()
@@ -52,7 +58,7 @@ fn targets(graph: &CallGraph, caller_path: &str) -> Vec<(String, String, f64)> {
         .collect()
 }
 
-fn named_class(class: &str, method: &str) -> FileGraph {
+pub(super) fn named_class(class: &str, method: &str) -> FileGraph {
     FileGraph {
         symbols: vec![
             member(class, "class", (1, 20), None, None),
@@ -62,7 +68,7 @@ fn named_class(class: &str, method: &str) -> FileGraph {
     }
 }
 
-fn caller_file(calls: Vec<CallSite>) -> FileGraph {
+pub(super) fn caller_file(calls: Vec<CallSite>) -> FileGraph {
     FileGraph {
         symbols: vec![caller_fn()],
         calls,
@@ -144,7 +150,7 @@ fn a_namespace_without_a_symbol_never_drops_an_existing_link() {
     );
 }
 
-fn file_with(symbol: GraphSymbol) -> FileGraph {
+pub(super) fn file_with(symbol: GraphSymbol) -> FileGraph {
     FileGraph {
         symbols: vec![symbol],
         ..FileGraph::default()

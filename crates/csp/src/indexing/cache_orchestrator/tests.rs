@@ -736,17 +736,29 @@ fn load_or_build_rebuilds_a_schema_5_cache() {
 fn load_or_build_rebuilds_a_schema_7_cache() {
     // A cache written by csp 0.1.17 (schema 7) has call sites without
     // qualifiers, owners and aliases: it is rebuilt, not reused incrementally.
+    assert_old_graph_schema_is_rebuilt(7);
+}
+
+#[test]
+fn load_or_build_rebuilds_a_schema_8_cache() {
+    // A schema-8 cache has no receiver bindings: rebuilt, not read as if its
+    // call facts were complete (AC-009).
+    assert_old_graph_schema_is_rebuilt(8);
+}
+
+fn assert_old_graph_schema_is_rebuilt(version: u32) {
     let home = tempdir().unwrap();
     let (src, cache_dir) = build_valid_cache(home.path());
     let src_str = src.path().to_string_lossy().into_owned();
     let manifest_path = cache_dir.join("manifest.json");
     let mut manifest = read_json(&manifest_path);
-    manifest["schemaVersion"] = serde_json::json!(7);
+    manifest["schemaVersion"] = serde_json::json!(version);
     write_json(&manifest_path, &manifest);
+    let stale = format!("stale schema-{version} chunk");
     let chunks_path = cache_dir.join("chunks.json");
     let mut chunks = read_json(&chunks_path);
     for chunk in chunks.as_array_mut().unwrap() {
-        chunk["content"] = serde_json::json!("stale schema-7 chunk");
+        chunk["content"] = serde_json::json!(stale);
     }
     write_json(&chunks_path, &chunks);
 
@@ -763,12 +775,9 @@ fn load_or_build_rebuilds_a_schema_7_cache() {
         ..Default::default()
     };
     let rebuilt = load_or_build_index(&src_str, &opts).unwrap();
-    assert!(rebuilt
-        .chunks
-        .iter()
-        .all(|c| c.content != "stale schema-7 chunk"));
+    assert!(rebuilt.chunks.iter().all(|c| c.content != stale));
     assert_eq!(
         read_json(&manifest_path)["schemaVersion"],
-        serde_json::json!(8)
+        serde_json::json!(crate::indexing::index::INDEX_SCHEMA_VERSION)
     );
 }

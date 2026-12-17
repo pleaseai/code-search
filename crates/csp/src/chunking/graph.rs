@@ -6,14 +6,19 @@
 //! (`queries/csp-graph-<grammar>.scm`) that adds the call captures the bundled
 //! query lacks (C, C++, C#, Swift) and `@import` captures. A call is a match
 //! with a `@reference.call` capture and a `@name`; an import is an `@import`
-//! capture's text.
+//! capture's text. A receiver binding is a `@binding.name` (a local or
+//! parameter) or a `@binding.field`, with its `@binding.type` when declared (a
+//! name without one is bound to an unknown type); an optional
+//! `@binding.scope` node is where its scope is looked up instead of the name.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use tree_sitter::{CaptureQuantifier, Language, Query, QueryCursor, StreamingIterator, Tree};
 
 use super::core::warn_once;
-use crate::graph::{cap_qualifier, CallSite, GraphSymbol};
+use crate::graph::{cap_qualifier, Binding, CallSite, GraphSymbol};
+
+mod bindings;
 
 /// csp's graph supplements, keyed by grammar name.
 const GRAPH_SUPPLEMENTS: [(&str, &str); 16] = [
@@ -50,6 +55,10 @@ pub(super) struct GraphQuery {
     qualifier: Option<u32>,
     alias: Option<u32>,
     alias_path: Option<u32>,
+    binding_name: Option<u32>,
+    binding_field: Option<u32>,
+    binding_type: Option<u32>,
+    binding_scope: Option<u32>,
 }
 
 /// The facts [`extract_graph`] reads from one file.
@@ -58,6 +67,7 @@ pub(super) struct GraphFacts {
     pub(super) calls: Vec<CallSite>,
     pub(super) imports: Vec<String>,
     pub(super) aliases: BTreeMap<String, String>,
+    pub(super) bindings: Vec<Binding>,
 }
 
 /// A symbol with the byte range of its whole definition, as definition
@@ -96,7 +106,7 @@ pub(super) fn graph_query_source(
 }
 
 /// Compile `source`, keeping only the patterns with a `@reference.call`,
-/// `@import` or `@alias` capture. A source that fails to compile is reported once and
+/// `@import`, `@alias`, `@binding.name` or `@binding.field` capture. A source that fails to compile is reported once and
 /// leaves the language without graph facts beyond its symbols.
 pub(super) fn compile_graph_source(
     language: &str,
@@ -119,15 +129,16 @@ pub(super) fn compile_graph_source(
     let call = query.capture_index_for_name("reference.call");
     let import = query.capture_index_for_name("import");
     let alias = query.capture_index_for_name("alias");
+    let binding_name = query.capture_index_for_name("binding.name");
+    let binding_field = query.capture_index_for_name("binding.field");
+    let kept = [call, import, alias, binding_name, binding_field];
     let mut any_pattern = false;
     for pattern in 0..query.pattern_count() {
         let keeps = query
             .capture_quantifiers(pattern)
             .iter()
             .enumerate()
-            .any(|(index, q)| {
-                *q != CaptureQuantifier::Zero && [call, import, alias].contains(&Some(index as u32))
-            });
+            .any(|(index, q)| *q != CaptureQuantifier::Zero && kept.contains(&Some(index as u32)));
         if keeps {
             any_pattern = true;
         } else {
@@ -140,6 +151,8 @@ pub(super) fn compile_graph_source(
     let name = query.capture_index_for_name("name");
     let qualifier = query.capture_index_for_name("qualifier");
     let alias_path = query.capture_index_for_name("alias.path");
+    let binding_type = query.capture_index_for_name("binding.type");
+    let binding_scope = query.capture_index_for_name("binding.scope");
     Some(GraphQuery {
         query,
         name,
@@ -148,6 +161,10 @@ pub(super) fn compile_graph_source(
         qualifier,
         alias,
         alias_path,
+        binding_name,
+        binding_field,
+        binding_type,
+        binding_scope,
     })
 }
 
@@ -292,7 +309,7 @@ pub(super) fn extract_graph(
             .cmp(&b.start_byte)
             .then(b.end_byte.cmp(&a.end_byte))
     });
-    let symbols = spans
+    let symbols: Vec<GraphSymbol> = spans
         .iter()
         .enumerate()
         .map(|(i, span)| GraphSymbol {
@@ -311,12 +328,14 @@ pub(super) fn extract_graph(
             calls: Vec::new(),
             imports: Vec::new(),
             aliases: BTreeMap::new(),
+            bindings: Vec::new(),
         };
     };
 
     let mut calls: Vec<(usize, CallSite)> = Vec::new();
     let mut imports: Vec<String> = Vec::new();
     let mut aliases: BTreeMap<String, String> = BTreeMap::new();
+    let mut found_bindings: Vec<Binding> = Vec::new();
     let mut seen_calls: HashMap<usize, usize> = HashMap::new();
     let mut seen_imports: HashSet<String> = HashSet::new();
     let mut cursor = QueryCursor::new();
@@ -344,6 +363,39 @@ pub(super) fn extract_graph(
         };
         if let (Some(alias), Some(target)) = (alias, target) {
             aliases.entry(alias.to_string()).or_insert(target);
+        }
+        let local = capture(graph.binding_name).map(|c| (c, false));
+        if let Some((bound, field)) = local.or(capture(graph.binding_field).map(|c| (c, true))) {
+            // A pattern without `@binding.type` (an untyped parameter), or a
+            // captured type that is no plain name (`var`, `auto`, `A[]`),
+            // declares the name with no known type: an empty type.
+            let ty = match capture(graph.binding_type) {
+                Some(t) => t
+                    .node
+                    .utf8_text(text.as_bytes())
+                    .ok()
+                    .map(|t| bindings::binding_type(t).unwrap_or_default()),
+                None => Some(String::new()),
+            };
+            let name = bound.node.utf8_text(text.as_bytes()).ok();
+            if let (Some(ty), Some(name)) = (ty, name.filter(|n| is_identifier(n))) {
+                let at = capture(graph.binding_scope).unwrap_or(bound);
+                let inner = innermost(&spans, at.node.start_byte());
+                let scope = if field {
+                    bindings::field_scope(&symbols, inner)
+                } else {
+                    inner
+                };
+                // A field outside any type (`self.x` in a free function) has
+                // nothing to belong to.
+                if !field || scope.is_some() {
+                    found_bindings.push(Binding {
+                        name: name.to_string(),
+                        ty,
+                        scope,
+                    });
+                }
+            }
         }
         let (Some(call), Some(name)) = (capture(graph.call), capture(graph.name)) else {
             continue;
@@ -388,9 +440,11 @@ pub(super) fn extract_graph(
         calls.push((name.node.start_byte(), site));
     }
     calls.sort_by_key(|(byte, _)| *byte);
+    let calls: Vec<CallSite> = calls.into_iter().map(|(_, site)| site).collect();
     GraphFacts {
+        bindings: bindings::keep_receivers(found_bindings, &calls),
         symbols,
-        calls: calls.into_iter().map(|(_, site)| site).collect(),
+        calls,
         imports,
         aliases,
     }

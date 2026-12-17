@@ -36,8 +36,8 @@ use crate::types::{Chunk, ContentType, IndexStats};
 /// share a `startLine` (#168). v6: each chunk's extracted `definitions` in
 /// `chunks.json`, read by the definition boosts (#131). v7: per-file call-graph
 /// facts in `graph.json` (#132). v8: call qualifiers, symbol owners and import
-/// aliases in `graph.json` (#275).
-pub const INDEX_SCHEMA_VERSION: u32 = 8;
+/// aliases in `graph.json` (#275). v9: receiver bindings in `graph.json` (#275).
+pub const INDEX_SCHEMA_VERSION: u32 = 9;
 
 /// Default content selection (code-only).
 pub const DEFAULT_CONTENT: &[ContentType] = &[ContentType::Code];

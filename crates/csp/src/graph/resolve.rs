@@ -11,7 +11,8 @@
 //!   [`AMBIGUOUS_LOCAL_CONFIDENCE`] and the others get no edge;
 //! - otherwise each of the `k` matches scores `1/k`.
 //!
-//! A call with a qualifier is first narrowed by it ([`narrow`], ADR 0013).
+//! A call with a qualifier is first narrowed by its receiver's type, when the
+//! caller's file knows it, then by the qualifier itself ([`narrow`], ADR 0013).
 //!
 //! Edges are deduplicated per (caller, callee), keeping the highest
 //! confidence. A call made from a test file is a [`EdgeKind::Tests`] edge.
@@ -446,5 +447,7 @@ pub fn resolve(graphs: &FileGraphs, chunks: &[Chunk], merged: bool) -> CallGraph
 mod narrow_tests;
 #[cfg(test)]
 mod query_index_tests;
+#[cfg(test)]
+mod receiver_tests;
 #[cfg(test)]
 mod tests;
