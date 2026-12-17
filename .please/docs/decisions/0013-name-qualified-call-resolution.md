@@ -46,11 +46,13 @@ stored facts drop it.
      `?`. A binding is stored only for a name some call in the same file uses as its receiver,
      because lookups never leave the file. A Rust `let x = A::f()` binds `x` to `A` only when `f` is
      `new`, `default`, `from`, `new_*` or `with_*`; other associated functions can return
-     another type. An untyped parameter (Python and TypeScript parameters including `*args`,
-     `**kwargs` and `...rest`, Java, C# and Rust lambda or closure parameters) and a name
-     declared with an inferred or non-plain type (`var`, `auto`, `A[]`) are stored with an
-     unknown type: it shadows an outer `x` without naming a type, so it stops
-     the lookup and the call is not narrowed by type. Lambdas and closures own no scope, so their
+     another type. An untyped parameter (Python and TypeScript parameters, Java, C# and Rust
+     lambda or closure parameters), a Python or TypeScript `*args`, `**kwargs` or `...rest`
+     (typed or not, since it holds a collection), and a name declared with an inferred or
+     non-plain type (`var`, `auto`, `A[]`) are stored with an unknown type: it shadows an outer
+     `x` without naming a type, so it stops the lookup and the call is not narrowed by type.
+     When a constructor assignment also gives the name a type (`var x = new A()`), that typed
+     binding sits in the same scope and wins. Lambdas and closures own no scope, so their
      parameters share the enclosing one, where a typed binding of the same name wins.
    - `self`, `this`, `Self` and `cls` name the caller's owner, found up its parent chain.
      `self.x`, `this.x` and `cls.x` name the type of the owner's field `x`, read from the class
