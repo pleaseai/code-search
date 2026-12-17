@@ -257,7 +257,8 @@ pub(super) fn extract_graph(
         let (Some(call), Some(name)) = (capture(graph.call), capture(graph.name)) else {
             continue;
         };
-        let qualifier = capture(graph.qualifier)
+        let qualifier_capture = capture(graph.qualifier);
+        let qualifier = qualifier_capture
             .and_then(|q| {
                 // A qualifier node that ends where the name does is the whole
                 // scoped callee (`ns::Foo::bar`); the scope is what precedes
@@ -274,6 +275,9 @@ pub(super) fn extract_graph(
         // call. A later match that carries a qualifier sets it on that call.
         if let Some(&at) = seen_calls.get(&name.node.start_byte()) {
             let site: &mut CallSite = &mut calls[at].1;
+            if qualifier_capture.is_none() {
+                site.qualified_only = false;
+            }
             if site.qualifier.is_none() {
                 site.qualifier = qualifier;
             }
@@ -288,6 +292,7 @@ pub(super) fn extract_graph(
             line: line_of(name.node.start_position().row),
             caller: innermost(&spans, call.node.start_byte()),
             qualifier,
+            qualified_only: qualifier_capture.is_some(),
         };
         calls.push((name.node.start_byte(), site));
     }

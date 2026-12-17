@@ -150,3 +150,6 @@ Step 2 adds ADR-0013, which amends ADR-0010 §2 (name-only resolution) and §3 (
 - 2026-12-17 (plan review FYI): rule 1 counts namespace and module parents as owners; a call narrowed to its own caller is recursion and gets no edge. Rule 2's file-stem match can mis-narrow a local named like an imported module (`config.get()`) until step 3's binding-first precedence; accepted for step 2.
 
 ## Surprises & Discoveries
+
+- Observation: C++ `ns::A::h` definitions are not captured by the bundled tags query, so they have no symbol and no owner. T009 lists it as a follow-up.
+  Evidence: `void A::f() {}` gives symbol f with owner A; `void ns::A::h() {}` gives no symbol (observed while writing the T006 ignored test).

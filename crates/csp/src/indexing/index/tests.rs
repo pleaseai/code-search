@@ -753,6 +753,7 @@ fn graph_fixture() -> (Vec<Chunk>, FileGraphs) {
                     line: 2,
                     caller: Some(0),
                     qualifier: None,
+                    qualified_only: false,
                 }],
                 imports: vec!["b".into()],
                 ..FileGraph::default()

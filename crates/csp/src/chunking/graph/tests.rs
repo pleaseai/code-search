@@ -50,6 +50,7 @@ fn call(name: &str, line: u32, caller: Option<u32>) -> CallSite {
         line,
         caller,
         qualifier: None,
+        qualified_only: false,
     }
 }
 
@@ -347,6 +348,24 @@ fn java_csharp_and_cpp_calls_carry_qualifiers_and_owners() {
         for c in &graph.calls {
             let key = (c.line, c.name.clone(), c.qualifier.clone());
             assert!(seen.insert(key), "{language}: duplicate call {c:?}");
+        }
+        // Provenance: only calls no pattern without `@qualifier` captured.
+        let only: Vec<(&str, bool)> = graph
+            .calls
+            .iter()
+            .map(|c| (c.name.as_str(), c.qualified_only))
+            .collect();
+        match language {
+            "java" => assert!(only.contains(&("bar", false)), "{only:?}"),
+            "csharp" => assert!(only.contains(&("Bar", false)), "{only:?}"),
+            _ => {
+                assert!(graph.calls.iter().any(|c| c.name == "bar"
+                    && c.qualifier.as_deref() == Some("ns::Foo")
+                    && c.qualified_only));
+                assert!(graph.calls.iter().any(|c| c.name == "bar"
+                    && c.qualifier.as_deref() == Some("obj")
+                    && !c.qualified_only));
+            }
         }
         if language == "cpp" {
             let owners: Vec<(&str, Option<&str>)> = graph

@@ -216,6 +216,7 @@ fn index_with_covered_chunk() -> CspIndex {
                     line: 4,
                     caller: Some(0),
                     qualifier: None,
+                    qualified_only: false,
                 }],
                 ..FileGraph::default()
             },

@@ -20,6 +20,7 @@ pub(super) fn call(name: &str, line: u32, caller: Option<u32>) -> CallSite {
         line,
         caller,
         qualifier: None,
+        qualified_only: false,
     }
 }
 

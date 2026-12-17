@@ -89,6 +89,12 @@ pub struct CallSite {
     /// path. Capped by [`cap_qualifier`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub qualifier: Option<String>,
+    /// The call form was first captured by a qualifier pattern: no pattern
+    /// without `@qualifier` (bundled tags or an earlier csp supplement) matched
+    /// its name node. Qualifier narrowing leaves such a call with no edge when
+    /// no rule narrows it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub qualified_only: bool,
 }
 
 /// Longest qualifier kept, in chars.
@@ -154,6 +160,7 @@ mod qualifier_tests {
             line: 1,
             caller: None,
             qualifier: None,
+            qualified_only: false,
         };
         assert_eq!(
             serde_json::to_string(&site).unwrap(),
