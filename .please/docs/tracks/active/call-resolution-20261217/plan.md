@@ -76,10 +76,10 @@ Step 2 adds ADR-0013, which amends ADR-0010 §2 (name-only resolution) and §3 (
 - [x] T005 Add qualifier, owner and alias facts at schema 8, with ADR-0013 (file: crates/csp/src/graph/mod.rs) [NFR-1, AC-009]
   Validation: an index saved at schema 7 is rebuilt, not read (AC-009). ADR-0013 records the amendment.
   Method: `cargo test -p code-search-please cache_orchestrator`
-- [ ] T006 Capture qualifiers and owners for Java, C# and C++ in `csp-graph-java.scm`, `csp-graph-csharp.scm` and `csp-graph-cpp.scm` (file: crates/csp/src/chunking/queries/csp-graph-java.scm) (depends on T005) [FR-3, FR-7, AC-012]
+- [x] T006 Capture qualifiers and owners for Java, C# and C++ in `csp-graph-java.scm`, `csp-graph-csharp.scm` and `csp-graph-cpp.scm` (file: crates/csp/src/chunking/queries/csp-graph-java.scm) (depends on T005) [FR-3, FR-7, AC-012]
   Validation: snippets give the right qualifier for `Foo.bar()`, `obj.bar()`, `ns::Foo::bar()` and `this.bar()` and owner `A` for a C++ `A::f`; `a().b()`, `super.f()` and `List<A>.of()` give none; each name node still yields one call.
   Method: `cargo test -p code-search-please chunking::graph`, plus the `--ignored` supplements table test
-- [ ] T007 Capture qualifiers, owners and aliases for TypeScript, Python and Rust in `csp-graph-typescript.scm`, `csp-graph-python.scm` and `csp-graph-rust.scm`, plus cheap qualifiers in the other `csp-graph-*.scm` supplements (file: crates/csp/src/chunking/queries/csp-graph-rust.scm) (depends on T005) [FR-3, FR-7, AC-012]
+- [x] T007 Capture qualifiers, owners and aliases for TypeScript, Python and Rust in `csp-graph-typescript.scm`, `csp-graph-python.scm` and `csp-graph-rust.scm`, plus cheap qualifiers in the other `csp-graph-*.scm` supplements (file: crates/csp/src/chunking/queries/csp-graph-rust.scm) (depends on T005) [FR-3, FR-7, AC-012]
   Validation: snippets give qualifiers for `y.f()`, `self.f()`, `Foo::bar()` (newly captured) and `A::new()`, owner `Foo` for an `impl Foo` method, and aliases for `import x as y` and `use a::b as c` (the Rust `use_as_clause` pattern, which today captures only `path` as `@import`, also captures its `alias` identifier); non-path receivers give none; the table test names the languages left without qualifiers.
   Method: `cargo test -p code-search-please chunking::graph`, plus the `--ignored` table test
 - [ ] T008 [TDD] Narrow candidates by qualifier, falling back to the bare name (file: crates/csp/src/graph/resolve/narrow.rs) (depends on T005) [FR-4, FR-6, AC-003, AC-004, AC-007, AC-013, AC-012]
