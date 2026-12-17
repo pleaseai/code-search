@@ -39,8 +39,21 @@ stored facts drop it.
    therefore adds no 1/k fan-out from calls such as `HashMap::new()`.
 4. **Edges stay unpersisted and no ranking signal is added.** Edges are re-resolved from the
    stored facts on every load, and search ranking is unchanged.
-5. **Step 3 amends this.** Receiver-type bindings (declared locals, parameters, fields,
-   constructor assignments) arrive at schema 9 and supply Q for rule 1.
+5. **Receiver types supply Q for rule 1 (step 3, schema 9).**
+   - `FileGraph.bindings` (key `b`) stores `{name, ty, scope}` for declared locals, parameters,
+     fields and constructor assignments (`x = new A()`, `x = A()`, `let x = A::new()`). The type
+     is reduced to its outermost name: no references, pointers, generic arguments or nullable
+     `?`. A binding is stored only for a name some call in the same file uses as its receiver,
+     because lookups never leave the file.
+   - `self`, `this`, `Self` and `cls` name the caller's owner, found up its parent chain.
+     `self.x`, `this.x` and `cls.x` name the type of the owner's field `x`. A bare `x` names the
+     nearest binding in the caller's scope chain, then the owner's field, then a file-level one.
+   - The receiver type is tried before rule 1 and wins over a type of the same name. When the
+     type owns no candidate, rules 1 to 3 run on the qualifier as written, so the fallback is
+     unchanged. `super` never narrows.
+   - Bindings are read for Java, C#, C++, TypeScript, Python and Rust. JavaScript, Kotlin,
+     Scala, Swift, Go, Ruby, Lua, Elixir and C carry no bindings yet.
+   - `INDEX_SCHEMA_VERSION` goes 8 → 9.
 
 ## Alternatives considered
 
@@ -52,7 +65,10 @@ stored facts drop it.
 
 ## Consequences
 
-- Cached indexes from 0.1.17 rebuild once.
-- Rule 2 can mis-narrow a local named like an imported module until step 3's binding-first
-  precedence.
-- Dynamic dispatch and untyped receivers still resolve by name until step 3.
+- Cached indexes from 0.1.17 rebuild once, and those from schema 8 rebuild once more.
+- A typed local named like an imported module now narrows by its type first. An untyped one
+  can still be mis-narrowed by rule 2.
+- Untyped receivers (`var`/`auto` without a constructor, function results, closure
+  parameters) and dynamic dispatch still resolve by the qualifier or the bare name.
+- C++ out-of-line methods (`void A::f() { this->g(); }`) have no caller symbol, so `this`
+  falls back there, and `this->x.f()` carries no qualifier.
