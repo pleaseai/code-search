@@ -617,7 +617,8 @@ const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
 
 /// A JS number accepted as an integer: rejects NaN, infinities, fractions and
 /// magnitudes beyond `Number.MAX_SAFE_INTEGER` instead of silently truncating,
-/// zeroing or saturating them. Messages print the value the way JS does.
+/// zeroing or saturating them. Messages spell NaN and ±Infinity the way JS
+/// does; other values print in plain decimal.
 fn to_integer(name: &str, value: f64) -> std::result::Result<i64, String> {
     if value.is_finite() && value.fract() == 0.0 && value.abs() <= MAX_SAFE_INTEGER {
         return Ok(value as i64);
