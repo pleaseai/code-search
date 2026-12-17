@@ -398,11 +398,11 @@ args = [
 
 #### 그래프 도구
 
-`def`, `neighbors`, `impact`는 `csp`가 코드를 인덱싱하면서 만든 호출 그래프를 읽습니다. `search`처럼 `repo`와 `content`를 받고 같은 인덱스 캐시를 쓰므로 다시 빌드할 필요가 없습니다. repo를 여러 개 주면 `search`처럼 출력에 접두사별 소스를 담은 `repos` 맵이 포함됩니다.
+`def`, `neighbors`, `impact`는 `csp`가 코드를 인덱싱하면서 만든 호출 그래프를 읽습니다. `search`처럼 `repo`와 `content`를 받고 같은 인덱스 캐시를 쓰므로 다시 빌드할 필요가 없습니다. repo를 여러 개 주면 `search`처럼 출력에 접두사별 소스를 담은 `repos` 맵이 포함됩니다. 호출 그래프 쿼리가 있는 언어의 파일만 그래프 정보를 가지며, 줄 단위로 청킹한 파일과 그 밖의 언어에는 없습니다. 그러니 이런 파일에서 결과가 비어 있어도 호출이 없다는 뜻은 아닙니다.
 
 - **대상.** `neighbors`와 `impact`는 `name`, 또는 `file_path`와 `line` 중 하나만 받으며 둘을 함께 쓸 수 없습니다. 이름은 정확히, 대소문자를 구분해 일치합니다. 라인은 그 라인을 정의 범위로 가진 가장 안쪽 심볼을 고르므로, 메서드 안의 라인은 클래스가 아니라 메서드를 가리킵니다. 두 형태 중 어느 쪽도 아니거나 섞어 쓰면 `Pass either name, or file_path and line.` 메시지를 돌려줍니다.
 - **정의가 여럿일 때.** 이름에 정의가 둘 이상이면 정의마다 그룹 하나를 반환하고, 각 그룹이 자기 결과를 가집니다.
-- **`neighbors`**는 `callers`(테스트 제외), `callees`, `tests`(테스트 호출자), 그리고 그 파일의 `imports`와 `imported_by` 경로를 반환합니다. 호출 항목마다 위치, `call_line`, `confidence`가 있습니다. 파일 최상위에서 일어난 호출은 `name`과 `kind`가 null입니다. 목록은 각각 최대 `limit`개(기본 50)이고, 잘린 목록은 `omitted` 객체에 빠진 개수를 알려줍니다.
+- **`neighbors`**는 `callers`(테스트 제외), `callees`, `tests`(테스트 호출자), 그리고 그 파일의 `imports`와 `imported_by` 경로를 반환합니다. 호출 항목마다 위치, `call_line`, `call_lines`, `confidence`가 있습니다. `call_lines`는 그 호출자가 같은 대상을 부른 모든 줄을 오름차순으로 담고, `call_line`은 그중 첫 줄입니다. 파일 최상위에서 일어난 호출은 `name`과 `kind`가 null입니다. 목록은 각각 최대 `limit`개(기본 50)이고, 잘린 목록은 `omitted` 객체에 빠진 개수를 알려줍니다.
 - **`impact`**는 간접 호출자를 너비 우선으로 나열합니다. 호출자마다 가장 짧은 `distance`에서 한 번만 나오며, 그 호출자에 닿은 간선의 `confidence`, `test` 플래그, 그리고 호출 대상 심볼인 `via`가 붙습니다. `min_confidence`(0~1, 기본 0.8) 이상인 간선만 `depth`(1~10, 기본 3)단계까지 따라가고, 가까운 호출자부터 `limit`개(기본 50)를 보여 주며 나머지는 `omitted`에 셉니다. 파일 최상위 호출자는 목록에는 나오지만 더 따라가지 않습니다. 모호한 이름 일치(후보가 k개면 1/k)를 포함하려면 `min_confidence`를 낮추세요.
 - **순서.** 항목은 거리, 경로, 라인, 이름 순으로 정렬되므로 같은 인덱스에 두 번 호출해도 결과가 같습니다.
 - **일치하는 게 없어도 오류가 아닙니다.** 모르는 이름이나 어떤 심볼에도 속하지 않는 라인은 `message`가 붙은 빈 결과를 돌려줍니다. 심볼에 속하지 않는 라인이면 `neighbors`는 `file` 객체에 그 파일의 import를 그대로 담아 줍니다. 깊이, 신뢰도, 한도가 범위를 벗어나면 허용 범위를 알려 주는 메시지와 함께 거부됩니다.
@@ -437,6 +437,7 @@ args = [
           "start_line": 8,
           "end_line": 20,
           "call_line": 11,
+          "call_lines": [11, 14],
           "confidence": 1.0,
           "distance": 1,
           "test": false,
@@ -450,6 +451,7 @@ args = [
           "start_line": 4,
           "end_line": 9,
           "call_line": 6,
+          "call_lines": [6],
           "confidence": 1.0,
           "distance": 2,
           "test": true,

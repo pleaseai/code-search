@@ -174,6 +174,10 @@ fn neighbors_returns_callers_and_tests_apart() {
     });
     let g = &json(&out)["groups"][0];
     assert_eq!(g["callers"][0]["name"], "main");
+    assert_eq!(
+        g["callers"][0]["call_lines"],
+        serde_json::json!([g["callers"][0]["call_line"]])
+    );
     assert_eq!(g["tests"][0]["name"], "test_parse");
     let by_line = json(&run(|c| {
         neighbors_tool(
@@ -223,6 +227,10 @@ fn impact_returns_the_walk_and_rejects_bad_options() {
     let v = json(&out);
     assert_eq!(v["depth"], 3);
     assert_eq!(v["groups"][0]["callers"][0]["name"], "main");
+    assert_eq!(
+        v["groups"][0]["callers"][0]["call_lines"],
+        serde_json::json!([v["groups"][0]["callers"][0]["call_line"]])
+    );
     assert_eq!(v["groups"][0]["callers"][1]["test"], true);
     let bad = ImpactOptions {
         depth: Some(0),

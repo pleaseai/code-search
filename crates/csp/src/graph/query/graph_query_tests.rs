@@ -349,3 +349,33 @@ fn lists_past_the_limit_report_omitted_and_zero_is_rejected() {
     let err = neighbors(&graph, &name("target"), Some(0)).unwrap_err();
     assert_eq!(err, "limit must be at least 1, got 0");
 }
+
+#[test]
+fn neighbors_list_every_call_line_once_per_caller() {
+    let graph = build(
+        vec![(
+            "a.py",
+            facts(
+                vec![sym("f", 1, 20), sym("g", 21, 30), sym("h", 31, 40)],
+                vec![
+                    call("g", 5, Some(0)),
+                    call("g", 9, Some(0)),
+                    call("g", 12, Some(0)),
+                    call("h", 7, Some(0)),
+                ],
+                &[],
+            ),
+        )],
+        false,
+    );
+    let g = &neighbors(&graph, &name("g"), None).unwrap().groups[0];
+    assert_eq!(g.callers.len(), 1);
+    assert_eq!(g.callers[0].call_line, 5);
+    assert_eq!(g.callers[0].call_lines, vec![5, 9, 12]);
+    let h = &neighbors(&graph, &name("h"), None).unwrap().groups[0];
+    assert_eq!(h.callers[0].call_lines, vec![7]);
+    let f = &neighbors(&graph, &name("f"), None).unwrap().groups[0];
+    assert_eq!(f.callees[0].call_lines, vec![5, 9, 12]);
+    let json = serde_json::to_value(&g.callers[0]).unwrap();
+    assert_eq!(json["call_lines"], serde_json::json!([5, 9, 12]));
+}

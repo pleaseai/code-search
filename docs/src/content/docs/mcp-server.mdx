@@ -181,7 +181,7 @@ claude mcp add csp -s user -- bunx @pleaseai/csp mcp --content all
 
 - **Target.** `neighbors` and `impact` take either `name`, or `file_path` and `line`, never both. A name matches exactly and is case-sensitive. A line selects the innermost symbol whose definition spans it, so a line inside a method targets the method, not its class. Passing neither form, or a mix, returns `Pass either name, or file_path and line.`
 - **Several definitions.** A name with more than one definition returns one group per definition, each with its own results.
-- **`neighbors`** returns `callers` (non-test), `callees`, `tests` (test callers), and the file's `imports` and `imported_by` paths. Each call entry has its location, `call_line` and `confidence`. A call at file level has a null `name` and `kind`. Each list holds at most `limit` entries (default 50) and an `omitted` object reports how many a truncated list left out.
+- **`neighbors`** returns `callers` (non-test), `callees`, `tests` (test callers), and the file's `imports` and `imported_by` paths. Each call entry has its location, `call_line`, `call_lines` and `confidence`. `call_lines` lists every line on which that caller calls the target, in ascending order, and `call_line` is the first of them. A call at file level has a null `name` and `kind`. Each list holds at most `limit` entries (default 50) and an `omitted` object reports how many a truncated list left out.
 - **`impact`** lists transitive callers breadth-first, each once at its shortest `distance`, with the `confidence` of the edge that reached it, a `test` flag and `via`, the symbol it calls. It follows only edges at or above `min_confidence` (0 to 1, default 0.8) up to `depth` hops (1 to 10, default 3), and lists the nearest `limit` callers (default 50) with the rest counted in `omitted`. File-level callers are listed but not followed further. Pass a lower `min_confidence` to include ambiguous name matches, which score 1/k for k candidates.
 - **Order.** Entries sort by distance, then path, line and name, so two calls on the same index return identical output.
 - **No match is not an error.** An unknown name, or a line outside every symbol, returns an empty result with a `message`. For a line outside every symbol, `neighbors` still returns the file's imports in a `file` object. A depth, confidence or limit outside its range is rejected with a message that names the range.
@@ -216,6 +216,7 @@ For example, `impact` with `{"name": "authenticate", "depth": 2}` returns:
           "start_line": 8,
           "end_line": 20,
           "call_line": 11,
+          "call_lines": [11, 14],
           "confidence": 1.0,
           "distance": 1,
           "test": false,
@@ -229,6 +230,7 @@ For example, `impact` with `{"name": "authenticate", "depth": 2}` returns:
           "start_line": 4,
           "end_line": 9,
           "call_line": 6,
+          "call_lines": [6],
           "confidence": 1.0,
           "distance": 2,
           "test": true,

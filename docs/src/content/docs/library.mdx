@@ -74,6 +74,9 @@ index.definitions('parseConfig').definitions[0].filePath // e.g. 'src/config.ts'
 const [group] = index.neighbors({ name: 'parseConfig' }).groups
 group.callers.map(c => `${c.name} (${c.filePath}:${c.callLine})`)
 
+// `callLines` lists every line on which a caller makes the call; `callLine` is the first
+group.callers[0].callLines
+
 // Transitive callers, nearest first; each has `distance`, `test` and `via`
 index.impact({ name: 'parseConfig' }, { depth: 2 }).groups[0].callers
 ```

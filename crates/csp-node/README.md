@@ -55,7 +55,7 @@ index.definitions('parseConfig')
 
 // Direct callers, callees, tests and imports. A target is `{ name }` or `{ filePath, line }`.
 const [group] = index.neighbors({ name: 'parseConfig' }, { limit: 20 }).groups
-group.callers // [{ name, kind, filePath, line, startLine, endLine, callLine, confidence }]
+group.callers // [{ name, kind, filePath, line, startLine, endLine, callLine, callLines, confidence }]
 group.tests // callers that live in test files
 group.importedBy // files that import the definition's file
 index.neighbors({ filePath: 'src/config.ts', line: 2 }) // the symbol at that line

@@ -46,6 +46,9 @@ pub enum EdgeKind {
     Tests,
 }
 
+/// An edge's identity: calling file, calling symbol and callee.
+type EdgeKey = (u32, Option<u32>, SymbolId);
+
 /// A resolved call edge.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Edge {
@@ -55,6 +58,9 @@ pub struct Edge {
     pub caller: Option<u32>,
     /// The first line of the deduplicated calls (where a file-level call is).
     pub line: u32,
+    /// Every line of every call that produced this edge, ascending and
+    /// deduplicated; `lines[0]` equals `line`.
+    pub lines: Vec<u32>,
     pub callee: SymbolId,
     pub kind: EdgeKind,
     pub confidence: f64,
@@ -324,8 +330,8 @@ pub fn resolve(graphs: &FileGraphs, chunks: &[Chunk], merged: bool) -> CallGraph
             .unwrap_or_default()
     };
     let mut stats: BTreeMap<String, LanguageGraphStats> = BTreeMap::new();
-    let mut best: HashMap<(u32, Option<u32>, SymbolId), (f64, u32)> = HashMap::new();
-    let mut order: Vec<(u32, Option<u32>, SymbolId)> = Vec::new();
+    let mut best: HashMap<EdgeKey, (f64, Vec<u32>)> = HashMap::new();
+    let mut order: Vec<EdgeKey> = Vec::new();
     let mut file_imports: Vec<Vec<u32>> = Vec::with_capacity(files.len());
     for (file, (path, graph)) in files.iter().zip(&facts).enumerate() {
         let file = file as u32;
@@ -351,9 +357,12 @@ pub fn resolve(graphs: &FileGraphs, chunks: &[Chunk], merged: bool) -> CallGraph
             for (callee, confidence) in picked {
                 let key = (file, call.caller, callee);
                 match best.get_mut(&key) {
-                    Some(slot) => slot.0 = slot.0.max(confidence),
+                    Some(slot) => {
+                        slot.0 = slot.0.max(confidence);
+                        slot.1.push(call.line);
+                    }
                     None => {
-                        best.insert(key, (confidence, call.line));
+                        best.insert(key, (confidence, vec![call.line]));
                         order.push(key);
                     }
                 }
@@ -366,7 +375,10 @@ pub fn resolve(graphs: &FileGraphs, chunks: &[Chunk], merged: bool) -> CallGraph
     let mut outgoing: HashMap<SymbolId, Vec<usize>> = HashMap::new();
     for key in order {
         let (caller_file, caller, callee) = key;
-        let (confidence, line) = best[&key];
+        let (confidence, mut lines) = best.remove(&key).expect("every ordered key has a slot");
+        lines.sort_unstable();
+        lines.dedup();
+        let line = lines[0];
         let test = facts[caller_file as usize].test;
         let entry = stats
             .entry(language_of(&files[caller_file as usize]))
@@ -380,6 +392,7 @@ pub fn resolve(graphs: &FileGraphs, chunks: &[Chunk], merged: bool) -> CallGraph
             caller_file,
             caller,
             line,
+            lines,
             callee,
             kind: if test {
                 EdgeKind::Tests

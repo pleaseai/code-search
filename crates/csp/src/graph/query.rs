@@ -66,7 +66,10 @@ pub struct CallEntry {
     pub line: u32,
     pub start_line: u32,
     pub end_line: u32,
+    /// The first call line.
     pub call_line: u32,
+    /// Every call line, ascending; the first equals `call_line`.
+    pub call_lines: Vec<u32>,
     pub confidence: f64,
 }
 
@@ -176,6 +179,7 @@ fn entry(graph: &CallGraph, file: u32, id: Option<SymbolId>, edge: &Edge) -> Opt
             start_line: symbol.start_line,
             end_line: symbol.end_line,
             call_line: edge.line,
+            call_lines: edge.lines.clone(),
             confidence: edge.confidence,
         },
         None => CallEntry {
@@ -186,6 +190,7 @@ fn entry(graph: &CallGraph, file: u32, id: Option<SymbolId>, edge: &Edge) -> Opt
             start_line: edge.line,
             end_line: edge.line,
             call_line: edge.line,
+            call_lines: edge.lines.clone(),
             confidence: edge.confidence,
         },
     })

@@ -569,3 +569,23 @@ fn a_body_chunk_and_a_file_level_test_call_are_covered() {
         ("a.test.ts", 10, 20)
     );
 }
+
+#[test]
+fn every_call_line_is_kept_on_one_edge() {
+    let (graphs, chunks) = graph_of(vec![(
+        "a.py",
+        file(
+            vec![sym("f", 1, 20), sym("g", 21, 30)],
+            vec![
+                call("g", 12, Some(0)),
+                call("g", 5, Some(0)),
+                call("g", 9, Some(0)),
+                call("g", 9, Some(0)),
+            ],
+        ),
+    )]);
+    let graph = resolve(&graphs, &chunks, false);
+    assert_eq!(graph.edges().len(), 1);
+    assert_eq!(graph.edges()[0].lines, vec![5, 9, 12]);
+    assert_eq!(graph.edges()[0].line, 5);
+}
