@@ -749,7 +749,7 @@ for r in &results {
 }
 ```
 
-`CspIndex::definitions(name)`, `neighbors(&SymbolTarget, limit)`, `impact(&SymbolTarget, &ImpactOptions)`는 같은 인덱스에서 그래프 쿼리에 답하며, 직렬화 가능한 구조체(`csp::graph::DefResult`, `NeighborsResult`, `ImpactResult`)를 반환합니다. `SymbolTarget`은 `Name(String)` 또는 `Location { file_path, line }`입니다. `neighbors`와 `impact`는 옵션이 범위를 벗어나면 허용 범위를 알려 주는 메시지와 함께 `Err`를 반환합니다. `@pleaseai/csp-sdk` 바인딩은 아직 이 쿼리들을 노출하지 않습니다.
+`CspIndex::definitions(name)`, `neighbors(&SymbolTarget, limit)`, `impact(&SymbolTarget, &ImpactOptions)`는 같은 인덱스에서 그래프 쿼리에 답하며, 직렬화 가능한 구조체(`csp::graph::DefResult`, `NeighborsResult`, `ImpactResult`)를 반환합니다. `SymbolTarget`은 `Name(String)` 또는 `Location { file_path, line }`입니다. `neighbors`와 `impact`는 옵션이 범위를 벗어나면 허용 범위를 알려 주는 메시지와 함께 `Err`를 반환합니다. `@pleaseai/csp-sdk` 바인딩도 같은 세 쿼리를 (동기로) 노출하며 필드는 camelCase입니다. 대상은 `{ name }` 또는 `{ filePath, line }`이고, `impact`는 `{ depth, minConfidence, limit }`을 받습니다.
 
 `CspIndex::from_path_incremental(path, &options, index_dir)`는 같은 인덱스를 만들되, `save`로 `index_dir`에 저장해 둔 인덱스에서 바뀌지 않은 파일을 재사용합니다. 문법을 불러올 수 없어 줄 단위로만 나눴던 파일은 그 문법을 불러올 수 있게 되면 다시 청킹합니다. `index_dir`에 인덱스가 없거나 다른 설정으로 만든 인덱스가 있으면 전체를 새로 만듭니다.
 

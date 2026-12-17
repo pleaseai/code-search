@@ -9,7 +9,9 @@
 //! with `fromPath` / `fromGit` / `loadFromDisk` factories, a `merge` combinator
 //! for multi-repo search, and `search` / `findRelated` / `save` / `stats`
 //! methods plus a `sources` getter, over camelCase `Chunk` /
-//! `SearchResult` shapes. napi-rs converts Rust `snake_case` identifiers to JS
+//! `SearchResult` shapes. The call-graph queries `definitions` / `neighbors` /
+//! `impact` return camelCase `DefResult` / `NeighborsResult` / `ImpactResult`
+//! shapes. napi-rs converts Rust `snake_case` identifiers to JS
 //! `camelCase` automatically (so `file_path` → `filePath`, `from_path` →
 //! `fromPath`).
 //!
@@ -17,7 +19,8 @@
 //! — file walking, embedding, and (for git) a network clone — so they run on the
 //! libuv worker pool via napi [`AsyncTask`] and resolve a `Promise`; they do NOT
 //! block the Node event loop. `merge` (in-memory, no I/O), the per-query methods
-//! (`search` / `findRelated` / `stats`) and `save` stay synchronous: they are fast and/or borrow `&self`,
+//! (`search` / `findRelated` / `definitions` / `neighbors` / `impact` / `stats`)
+//! and `save` stay synchronous: they are fast and/or borrow `&self`,
 //! which cannot cross to a worker thread without cloning the whole index.
 
 use std::collections::HashMap;
@@ -34,6 +37,14 @@ use csp::indexing::index::{
 };
 use csp::search::SearchResult as CoreSearchResult;
 use csp::types::{chunk_location, Chunk as CoreChunk, ContentType as CoreContentType};
+
+mod graph;
+
+use graph::{impact_for, neighbors_for, to_js_def_result};
+pub use graph::{
+    CallEntry, DefResult, FileNeighbors, ImpactEntry, ImpactGroup, ImpactOptions, ImpactResult,
+    NeighborsGroup, NeighborsOptions, NeighborsResult, SymbolLocation, SymbolTarget, Via,
+};
 
 /// Content type for indexing / search-pipeline selection. Mirrors the README
 /// `ContentType` enum (`Code | Docs | Config`).
@@ -184,6 +195,36 @@ impl CspIndex {
             .iter()
             .map(to_js_result)
             .collect()
+    }
+
+    /// Where `name` is defined, across the whole index (exact match).
+    #[napi]
+    pub fn definitions(&self, name: String) -> DefResult {
+        to_js_def_result(self.inner.definitions(&name))
+    }
+
+    /// Direct callers, callees, tests and imports of the target. Throws on a
+    /// target that is not exactly `{ name }` or `{ filePath, line }`, and on a
+    /// `limit` below 1.
+    #[napi]
+    pub fn neighbors(
+        &self,
+        target: SymbolTarget,
+        options: Option<NeighborsOptions>,
+    ) -> Result<NeighborsResult> {
+        neighbors_for(&self.inner, target, options).map_err(to_napi_err)
+    }
+
+    /// Transitive callers of the target: what may break when it changes.
+    /// Throws on a bad target, a `depth` outside 1 to 10, a `minConfidence`
+    /// outside 0 to 1, or a `limit` below 1.
+    #[napi]
+    pub fn impact(
+        &self,
+        target: SymbolTarget,
+        options: Option<ImpactOptions>,
+    ) -> Result<ImpactResult> {
+        impact_for(&self.inner, target, options).map_err(to_napi_err)
     }
 
     /// Persist the index to a directory.

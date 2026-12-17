@@ -38,11 +38,38 @@ both.search('auth middleware')[0].chunk.filePath // e.g. 'web/src/auth.ts'
 both.sources // { api: '/abs/path/api', web: '/abs/path/web' }
 ```
 
-`fromPath` / `fromGit` / `loadFromDisk` are async (`Promise<CspIndex>`) — the heavy indexing / clone / disk read runs off the Node event loop. `merge` / `search` / `findRelated` / `save` / `stats` are synchronous.
+`fromPath` / `fromGit` / `loadFromDisk` are async (`Promise<CspIndex>`) — the heavy indexing / clone / disk read runs off the Node event loop. `merge` / `search` / `findRelated` / `definitions` / `neighbors` / `impact` / `save` / `stats` are synchronous.
 
 `merge` takes `{ source, index }` objects (`source` is the path or git URL the index was built from). Each repo's paths get a `<label>/` prefix, the label being the source's basename (`-2`, `-3`, … on a repeated name), and `sources` maps each label back to its source in merge order (empty on an index that wasn't merged; JS lists integer-like labels such as `123` first). The inputs are copied and stay usable. It throws on an empty list, the same repo twice, or indexes built with different models or sparse retrievers; `save` throws on a merged index.
 
 `indexDir` is only read: when the index there was built with other settings (model, retriever, chunker, or `content`), `fromPath` ignores it and builds in full, and nothing is written until you call `save`. `fromGit` rejects `indexDir`.
+
+### Call-graph queries
+
+`definitions`, `neighbors` and `impact` answer questions about the call graph built with the index. All three are synchronous and return plain objects with camelCase fields.
+
+```ts
+// Where is it defined?
+index.definitions('parseConfig')
+// { name: 'parseConfig', definitions: [{ name, kind, filePath, line, startLine, endLine }] }
+
+// Direct callers, callees, tests and imports. A target is `{ name }` or `{ filePath, line }`.
+const [group] = index.neighbors({ name: 'parseConfig' }, { limit: 20 }).groups
+group.callers // [{ name, kind, filePath, line, startLine, endLine, callLine, confidence }]
+group.tests // callers that live in test files
+group.importedBy // files that import the definition's file
+index.neighbors({ filePath: 'src/config.ts', line: 2 }) // the symbol at that line
+
+// What may break? Transitive callers, nearest first.
+const { groups } = index.impact({ name: 'parseConfig' }, { depth: 2, minConfidence: 0.8, limit: 50 })
+groups[0].callers // each caller also has `distance`, `test` and `via` ({ name, filePath, line })
+```
+
+- **Target**: exactly `{ name }`, or `{ filePath, line }` together. Anything else throws `Pass either name, or filePath and line.`
+- **`neighbors` options**: `limit` (default 50, at least 1) caps each list.
+- **`impact` options**: `depth` (1 to 10, default 3), `minConfidence` (0 to 1, default 0.8) and `limit` (default 50, at least 1, per definition). The result echoes the values it used. An out-of-range option throws, e.g. `depth must be between 1 and 10, got 0`.
+- **`omitted`**: what the `limit` cut. On `neighbors` it maps a list name (`callers`, `callees`, `tests`, `imports`, `importedBy`) to the number of entries dropped, and is `{}` when nothing was cut. On an `impact` group it is a number, `0` when nothing was cut.
+- **`message`**: set on a result when the target matched nothing, such as an unknown symbol. A file target outside any symbol returns its imports under `file`.
 
 The full type surface is in [`index.d.ts`](https://github.com/pleaseai/code-search/blob/main/crates/csp-node/index.d.ts).
 

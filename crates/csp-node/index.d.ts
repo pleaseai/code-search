@@ -60,6 +60,121 @@ export interface MergePart {
   source: string
   index: CspIndex
 }
+/**
+ * What a graph query is about: a symbol `name`, or a `filePath` and `line`
+ * inside an indexed file. Pass exactly one of the two forms.
+ */
+export interface SymbolTarget {
+  name?: string
+  filePath?: string
+  line?: number
+}
+/** Options for `neighbors`. */
+export interface NeighborsOptions {
+  /** Maximum entries per list (default 50, at least 1). */
+  limit?: number
+}
+/** Options for `impact`. */
+export interface ImpactOptions {
+  /** How many caller hops to walk, 1 to 10 (default 3). */
+  depth?: number
+  /** Lowest edge confidence followed, 0 to 1 (default 0.8). */
+  minConfidence?: number
+  /** Maximum callers per definition (default 50, at least 1). */
+  limit?: number
+}
+/** A symbol definition. */
+export interface SymbolLocation {
+  name: string
+  kind: string
+  filePath: string
+  line: number
+  startLine: number
+  endLine: number
+}
+/** A caller, callee or test that reaches a symbol. */
+export interface CallEntry {
+  name?: string
+  kind?: string
+  filePath: string
+  line: number
+  startLine: number
+  endLine: number
+  callLine: number
+  confidence: number
+}
+/** Result of `definitions`. */
+export interface DefResult {
+  name: string
+  definitions: Array<SymbolLocation>
+  message?: string
+}
+/** One definition with its direct callers, callees, tests and imports. */
+export interface NeighborsGroup {
+  definition: SymbolLocation
+  callers: Array<CallEntry>
+  callees: Array<CallEntry>
+  tests: Array<CallEntry>
+  imports: Array<string>
+  importedBy: Array<string>
+  /**
+   * List name (`callers`, `callees`, `tests`, `imports`, `importedBy`) →
+   * entries cut by the limit; empty when nothing was cut.
+   */
+  omitted: Record<string, number>
+}
+/** A file's imports, for a location target that is not inside any symbol. */
+export interface FileNeighbors {
+  filePath: string
+  imports: Array<string>
+  importedBy: Array<string>
+  /** Same keys as `NeighborsGroup.omitted` (`imports`, `importedBy`). */
+  omitted: Record<string, number>
+}
+/** Result of `neighbors`. */
+export interface NeighborsResult {
+  target: SymbolTarget
+  groups: Array<NeighborsGroup>
+  file?: FileNeighbors
+  message?: string
+}
+/** The symbol an impact entry reaches the target through. */
+export interface Via {
+  name: string
+  filePath: string
+  line: number
+}
+/** A transitive caller: every `CallEntry` field plus its hop distance. */
+export interface ImpactEntry {
+  name?: string
+  kind?: string
+  filePath: string
+  line: number
+  startLine: number
+  endLine: number
+  callLine: number
+  confidence: number
+  distance: number
+  /** The caller lives in a test file. */
+  test: boolean
+  via: Via
+}
+/** One definition with its transitive callers. */
+export interface ImpactGroup {
+  definition: SymbolLocation
+  callers: Array<ImpactEntry>
+  /** Callers cut by the limit; 0 when nothing was cut. */
+  omitted: number
+}
+/** Result of `impact`, with the defaults filled in. */
+export interface ImpactResult {
+  target: SymbolTarget
+  depth: number
+  minConfidence: number
+  limit: number
+  groups: Array<ImpactGroup>
+  message?: string
+}
 /** Hybrid (dense + learned sparse) code-search index. */
 export class CspIndex {
   /** Build an index from a local directory. Runs on a worker thread. */
@@ -88,6 +203,20 @@ export class CspIndex {
   search(query: string, options?: QueryOptions | undefined | null): Array<SearchResult>
   /** Find chunks similar to a seed chunk, excluding the seed itself. */
   findRelated(seed: Chunk, options?: QueryOptions | undefined | null): Array<SearchResult>
+  /** Where `name` is defined, across the whole index (exact match). */
+  definitions(name: string): DefResult
+  /**
+   * Direct callers, callees, tests and imports of the target. Throws on a
+   * target that is not exactly `{ name }` or `{ filePath, line }`, and on a
+   * `limit` below 1.
+   */
+  neighbors(target: SymbolTarget, options?: NeighborsOptions | undefined | null): NeighborsResult
+  /**
+   * Transitive callers of the target: what may break when it changes.
+   * Throws on a bad target, a `depth` outside 1 to 10, a `minConfidence`
+   * outside 0 to 1, or a `limit` below 1.
+   */
+  impact(target: SymbolTarget, options?: ImpactOptions | undefined | null): ImpactResult
   /** Persist the index to a directory. */
   save(dir: string, contentHash?: string | undefined | null): void
   /** Aggregate index statistics. */
