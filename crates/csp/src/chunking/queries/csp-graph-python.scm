@@ -32,3 +32,6 @@
   (#not-any-of? @binding.name "self" "cls"))
 (default_parameter name: (identifier) @binding.name)
 (lambda_parameters (identifier) @binding.name)
+; `*args` and `**kwargs` hold a tuple and a dict, whatever their annotation.
+(list_splat_pattern (identifier) @binding.name)
+(dictionary_splat_pattern (identifier) @binding.name)

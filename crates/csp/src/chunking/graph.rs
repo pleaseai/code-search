@@ -366,15 +366,15 @@ pub(super) fn extract_graph(
         }
         let local = capture(graph.binding_name).map(|c| (c, false));
         if let Some((bound, field)) = local.or(capture(graph.binding_field).map(|c| (c, true))) {
-            // A pattern without `@binding.type` declares the name with no
-            // known type (an untyped parameter), recorded as an empty type;
-            // a captured type that is no plain name is dropped.
+            // A pattern without `@binding.type` (an untyped parameter), or a
+            // captured type that is no plain name (`var`, `auto`, `A[]`),
+            // declares the name with no known type: an empty type.
             let ty = match capture(graph.binding_type) {
                 Some(t) => t
                     .node
                     .utf8_text(text.as_bytes())
                     .ok()
-                    .and_then(bindings::binding_type),
+                    .map(|t| bindings::binding_type(t).unwrap_or_default()),
                 None => Some(String::new()),
             };
             let name = bound.node.utf8_text(text.as_bytes()).ok();

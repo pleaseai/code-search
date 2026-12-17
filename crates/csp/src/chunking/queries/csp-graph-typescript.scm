@@ -40,3 +40,5 @@
 (required_parameter pattern: (identifier) @binding.name !type)
 (optional_parameter pattern: (identifier) @binding.name !type)
 (arrow_function parameter: (identifier) @binding.name)
+; A rest parameter holds an array, whatever its element type.
+(required_parameter pattern: (rest_pattern (identifier) @binding.name))

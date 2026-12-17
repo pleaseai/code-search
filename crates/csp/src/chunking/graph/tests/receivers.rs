@@ -77,10 +77,12 @@ fn offline_python_self_field_outside_a_class_is_dropped() {
 #[test]
 fn offline_python_untyped_parameters_bind_an_unknown_type() {
     let src = "\
-def run(self, x, y=1, *rest):
+def run(self, x, y=1, *rest, **kw):
     f = lambda z: z.go()
     x.save()
     y.save()
+    rest.count()
+    kw.get()
     self.save()
 ";
     let f = graph_facts(src);
@@ -89,6 +91,8 @@ def run(self, x, y=1, *rest):
     has("python", &got, "y", "", Some("run"));
     // A lambda has no symbol: its parameters land in the enclosing function.
     has("python", &got, "z", "", Some("run"));
+    has("python", &got, "rest", "", Some("run"));
+    has("python", &got, "kw", "", Some("run"));
     // `self` and `cls` are receivers, not parameters to shadow.
     assert!(got.iter().all(|(n, _, _)| n != "self"), "{got:?}");
 }
@@ -144,7 +148,7 @@ fn bindings_for_constructor_locals_parameters_and_fields() {
     let cases: [(&str, &str, Wanted); 5] = [
         (
             "java",
-            "class S {\n  private Repo repo;\n  void f(Store store) {\n    var x = new Repo();\n    Cache<K> c = get();\n    x.save(); store.open(); repo.save(); this.repo.save(); c.get();\n    run(l -> l.go()); run((m, n) -> m.go());\n  }\n}\n",
+            "class S {\n  private Repo repo;\n  void f(Store store) {\n    var x = new Repo();\n    Cache<K> c = get();\n    x.save(); store.open(); repo.save(); this.repo.save(); c.get();\n    run(l -> l.go()); run((m, n) -> m.go()); run((var v) -> v.go());\n  }\n}\n",
             &[
                 ("x", "Repo", Some("f")),
                 ("store", "Store", Some("f")),
@@ -153,11 +157,15 @@ fn bindings_for_constructor_locals_parameters_and_fields() {
                 // Untyped lambda parameters: an unknown type.
                 ("l", "", Some("f")),
                 ("m", "", Some("f")),
+                // `var` declares no type: `var x` also binds an unknown type
+                // next to its constructor's, and `(var v) ->` shadows.
+                ("x", "", Some("f")),
+                ("v", "", Some("f")),
             ],
         ),
         (
             "csharp",
-            "class S {\n  private Repo repo;\n  Log Logger { get; set; }\n  void F(Store store) {\n    var x = new Repo();\n    Cache c = Get();\n    x.Save(); store.Open(); repo.Save(); this.Logger.Info(); c.Get();\n    Run(l => l.Go()); Run((m, n) => m.Go());\n  }\n}\n",
+            "class S {\n  private Repo repo;\n  Log Logger { get; set; }\n  void F(Store store) {\n    var x = new Repo();\n    Cache c = Get();\n    x.Save(); store.Open(); repo.Save(); this.Logger.Info(); c.Get();\n    Run(l => l.Go()); Run((m, n) => m.Go()); Run((var v) => v.Go());\n  }\n}\n",
             &[
                 ("x", "Repo", Some("F")),
                 ("store", "Store", Some("F")),
@@ -166,6 +174,7 @@ fn bindings_for_constructor_locals_parameters_and_fields() {
                 ("c", "Cache", Some("F")),
                 ("l", "", Some("F")),
                 ("m", "", Some("F")),
+                ("v", "", Some("F")),
             ],
         ),
         (
@@ -188,7 +197,7 @@ fn bindings_for_constructor_locals_parameters_and_fields() {
         ),
         (
             "typescript",
-            "class S {\n  repo: Repo;\n  cache = new Cache();\n  constructor(private store: Store) {}\n  run(opt: Repo, n?: Num, u, v?) {\n    const x = new Repo();\n    let y: Promise<Repo> = get();\n    x.save(); opt.save(); n.go(); this.repo.save(); this.cache.get(); this.store.open(); y.then();\n    u.go(); v.go(); run(w => w.go());\n  }\n}\n",
+            "class S {\n  repo: Repo;\n  cache = new Cache();\n  constructor(private store: Store) {}\n  run(opt: Repo, n?: Num, u, v?) {\n    const x = new Repo();\n    let y: Promise<Repo> = get();\n    x.save(); opt.save(); n.go(); this.repo.save(); this.cache.get(); this.store.open(); y.then();\n    u.go(); v.go(); run(w => w.go());\n  }\n  all(...items) { items.go(); }\n}\n",
             &[
                 ("x", "Repo", Some("run")),
                 ("opt", "Repo", Some("run")),
@@ -200,6 +209,7 @@ fn bindings_for_constructor_locals_parameters_and_fields() {
                 ("u", "", Some("run")),
                 ("v", "", Some("run")),
                 ("w", "", Some("run")),
+                ("items", "", Some("all")),
             ],
         ),
         (
