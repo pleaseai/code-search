@@ -8,7 +8,7 @@
 //! with a `@reference.call` capture and a `@name`; an import is an `@import`
 //! capture's text.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use tree_sitter::{CaptureQuantifier, Language, Query, QueryCursor, StreamingIterator, Tree};
 
@@ -48,6 +48,15 @@ pub(super) struct GraphQuery {
     call: Option<u32>,
     import: Option<u32>,
     qualifier: Option<u32>,
+    alias: Option<u32>,
+}
+
+/// The facts [`extract_graph`] reads from one file.
+pub(super) struct GraphFacts {
+    pub(super) symbols: Vec<GraphSymbol>,
+    pub(super) calls: Vec<CallSite>,
+    pub(super) imports: Vec<String>,
+    pub(super) aliases: BTreeMap<String, String>,
 }
 
 /// A symbol with the byte range of its whole definition, as definition
@@ -128,12 +137,14 @@ pub(super) fn compile_graph_source(
     }
     let name = query.capture_index_for_name("name");
     let qualifier = query.capture_index_for_name("qualifier");
+    let alias = query.capture_index_for_name("alias");
     Some(GraphQuery {
         query,
         name,
         call,
         import,
         qualifier,
+        alias,
     })
 }
 
@@ -182,20 +193,34 @@ fn plain_qualifier(text: &str) -> Option<String> {
     cap_qualifier(text)
 }
 
-/// The owner of a definition whose name node sits in a `A::f` or `ns::A::f`
-/// scoped name: the last scope segment, without template arguments.
-pub(super) fn scope_owner(name_node: tree_sitter::Node, text: &str) -> Option<String> {
-    let parent = name_node.parent()?;
-    if parent.kind() != "qualified_identifier" {
-        return None;
-    }
-    let scope = parent
-        .child_by_field_name("scope")?
-        .utf8_text(text.as_bytes())
-        .ok()?;
-    let last = scope.rsplit("::").next()?;
+/// The owner type named by `text`: its last `::` segment without generic
+/// arguments, when that is a plain identifier.
+fn owner_name(text: &str) -> Option<String> {
+    let last = text.rsplit("::").next()?;
     let last = last.split('<').next()?.trim();
     is_identifier(last).then(|| last.to_string())
+}
+
+/// The owner of a definition where `parent` cannot give it: the scope of a C++
+/// out-of-line name (`A::f`, `ns::A::f`: `A`), or the type of the Rust `impl`
+/// block holding the definition (`impl Foo`, `impl Trait for Foo`: `Foo`).
+pub(super) fn scope_owner(
+    name_node: tree_sitter::Node,
+    def_node: tree_sitter::Node,
+    text: &str,
+) -> Option<String> {
+    if let Some(parent) = name_node.parent() {
+        if parent.kind() == "qualified_identifier" {
+            let scope = parent.child_by_field_name("scope")?;
+            return owner_name(scope.utf8_text(text.as_bytes()).ok()?);
+        }
+    }
+    let list = def_node
+        .parent()
+        .filter(|p| p.kind() == "declaration_list")?;
+    let imp = list.parent().filter(|p| p.kind() == "impl_item")?;
+    let ty = imp.child_by_field_name("type")?;
+    owner_name(ty.utf8_text(text.as_bytes()).ok()?)
 }
 
 /// The innermost of `spans` (sorted by start byte) whose range contains `byte`.
@@ -214,7 +239,7 @@ pub(super) fn extract_graph(
     tree: &Tree,
     text: &str,
     mut spans: Vec<SymbolSpan>,
-) -> (Vec<GraphSymbol>, Vec<CallSite>, Vec<String>) {
+) -> GraphFacts {
     spans.sort_by(|a, b| {
         a.start_byte
             .cmp(&b.start_byte)
@@ -234,11 +259,17 @@ pub(super) fn extract_graph(
         })
         .collect();
     let Some(graph) = graph else {
-        return (symbols, Vec::new(), Vec::new());
+        return GraphFacts {
+            symbols,
+            calls: Vec::new(),
+            imports: Vec::new(),
+            aliases: BTreeMap::new(),
+        };
     };
 
     let mut calls: Vec<(usize, CallSite)> = Vec::new();
     let mut imports: Vec<String> = Vec::new();
+    let mut aliases: BTreeMap<String, String> = BTreeMap::new();
     let mut seen_calls: HashMap<usize, usize> = HashMap::new();
     let mut seen_imports: HashSet<String> = HashSet::new();
     let mut cursor = QueryCursor::new();
@@ -249,6 +280,13 @@ pub(super) fn extract_graph(
         if let Some(import) = capture(graph.import) {
             if let Ok(spec) = import.node.utf8_text(text.as_bytes()) {
                 let spec = spec.trim();
+                let alias =
+                    capture(graph.alias).and_then(|a| a.node.utf8_text(text.as_bytes()).ok());
+                if let Some(alias) = alias.filter(|a| !a.is_empty() && !spec.is_empty()) {
+                    aliases
+                        .entry(alias.to_string())
+                        .or_insert_with(|| spec.to_string());
+                }
                 if !spec.is_empty() && seen_imports.insert(spec.to_string()) {
                     imports.push(spec.to_string());
                 }
@@ -297,11 +335,12 @@ pub(super) fn extract_graph(
         calls.push((name.node.start_byte(), site));
     }
     calls.sort_by_key(|(byte, _)| *byte);
-    (
+    GraphFacts {
         symbols,
-        calls.into_iter().map(|(_, site)| site).collect(),
+        calls: calls.into_iter().map(|(_, site)| site).collect(),
         imports,
-    )
+        aliases,
+    }
 }
 
 #[cfg(test)]

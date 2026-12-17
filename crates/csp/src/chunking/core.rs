@@ -346,7 +346,7 @@ pub(super) fn extract_symbols(
             continue;
         };
         let mut span = SymbolSpan::new(name.to_string(), kind, node, def_node);
-        span.owner = super::graph::scope_owner(node, text);
+        span.owner = super::graph::scope_owner(node, def_node, text);
         spans.push(span);
         per_chunk[slot].push(Definition {
             name: name.to_string(),
@@ -664,14 +664,13 @@ fn chunk_tree(
     let (definitions, graph) = match (&grammar.tags, extract) {
         (Some(tags), true) => {
             let (definitions, spans) = extract_symbols(tags, &tree, text, &byte_boundaries);
-            let (symbols, calls, imports) =
-                extract_graph(grammar.graph.as_deref(), &tree, text, spans);
+            let facts = extract_graph(grammar.graph.as_deref(), &tree, text, spans);
             let graph = FileGraph {
                 test: false,
-                symbols,
-                calls,
-                imports,
-                aliases: Default::default(),
+                symbols: facts.symbols,
+                calls: facts.calls,
+                imports: facts.imports,
+                aliases: facts.aliases,
             };
             (Some(definitions), Some(graph))
         }

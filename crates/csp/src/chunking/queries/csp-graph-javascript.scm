@@ -10,3 +10,6 @@
 (call_expression
   function: (import)
   arguments: (arguments . (string (string_fragment) @import)))
+
+; The receiver of a method call, for qualifier narrowing.
+(call_expression function: (member_expression object: _ @qualifier property: (property_identifier) @name)) @reference.call

@@ -5,3 +5,6 @@
   method: (identifier) @_require
   arguments: (argument_list . (string (string_content) @import))
   (#match? @_require "^require(_relative)?$"))
+
+; The receiver of a call, for qualifier narrowing.
+(call receiver: (_) @qualifier method: (identifier) @name) @reference.call

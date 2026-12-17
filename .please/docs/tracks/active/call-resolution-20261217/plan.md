@@ -140,6 +140,8 @@ Step 2 adds ADR-0013, which amends ADR-0010 §2 (name-only resolution) and §3 (
   Evidence: `cargo test -p code-search-please cache_orchestrator` → 0 failed incl. load_or_build_rebuilds_a_schema_7_cache; `cargo test --workspace` green (598 lib + 104 CLI); clippy -D warnings clean; empty fields serialize to `{}` (test)
 - [x] (2026-12-17 19:00 KST) T006 Capture qualifiers and owners for Java, C# and C++
   Evidence: `cargo test -p code-search-please chunking::graph` → 7 passed, 2 ignored; with `-- --ignored` → 2 passed (supplements table + java_csharp_and_cpp_calls_carry_qualifiers_and_owners, real grammars); `cargo test --workspace` green; clippy -D warnings clean
+- [x] (2026-12-17 20:00 KST) T007 Capture qualifiers, owners and aliases for TypeScript, Python and Rust, plus cheap qualifiers elsewhere
+  Evidence: `cargo test -p code-search-please chunking::graph` → 9 passed, 3 ignored; `-- --ignored` → 3 passed (supplements table, java/csharp/cpp, rust/typescript/cheap-languages, real grammars); `cargo test --workspace` green; clippy -D warnings clean
 
 ## Decision Log
 

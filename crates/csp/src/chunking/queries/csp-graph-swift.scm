@@ -6,3 +6,6 @@
 (call_expression (navigation_expression suffix: (navigation_suffix suffix: (simple_identifier) @name))) @reference.call
 
 (import_declaration (identifier) @import)
+
+; The receiver of a member call, for qualifier narrowing.
+(call_expression (navigation_expression target: (_) @qualifier suffix: (navigation_suffix suffix: (simple_identifier) @name))) @reference.call
