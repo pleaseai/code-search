@@ -1,0 +1,138 @@
+# Plan: Call resolution beyond bare names
+
+> Track: call-resolution-20261217
+> Spec: [spec.md](./spec.md)
+
+## Overview
+
+- **Source**: /please:plan
+- **Track**: call-resolution-20261217
+- **Issue**: #275
+- **Created**: 2026-12-17
+- **Approach**: keep every call line on an edge; then narrow bare-name candidates by stored qualifier and receiver facts before `pick()`, falling back to the full list.
+- **Plan Depth**: standard
+- **Planned At**: 3a80295
+
+## Context
+
+### Problem
+
+`resolve()` matches `call.name` in `by_name`, `pick()` sets confidences, and the `best` map keeps one line per edge. The facts cannot support narrowing: `CallSite` holds only `name`, `line` and `caller`; Rust `Foo::bar()` is not captured; Rust `impl` methods and C++ out-of-line `A::f` have no parent type; import aliases are dropped.
+
+Ranking never reads edges (`search.rs:342`). `chunker_fingerprint()` does not hash the graph queries, so a change to stored call facts needs an `INDEX_SCHEMA_VERSION` bump (now 7).
+
+### Non-Goals
+
+Considered and not built:
+- A cap on `call_lines`, unless a `neighbors` response grows by several KB from it.
+- A stored receiver-kind enum; only the resolver can tell a type from a module.
+
+### STOP Conditions
+
+- NDCG@10, recall@10 or any per-query result file differs from the pre-step run.
+- A language's ambiguous share rises above its 0.1.17 baseline, or its `unresolved_calls` over the call forms captured at 0.1.17 rises for any reason other than a call narrowed to its own caller (recursion).
+- Index time exceeds 1.3× the pre-step run, or `graph.json` grows over 10%.
+
+## Architecture Decision
+
+**Step 1.** `Edge` gains `lines` (sorted, deduplicated): every line of every call that produced the edge, at any confidence. `line` stays the first. `CallEntry.call_lines` is always serialized (AC-002). CLI and MCP get it through `render_graph`; the SDK and `index.d.ts` add it by hand. Rejected: max-confidence lines only. That can drop `call_line` from its own list.
+
+**Step 2, schema 8.**
+- `CallSite.qualifier` is the raw receiver or scope text, set only for a plain dotted or `::` path (capped at 128 chars).
+- `GraphSymbol.owner` is the owning type where `parent` cannot give it: the Rust `impl` target and the C++ out-of-line scope.
+- `FileGraph.aliases` maps alias to specifier.
+- `extract_graph` keeps one call per name node, and the bundled tags patterns match first. So when a later match on an already-seen name node carries `@qualifier`, the qualifier is set on the existing site rather than dropped.
+
+A new `graph/resolve/narrow.rs` filters the candidates by the qualifier's last segment Q:
+1. If Q is a type, namespace or module the partition defines, keep the candidates owned by Q. The owner is `owner`, else the name of a parent whose kind is not `function` or `method`.
+2. If Q is an alias, or the stem of an imported file, keep the candidates in those files.
+3. If a rule leaves nothing, or no rule applies, keep the bare-name list. This covers AC-007 and AC-013. A call form first captured in step 2 (Rust `Foo::bar()`) that no rule narrows gets no edge, as at 0.1.17, so the fallback adds no 1/k fan-out from calls such as `HashMap::new()`.
+
+One survivor gets 1.0 through `pick()`. Rust `A::new()` tries rule 1, then rule 2. Rejected: file or module matching only, which cannot separate two types in one file.
+
+**Step 3, schema 9.** `FileGraph.bindings` holds `{name, ty, scope}`. They come from declared locals, parameters and fields, and from constructor assignments. `self`, `this`, `Self` and `cls` resolve to the caller's owner through the parent chain. A bare receiver is looked up in the caller's scope chain, then in the owner's fields; `this.x` and `self.x` look up fields only. The type found becomes Q for rule 1. Rejected: one bump for both steps (unused extraction in PR 2).
+
+Step 2 adds ADR-0013, which amends ADR-0010 §2 (name-only resolution) and §3 (schema). Edges stay unpersisted and no ranking signal is added.
+
+## Tasks
+
+### Step 1: all call lines (PR 1)
+
+- [ ] T001 [TDD] Accumulate every call line on a resolved edge (file: crates/csp/src/graph/resolve.rs)
+  Validation: calls on lines 5, 9 and 12 to one callee yield one edge with lines [5, 9, 12] and line 5, including a lower-confidence call's line.
+  Method: `cargo test -p code-search-please graph::resolve`
+- [ ] T002 Show `call_lines` in `neighbors` and `impact` through CLI and MCP (file: crates/csp/src/graph/query.rs) (depends on T001)
+  Validation: AC-001, AC-002 and AC-011 hold in CLI and MCP JSON. `call_line` equals `call_lines[0]`. The README (EN and KO), `mcp-server.mdx` and `how-it-works.mdx` samples show the field.
+  Method: `cargo test --workspace`
+- [ ] T003 Expose `callLines` in the Node SDK (file: crates/csp-node/src/graph.rs) (depends on T002)
+  Validation: SDK `neighbors` and `impact` return the same lines as the CLI. `index.d.ts`, the SDK README and `library.mdx` document the field.
+  Method: `cargo test -p csp-node`, then `bun run build:debug` and `node --test "__test__/*.test.mjs"` in crates/csp-node
+- [ ] T004 Measure step 1 against a fresh 0.1.17 baseline (file: benchmarks/src/run.rs)
+  Validation: the runs on `main` and after step 1 give identical NDCG@10, recall@10 and per-query files. The PR body carries the per-language ambiguous table (AC-008, AC-010).
+  Method: `cargo run --release -p csp-bench -- run --per-query <run>.queries.json --output <run>.json` once with `<run>` as `<base>` and once as `<step>`, then `compare <base>.json <step>.json --fail-on-regression --base-queries <base>.queries.json --candidate-queries <step>.queries.json`, which must report every query as same (no up, no down)
+
+### Step 2: qualifiers (PR 2)
+
+- [ ] T005 Add qualifier, owner and alias facts at schema 8, with ADR-0013 (file: crates/csp/src/graph/mod.rs)
+  Validation: an index saved at schema 7 is rebuilt, not read (AC-009). ADR-0013 records the amendment.
+  Method: `cargo test -p code-search-please cache_orchestrator`
+- [ ] T006 Capture qualifiers and owners for Java, C# and C++ (file: crates/csp/src/chunking/queries/csp-graph-java.scm) (depends on T005)
+  Validation: snippets give the right qualifier for `Foo.bar()`, `obj.bar()`, `ns::Foo::bar()` and `this.bar()` and owner `A` for a C++ `A::f`; `a().b()`, `super.f()` and `List<A>.of()` give none; each name node still yields one call.
+  Method: `cargo test -p code-search-please chunking::graph`, plus the `--ignored` supplements table test
+- [ ] T007 Capture qualifiers, owners and aliases for TypeScript, Python and Rust, plus cheap qualifiers elsewhere (file: crates/csp/src/chunking/queries/csp-graph-rust.scm) (depends on T005)
+  Validation: snippets give qualifiers for `y.f()`, `self.f()`, `Foo::bar()` (newly captured) and `A::new()`, owner `Foo` for an `impl Foo` method, and aliases for `import x as y` and `use a::b as c`; non-path receivers give none; the table test names the languages left without qualifiers.
+  Method: `cargo test -p code-search-please chunking::graph`, plus the `--ignored` table test
+- [ ] T008 [TDD] Narrow candidates by qualifier, falling back to the bare name (file: crates/csp/src/graph/resolve/narrow.rs) (depends on T005)
+  Validation: AC-003, AC-004, AC-007, AC-013 and AC-012's qualified case hold in all six languages' fact shapes; a type defined in two files still splits; lookups stay in the caller's partition; a C++ namespace qualifier never drops an existing link.
+  Method: `cargo test -p code-search-please graph::resolve`
+- [ ] T009 Measure step 2 and record the follow-up languages (file: docs/src/content/docs/how-it-works.mdx) (depends on T006, T007, T008)
+  Validation: no language's ambiguous share is above its baseline, and NDCG@10, recall@10 and the per-query files equal the step 1 run (AC-008, AC-010). The docs describe qualifier narrowing.
+  Method: `cargo run --release -p csp-bench -- run --per-query <run>.queries.json --output <run>.json` once with `<run>` as `<base>` and once as `<step>`, then `compare <base>.json <step>.json --fail-on-regression --base-queries <base>.queries.json --candidate-queries <step>.queries.json`, which must report every query as same (no up, no down)
+
+### Step 3: receiver types (PR 3)
+
+- [ ] T010 Extract same-file bindings for locals, parameters, fields and constructor assignments at schema 9 (file: crates/csp/src/chunking/graph.rs)
+  Validation: snippets in the six languages give bindings for a constructor-assigned local, a typed parameter and a field. An index saved at schema 8 is rebuilt.
+  Method: `cargo test -p code-search-please chunking::graph`, plus `cache_orchestrator`
+- [ ] T011 [TDD] Narrow method calls by receiver type, including `self` and `this` (file: crates/csp/src/graph/resolve/narrow.rs) (depends on T010)
+  Validation: AC-005, AC-006, AC-014, AC-013 and AC-012's `self`/`this` case hold in all six languages; a binding wins over a same-named type; `cls` and a closure inside a method find the enclosing class.
+  Method: `cargo test -p code-search-please graph::resolve`
+- [ ] T012 Measure step 3 and update the docs and ADR-0013 (file: docs/src/content/docs/how-it-works.mdx) (depends on T011)
+  Validation: no language's ambiguous share is above its baseline, and NDCG@10, recall@10 and the per-query files equal the step 2 run (AC-008, AC-010). The docs and the ADR describe receiver narrowing, and the docs list the languages left without receiver support as follow-ups (FR-7).
+  Method: `cargo run --release -p csp-bench -- run --per-query <run>.queries.json --output <run>.json` once with `<run>` as `<base>` and once as `<step>`, then `compare <base>.json <step>.json --fail-on-regression --base-queries <base>.queries.json --candidate-queries <step>.queries.json`, which must report every query as same (no up, no down)
+
+## Key Files
+
+- `crates/csp/src/graph/resolve.rs`, with `resolve/narrow.rs` (new)
+- `crates/csp/src/graph/mod.rs` (fact types)
+- `crates/csp/src/chunking/graph.rs`, `crates/csp/src/chunking/queries/csp-graph-*.scm`
+- `crates/csp/src/graph/query.rs`, `crates/csp/src/graph/query/impact.rs`
+- `crates/csp/src/indexing/index.rs` (`INDEX_SCHEMA_VERSION`)
+- `crates/csp-node/src/graph.rs`, `crates/csp-node/index.d.ts`
+- `benchmarks/src/run.rs`
+
+## Verification
+
+- [ ] Before each Rust commit: `cargo fmt --all && cargo clippy --all-targets --all-features -- -D warnings && cargo test --workspace` (toolchain 1.94.1).
+- [ ] Each step's PR body shows the per-language ambiguous table beside the baseline, with NDCG@10 and recall@10 (FR-8).
+- [ ] Steps 2 and 3 pass the `-- --ignored` extraction table test.
+- [ ] `docs/` changes pass `bun run typecheck && bun run build && bun run check`; README EN and KO stay in sync.
+
+## Review Focus
+
+- Non-path receivers (`a().b()`, `super.f()`, `List<A>.of()`) yield no qualifier (T006, T007).
+- A binding shadows a same-named type (T011).
+- Merged-index lookups stay in the caller's partition (T008).
+- `cls` and closures find the enclosing class (T011).
+- A C++ namespace qualifier drops no existing link (T008).
+
+## Progress
+
+## Decision Log
+
+- 2026-12-17: Step 3 also uses typed parameters and fields (user decision; spec FR-5, AC-014).
+- 2026-12-17: Schema 8 for step 2 and 9 for step 3.
+- 2026-12-17: `self`/`this` narrowing ships in step 3, per the spec's order.
+- 2026-12-17 (plan review FYI): rule 1 counts namespace and module parents as owners; a call narrowed to its own caller is recursion and gets no edge. Rule 2's file-stem match can mis-narrow a local named like an imported module (`config.get()`) until step 3's binding-first precedence; accepted for step 2.
+
+## Surprises & Discoveries
