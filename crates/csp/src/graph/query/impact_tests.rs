@@ -382,3 +382,27 @@ fn two_runs_serialize_identically() {
         || serde_json::to_string_pretty(&impact(&graph, &name("dup"), &o).unwrap()).unwrap();
     assert_eq!(render(), render());
 }
+
+#[test]
+fn an_impact_caller_lists_every_call_line() {
+    let graph = build(
+        vec![(
+            "a.py",
+            facts(
+                vec![sym("f", 1, 20), sym("g", 21, 30)],
+                vec![call("g", 12, Some(0)), call("g", 5, Some(0))],
+                &[],
+            ),
+        )],
+        false,
+    );
+    let result = run(&graph, &name("g"));
+    let caller = &result.groups[0].callers[0].caller;
+    assert_eq!(caller.call_line, 5);
+    assert_eq!(caller.call_lines, vec![5, 12]);
+    let json = serde_json::to_value(&result).unwrap();
+    assert_eq!(
+        json["groups"][0]["callers"][0]["call_lines"],
+        serde_json::json!([5, 12])
+    );
+}

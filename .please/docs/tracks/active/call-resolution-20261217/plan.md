@@ -58,7 +58,7 @@ Step 2 adds ADR-0013, which amends ADR-0010 §2 (name-only resolution) and §3 (
 
 ### Step 1: all call lines (PR 1)
 
-- [ ] T001 [TDD] Accumulate every call line on a resolved edge (file: crates/csp/src/graph/resolve.rs) [FR-1, AC-001]
+- [x] T001 [TDD] Accumulate every call line on a resolved edge (file: crates/csp/src/graph/resolve.rs) [FR-1, AC-001]
   Validation: calls on lines 5, 9 and 12 to one callee yield one edge with lines [5, 9, 12] and line 5, including a lower-confidence call's line.
   Method: `cargo test -p code-search-please graph::resolve`
 - [ ] T002 Show `call_lines` in `neighbors` and `impact` through CLI and MCP (file: crates/csp/src/graph/query.rs) (depends on T001) [FR-2, AC-001, AC-002, AC-011]
@@ -130,12 +130,15 @@ Step 2 adds ADR-0013, which amends ADR-0010 §2 (name-only resolution) and §3 (
 
 - [x] (2026-12-17 12:00 KST) T001 Accumulate every call line on a resolved edge
   Evidence: `cargo test -p code-search-please graph::resolve` → 21 passed incl. every_call_line_is_kept_on_one_edge (lines [5, 9, 12], line 5); `cargo test --workspace` all green; clippy -D warnings clean
+- [x] (2026-12-17 16:00 KST) T002 Show `call_lines` in `neighbors` and `impact` through CLI and MCP
+  Evidence: `cargo test --workspace` → 593 lib + 104 CLI + integration tests passed; new tests assert call_lines [5, 9, 12] in neighbors and [5, 12] in impact, JSON `call_lines` in MCP; docs `bun run typecheck && build && check` ok
 
 ## Decision Log
 
 - 2026-12-17: Step 3 also uses typed parameters and fields (user decision; spec FR-5, AC-014).
 - 2026-12-17: Schema 8 for step 2 and 9 for step 3.
 - 2026-12-17: `self`/`this` narrowing ships in step 3, per the spec's order.
+- 2026-12-17 (T001): T001's "lower-confidence call's line" clause cannot occur: one caller reaches one callee through one name and one candidate list, so all its calls to it share a confidence. Lines still accumulate regardless of confidence.
 - 2026-12-17 (plan review FYI): rule 1 counts namespace and module parents as owners; a call narrowed to its own caller is recursion and gets no edge. Rule 2's file-stem match can mis-narrow a local named like an imported module (`config.get()`) until step 3's binding-first precedence; accepted for step 2.
 
 ## Surprises & Discoveries
