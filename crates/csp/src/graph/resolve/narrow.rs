@@ -159,15 +159,30 @@ fn is_function(s: &GraphSymbol) -> bool {
 
 /// The type `symbol` is a member of, for a `self`-like receiver: up its parent
 /// chain, the first `owner`, or the first symbol that is not a function or
-/// method (so a nested function or closure finds its enclosing class).
+/// method (so a nested function or closure finds its enclosing class). This is
+/// the owner the type's own methods carry, for matching `this.g()` calls.
 fn receiver_owner(symbols: &[GraphSymbol], symbol: u32) -> Option<Owner<'_>> {
     let mut at = symbol;
     loop {
         let s = symbols.get(at as usize)?;
         if let Some(owner) = &s.owner {
-            // A function in a named Kotlin companion keeps its class as `owner`
-            // for call matching, but `this` is the companion, whose members
-            // are scoped under the companion's own symbol.
+            return Some(Owner::Named(owner));
+        }
+        if !is_function(s) {
+            return Some(Owner::Symbol(at));
+        }
+        at = s.parent?;
+    }
+}
+
+/// The scope whose fields a `self`-like receiver reads. As `receiver_owner`,
+/// except that a function in a named Kotlin companion (owner = its class,
+/// lexical parent = the companion symbol) reads the companion's own fields.
+fn receiver_scope(symbols: &[GraphSymbol], symbol: u32) -> Option<Owner<'_>> {
+    let mut at = symbol;
+    loop {
+        let s = symbols.get(at as usize)?;
+        if let Some(owner) = &s.owner {
             let companion = s.parent.filter(|&p| {
                 symbols
                     .get(p as usize)
@@ -235,6 +250,7 @@ fn receiver_types<'a>(call: &CallSite, scope: &FileScope<'a>) -> Option<Vec<&'a 
         .split("::")
         .flat_map(|part| part.split('.'));
     let owner = || receiver_owner(&graph.symbols, call.caller?);
+    let scope_of = || receiver_scope(&graph.symbols, call.caller?);
     match (segments.next()?, segments.next(), segments.next()) {
         (s, None, _) if s != "super" && SELF_LIKE.contains(&s) => {
             Some(vec![owner()?.name(&graph.symbols)?])
@@ -257,13 +273,13 @@ fn receiver_types<'a>(call: &CallSite, scope: &FileScope<'a>) -> Option<Vec<&'a 
             }
             scope
                 .implicit_this
-                .then(owner)
+                .then(scope_of)
                 .flatten()
                 .and_then(|o| field_types(graph, o, x))
                 .or_else(|| bound_in(graph, x, None))
         }
         (s, Some(x), None) if s != "super" && s != "Self" && SELF_LIKE.contains(&s) => {
-            field_types(graph, owner()?, x)
+            field_types(graph, scope_of()?, x)
         }
         _ => None,
     }

@@ -242,11 +242,15 @@ fn owner_name(text: &str) -> Option<String> {
     is_identifier(last).then(|| last.to_string())
 }
 
-/// The class holding a named Kotlin `companion object` that defines `def`. The
-/// companion is a symbol of its own, so `parent` would give the companion, not
-/// the class whose members its functions are called on. An unnamed companion
-/// has no symbol, so its functions already have the class as parent.
+/// The class holding a named Kotlin `companion object` that defines the
+/// function `def`. The companion is a symbol of its own, so `parent` would give
+/// the companion, not the class whose members its functions are called on. An
+/// unnamed companion has no symbol, so its functions already have the class as
+/// parent; a class or object nested in the companion keeps its own identity.
 fn companion_owner(def: tree_sitter::Node, text: &str) -> Option<String> {
+    if def.kind() != "function_declaration" {
+        return None;
+    }
     let body = def.parent().filter(|p| p.kind() == "class_body")?;
     let companion = body.parent().filter(|p| p.kind() == "companion_object")?;
     let mut cursor = companion.walk();
