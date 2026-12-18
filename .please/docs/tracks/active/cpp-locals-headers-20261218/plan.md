@@ -1,0 +1,115 @@
+# Plan: Receiver narrowing for C++ `T x(args);` locals and classes in `.h` headers
+
+> Track: cpp-locals-headers-20261218
+> Spec: [spec.md](./spec.md)
+
+## Overview
+
+- **Source**: /please:plan
+- **Track**: cpp-locals-headers-20261218
+- **Issue**: #297
+- **Created**: 2026-12-18
+- **Approach**: Graph-only changes on top of #294 (see Architecture Decision).
+- **Plan Depth**: standard
+- **Planned At**: 9c12fa7
+
+## Context
+
+### Problem
+
+- `A y(B::C);` parses as `declaration > function_declarator`, which the bundled C++ tags query
+  captures as `@definition.function`; no binding pattern matches it. (`A x(1);` is an
+  `init_declarator` and binds today.)
+- `.h` is detected as `c` (`indexing/files.rs:205`); the C grammar reads a C++ class as a
+  `function_definition` with `ERROR` nodes, so its methods have no owner.
+- `pick` (`graph/resolve.rs`) cannot tell a declaration from a definition, so a header declaration
+  and an out-of-line definition of `Flag::Name` split the edge 1/2.
+
+`chunk_tree` (`chunking/core.rs`) parses once, and `extract_symbols` builds the graph's
+`SymbolSpan`s and each chunk's `Definition`s in one loop. The lists are separate afterwards, so
+filtering spans changes the call graph without touching what search's definition boost reads.
+
+### Non-Goals
+
+- Considered and not built: a committed per-call counter in `csp-bench`. The base (26d2334) lacks
+  it, so T004 uses the scratch counter #294 used on both sides. Build it when a third track needs it.
+- Considered and not built: marking C declarations. C stays as it is (FR-4).
+
+## Architecture Decision
+
+**`T x(args);` (FR-1, FR-2).** A binding pattern in `csp-graph-cpp.scm` matches a `declaration`
+with a `function_declarator` declarator only under a `compound_statement`, which keeps file- and
+namespace-level prototypes out (AC-004, AC-011). For the C++ grammar only, the same shape gets no
+graph span, so the binding scopes to the enclosing function and the name is never a caller or
+target; its chunk `Definition` stays. A local prototype in a C body stays a symbol.
+
+**`.h` files (FR-3, FR-4).** Rejected: reading every `.h` as C++ (breaks C that uses C++ keywords as
+identifiers, and makes C-only repositories fetch the C++ grammar, ADR-0004); parsing every `.h`
+twice (doubles header parse cost). Chosen: run a C++ graph pass on a `.h` file only when its C parse
+has errors **and** its text outside comments and string literals carries a C++ marker
+(`class`/`struct` with an access specifier, `namespace`, `template <`, `::`). The pass replaces only the file's graph facts; chunks and
+definitions keep the C parse (NFR-1). If the `cpp` grammar cannot load, the C graph stays and the file
+records `missing_grammar = "cpp"`, so `files_to_rechunk` (`indexing/grammars.rs`) redoes it once the
+grammar loads instead of reusing its C graph. A clean
+C parse never triggers it, which holds FR-4.
+
+**Declaration vs definition (AC-012, user decision).** C++ function symbols whose span stayed at
+the declarator carry a declaration mark in `GraphSymbol`, serialized only when set. After
+narrowing, a declaration is dropped when a definition with the same name and owner is also a
+candidate. This also settles `.hpp`/`.cc` pairs, which split today.
+
+**Schema.** `INDEX_SCHEMA_VERSION` goes 10 → 11 once, in T001 (FR-5).
+
+## Tasks
+
+- [ ] T001 Bind C++ `T x(args);` locals in function bodies and drop them from graph symbols, at schema 11 (file: crates/csp/src/chunking/queries/csp-graph-cpp.scm) [FR-1, FR-2, FR-5, AC-001, AC-002, AC-003, AC-004, AC-009, AC-010, AC-011]
+  Validation: AC-001 to AC-004, AC-010 and AC-011 hold, also for a declaration in a nested block, a lambda body or after a `case` label; the local's chunk `Definition` is still emitted, so chunk boundaries and definitions are unchanged; a C body's local prototype keeps its symbol; an index saved at schema 10 is rebuilt (AC-009).
+  Method: `cargo test -p code-search-please chunking::graph` and `cache_orchestrator`, plus `cargo test -p code-search-please --lib chunking::graph -- --ignored`
+  STOP: dropping the span requires changing `Chunk::definitions` or a chunk boundary.
+- [ ] T002 Give `.h` files that hold C++ a C++ graph pass (file: crates/csp/src/chunking/source.rs) [FR-3, FR-4, AC-005, AC-006, AC-007, AC-008]
+  Validation: AC-005 to AC-007 hold through `chunk_source_detailed(src, "x.h", Some("c"))`; a plain C header (including one using `new` or `class` as an identifier, or naming C++ only in a comment or string, also when its C parse has errors) yields byte-identical chunks and graph facts to today (AC-008); a `.h` file's chunks and definitions are identical with and without the pass; when the `cpp` grammar is unavailable the C graph is kept and `missing_grammar` is `cpp`.
+  Method: `cargo test -p code-search-please chunking`, plus `cargo test -p code-search-please --lib chunking::graph -- --ignored`
+  STOP: the C++ pass changes any chunk or `Definition` of a `.h` file.
+- [ ] T003 Link a call to the definition when a C++ declaration and definition share name and owner (file: crates/csp/src/graph/resolve.rs) (depends on T002) [AC-012]
+  Validation: AC-012 holds end to end with `flag.h` + `flag.cc` + a caller `.cc` (confidence 1.0, target in `flag.cc`); the same holds for a `.hpp` header; a declaration with no definition in the index is still a target; a one-line inline definition `void f() {}` is not a declaration; a stored graph without declarations has the same `graph.json` bytes as before; `def`, `neighbors` and `impact` output keep their format.
+  Method: `cargo test -p code-search-please graph::resolve`, plus the `--ignored` end-to-end receivers test
+- [ ] T004 Measure against 26d2334 and #298, and update ADR-0013 and the docs (file: docs/src/content/docs/how-it-works.mdx) (depends on T001, T003) [NFR-1, NFR-2, SC-1, SC-2]
+  Validation: compare reports every query as same with identical NDCG@10 and recall@10 against 26d2334; the C++ per-call ambiguous share (ambiguous calls ÷ (sure + ambiguous) calls, unresolved excluded, as #294's scratch dump: 41,438 ÷ 61,724 = 67.1% at 26d2334) is below 67.1%; per-language edge stats show no language's ambiguous share above its 9c12fa7 value (a `.h` file's calls count under `c`, since its chunks keep the C language); `graph.json` within 10% of 9c12fa7; ADR-0013, `how-it-works.mdx` and the `csp-graph-cpp.scm` comment describe the new behavior.
+  Method: `cargo run --release -p csp-bench -- run --per-query <run>.queries.json --output <run>.json` on 26d2334, 9c12fa7 and the head, then `compare <base>.json <head>.json --fail-on-regression --base-queries <base>.queries.json --candidate-queries <head>.queries.json`; docs: `bun run typecheck && bun run build && bun run check` in `docs/`
+  STOP: the C++ per-call share does not fall below 67.1%, or the `c` or `cpp` edge share rises above its 9c12fa7 value (report the numbers with the per-call breakdown; the user decides, as in #294).
+
+## Key Files
+
+- `crates/csp/src/chunking/queries/csp-graph-cpp.scm`
+- `crates/csp/src/chunking/core.rs`
+- `crates/csp/src/chunking/source.rs`
+- `crates/csp/src/chunking/graph.rs`
+- `crates/csp/src/graph/mod.rs`
+- `crates/csp/src/graph/resolve.rs`
+- `crates/csp/src/graph/resolve/narrow.rs`
+- `crates/csp/src/indexing/index.rs`
+- `crates/csp/src/chunking/graph/tests/receivers.rs`
+- `benchmarks/src/run.rs`
+
+## Verification
+
+- [ ] Before each Rust commit: `cargo fmt --all && cargo clippy --all-targets --all-features -- -D warnings && cargo test --workspace` (toolchain 1.94.1).
+- [ ] `cargo test -p code-search-please --lib chunking::graph -- --ignored` passes (real C and C++ grammars).
+- [ ] The PR body shows the T004 numbers for 26d2334, 9c12fa7 and the head.
+- [ ] `docs/` changes pass the docs gate; README EN and KO stay in sync if either changes.
+
+## Review Focus
+
+- `T x(args);` in a nested block, a `for` body, or a lambda body inside a function still binds; at namespace scope it stays a prototype (T001).
+- A `.h` file whose only C++ marker is in a comment or string, and that parses cleanly as C, gets no C++ pass (T002).
+- A `.h` C++ header when the `cpp` grammar cannot be fetched keeps today's C graph instead of losing its facts (T002).
+- An inline one-line definition `void f() {}` is not marked as a declaration (T003).
+
+## Progress
+
+## Decision Log
+
+- 2026-12-18: Designed inline from one explorer pass, with no architect agent; the rejected alternatives are in Architecture Decision.
+- 2026-12-18: A header declaration and its out-of-line definition link to the definition (user decision on spec review D1, AC-012).
+
+## Surprises & Discoveries
