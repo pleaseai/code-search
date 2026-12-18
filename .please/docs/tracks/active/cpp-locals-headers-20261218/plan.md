@@ -62,7 +62,7 @@ candidate. This also settles `.hpp`/`.cc` pairs, which split today.
 
 ## Tasks
 
-- [ ] T001 Bind C++ `T x(args);` locals in function bodies and drop them from graph symbols, at schema 11 (file: crates/csp/src/chunking/queries/csp-graph-cpp.scm) [FR-1, FR-2, FR-5, AC-001, AC-002, AC-003, AC-004, AC-009, AC-010, AC-011]
+- [x] T001 Bind C++ `T x(args);` locals in function bodies and drop them from graph symbols, at schema 11 (file: crates/csp/src/chunking/queries/csp-graph-cpp.scm) [FR-1, FR-2, FR-5, AC-001, AC-002, AC-003, AC-004, AC-009, AC-010, AC-011]
   Validation: AC-001 to AC-004, AC-010 and AC-011 hold, also for a declaration in a nested block, a lambda body or after a `case` label; the local's chunk `Definition` is still emitted, so chunk boundaries and definitions are unchanged; a C body's local prototype keeps its symbol; an index saved at schema 10 is rebuilt (AC-009).
   Method: `cargo test -p code-search-please chunking::graph` and `cache_orchestrator`, plus `cargo test -p code-search-please --lib chunking::graph -- --ignored`
   STOP: dropping the span requires changing `Chunk::definitions` or a chunk boundary.
@@ -106,6 +106,9 @@ candidate. This also settles `.hpp`/`.cc` pairs, which split today.
 - An inline one-line definition `void f() {}` is not marked as a declaration (T003).
 
 ## Progress
+
+- [x] (2026-12-18 12:00 KST) T001 Bind C++ `T x(args);` locals in function bodies and drop them from graph symbols, at schema 11
+  Evidence: `cargo test -p code-search-please --lib chunking::graph -- --ignored` -> 20 passed; `cargo test --workspace` -> 649 lib + 104 + 2 + 36 + 11 passed, clippy -D warnings clean
 
 ## Decision Log
 
