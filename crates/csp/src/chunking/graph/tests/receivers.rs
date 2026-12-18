@@ -459,6 +459,26 @@ fn a_kotlin_this_call_narrows_to_its_class() {
 
 #[test]
 #[ignore = "downloads tree-sitter grammars from GitHub releases"]
+fn a_kotlin_this_field_in_a_named_companion_resolves_against_the_companion() {
+    // `Service.repo` is a `Cache`, `Named.repo` a `Repo`: `this.repo.save()` in
+    // the companion's `f` reads the companion's field, so only `Repo.save` links.
+    let src = "class Repo {\n    fun save() {\n    }\n}\nclass Cache {\n    fun save() {\n    }\n}\nclass Service {\n    val repo: Cache = Cache()\n    companion object Named {\n        val repo: Repo = Repo()\n        fun f() {\n            this.repo.save()\n        }\n    }\n}\n";
+    let ast = crate::chunking::core::try_chunk_with_definitions(src, "kotlin", 750).unwrap();
+    let graphs = crate::graph::FileGraphs::from([("S.kt".to_string(), ast.graph.unwrap())]);
+    let graph = crate::graph::resolve(&graphs, &[], false);
+    let got: Vec<(u32, f64)> = graph
+        .edges()
+        .iter()
+        .filter_map(|e| {
+            let callee = graph.symbol(e.callee)?;
+            (callee.name == "save").then_some((callee.line, e.confidence))
+        })
+        .collect();
+    assert_eq!(got, vec![(2, 1.0)]);
+}
+
+#[test]
+#[ignore = "downloads tree-sitter grammars from GitHub releases"]
 fn an_untyped_lambda_parameter_shadows_a_typed_field() {
     // `repo -> repo.save()` in `S.f`: the lambda's `repo` is not the field
     // `Repo repo`, so the call is not narrowed to `Repo.save`.

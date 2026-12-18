@@ -165,7 +165,18 @@ fn receiver_owner(symbols: &[GraphSymbol], symbol: u32) -> Option<Owner<'_>> {
     loop {
         let s = symbols.get(at as usize)?;
         if let Some(owner) = &s.owner {
-            return Some(Owner::Named(owner));
+            // A function in a named Kotlin companion keeps its class as `owner`
+            // for call matching, but `this` is the companion, whose members
+            // are scoped under the companion's own symbol.
+            let companion = s.parent.filter(|&p| {
+                symbols
+                    .get(p as usize)
+                    .is_some_and(|p| !is_function(p) && !is_lexical_scope(p) && p.name != *owner)
+            });
+            return Some(match companion {
+                Some(p) => Owner::Symbol(p),
+                None => Owner::Named(owner),
+            });
         }
         if !is_function(s) {
             return Some(Owner::Symbol(at));
