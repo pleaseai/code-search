@@ -57,7 +57,7 @@ One PR with one schema bump: the two halves touch the same extraction and test f
   Validation: AC-001, AC-002, AC-012 and AC-013 hold; `def` reports a C++ function's whole body as its line range while `line` is unchanged; a prototype and a function-pointer parameter keep their declarator span; an index saved at schema 9 is rebuilt (AC-011).
   Method: `cargo test -p code-search-please chunking::graph` and `cache_orchestrator`, plus `cargo test -p code-search-please --lib chunking::graph -- --ignored`
   STOP: any chunk boundary or search output changes.
-- [ ] T002 Narrow `this` and `this->x` inside C++ out-of-line methods (file: crates/csp/src/chunking/graph.rs) (depends on T001) [FR-2, FR-3, AC-003, AC-004, AC-005]
+- [x] T002 Narrow `this` and `this->x` inside C++ out-of-line methods (file: crates/csp/src/chunking/graph.rs) (depends on T001) [FR-2, FR-3, AC-003, AC-004, AC-005]
   Validation: AC-003 and AC-004 hold end to end; `this->x.f()` records qualifier `this.x`; `p->x.f()` and a PHP `$this->x->f()` text give no qualifier (AC-005).
   Method: `cargo test -p code-search-please chunking::graph` and `graph::resolve`, plus the `--ignored` end-to-end receivers test
 - [ ] T003 Capture Kotlin call qualifiers and companion owners (file: crates/csp/src/chunking/queries/csp-graph-kotlin.scm) [FR-4, FR-5]
