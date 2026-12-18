@@ -16,11 +16,14 @@
 //! name the caller's owner, `self.x` / `this.x` a field binding of it, and a
 //! bare `x` the nearest binding in the caller's scope chain, then the owner's
 //! fields, then the file. Only a language with an implicit `this` (Java, C#,
-//! C, C++) reads a class scope or the owner's fields through a bare name;
-//! elsewhere the walk visits the caller and its enclosing functions only. A
-//! name declared without a known type (an untyped parameter) stops the walk
-//! and narrows nothing. When that type owns no candidate the rules above run
-//! on the qualifier as written.
+//! C, C++, Kotlin) reads a class scope or the owner's fields through a bare
+//! name; elsewhere the walk visits the caller and its enclosing functions
+//! only. A function in a named Kotlin companion object reads the companion's
+//! own fields for `this.x` / a bare `x` (`receiver_scope`), while `this` alone
+//! still names the outer class's owner (`receiver_owner`). A name declared
+//! without a known type (an untyped parameter) stops the walk and narrows
+//! nothing. When that type owns no candidate the rules above run on the
+//! qualifier as written.
 
 use std::collections::{HashMap, HashSet};
 
