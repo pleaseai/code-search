@@ -97,6 +97,12 @@ pub struct GraphSymbol {
     /// a C++ out-of-line definition's scope.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner: Option<String>,
+    /// A C++ function or method declared without its body: a prototype or a
+    /// member declaration in a class body. A call links to a same-named
+    /// definition with the same owner over it (#297). Stored as `decl`, only
+    /// when set, so a graph without declarations keeps its bytes.
+    #[serde(rename = "decl", default, skip_serializing_if = "std::ops::Not::not")]
+    pub declaration: bool,
 }
 
 /// A call site: the called name as written, and where it is.

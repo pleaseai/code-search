@@ -346,16 +346,21 @@ pub(super) fn extract_symbols(
         let Ok(name) = node.utf8_text(text.as_bytes()) else {
             continue;
         };
-        let span_node = if matches!(kind, "function" | "method") {
-            c_function_definition(def_node).unwrap_or(def_node)
-        } else {
-            def_node
-        };
+        let definition = matches!(kind, "function" | "method")
+            .then(|| c_function_definition(def_node))
+            .flatten();
+        let span_node = definition.unwrap_or(def_node);
         // A C++ `T x(args);` in a function body parses as a prototype, so it
         // keeps its chunk `Definition` but is no graph symbol.
         if !(is_cpp && is_local_object_declaration(def_node)) {
             let mut span = SymbolSpan::new(name.to_string(), kind, node, span_node);
             span.owner = super::graph::scope_owner(node, def_node, text);
+            // A C++ declarator with no function body around it is a
+            // prototype or a member declaration.
+            span.declaration = is_cpp
+                && matches!(kind, "function" | "method")
+                && def_node.kind() == "function_declarator"
+                && definition.is_none();
             spans.push(span);
         }
         per_chunk[slot].push(Definition {

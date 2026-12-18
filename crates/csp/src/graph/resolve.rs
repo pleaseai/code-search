@@ -358,10 +358,21 @@ pub fn resolve(graphs: &FileGraphs, chunks: &[Chunk], merged: bool) -> CallGraph
             let narrowed = narrow::narrow(call, &scope, &files, &facts, candidates);
             // A call form first captured with a qualifier that no rule
             // narrowed gets no edge, as at 0.1.17.
+            // A C++ declaration yields to its definition (#297).
             let picked = match narrowed {
-                Some(list) => pick(&list, caller, file, &imported),
+                Some(list) => pick(
+                    &narrow::prefer_definitions(&list, &facts),
+                    caller,
+                    file,
+                    &imported,
+                ),
                 None if call.qualified_only => Vec::new(),
-                None => pick(candidates, caller, file, &imported),
+                None => pick(
+                    &narrow::prefer_definitions(candidates, &facts),
+                    caller,
+                    file,
+                    &imported,
+                ),
             };
             if picked.is_empty() {
                 entry.unresolved_calls += 1;
@@ -443,6 +454,8 @@ pub fn resolve(graphs: &FileGraphs, chunks: &[Chunk], merged: bool) -> CallGraph
     }
 }
 
+#[cfg(test)]
+mod declaration_tests;
 #[cfg(test)]
 mod narrow_tests;
 #[cfg(test)]

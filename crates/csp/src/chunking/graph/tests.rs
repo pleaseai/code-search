@@ -46,6 +46,7 @@ fn symbol(name: &str, kind: &str, lines: (u32, u32, u32), parent: Option<u32>) -
         end_line: lines.2,
         parent,
         owner: None,
+        declaration: false,
     }
 }
 

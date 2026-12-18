@@ -23,6 +23,7 @@ fn sym(name: &str, start: u32, end: u32) -> GraphSymbol {
         end_line: end,
         parent: None,
         owner: None,
+        declaration: false,
     }
 }
 

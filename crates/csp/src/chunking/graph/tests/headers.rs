@@ -86,3 +86,73 @@ fn header_field_receiver_narrows_to_its_type() {
     let saves = callees(&graph, "save");
     assert_eq!(saves, vec![(1, Some("Repo".to_string()), 1.0)]);
 }
+
+/// Edges into `Name` from `use.cc`, as (callee file, confidence), with
+/// `Flag` declared in `header` and defined out of line in `flag.cc` (AC-012).
+fn name_targets(header: &str) -> Vec<(String, f64)> {
+    let decl = "#include <string>\nclass Flag {\n public:\n  std::string Name() const;\n};\n";
+    let def = "#include \"flag.h\"\nstd::string Flag::Name() const {\n  return name_;\n}\n";
+    let user = "#include \"flag.h\"\nvoid Print(const Flag& flag) {\n  flag.Name();\n}\n";
+    let language = if header.ends_with(".h") { "c" } else { "cpp" };
+    let cpp = |src: &str, path: &str| {
+        chunk_source_detailed(src, path, Some("cpp"))
+            .graph
+            .expect("cpp graph")
+    };
+    let graphs = FileGraphs::from([
+        (
+            header.to_string(),
+            chunk_source_detailed(decl, header, Some(language))
+                .graph
+                .expect("header graph"),
+        ),
+        ("flag.cc".to_string(), cpp(def, "flag.cc")),
+        ("use.cc".to_string(), cpp(user, "use.cc")),
+    ]);
+    let graph = crate::graph::resolve(&graphs, &[], false);
+    graph
+        .edges()
+        .iter()
+        .filter(|e| graph.symbol(e.callee).is_some_and(|s| s.name == "Name"))
+        .map(|e| (graph.files[e.callee.file as usize].clone(), e.confidence))
+        .collect()
+}
+
+#[test]
+#[ignore = "downloads tree-sitter grammars from GitHub releases"]
+fn a_call_links_to_the_out_of_line_definition_over_the_header_declaration() {
+    // AC-012, for a `.h` header read by the C++ pass and for a `.hpp` one.
+    for header in ["flag.h", "flag.hpp"] {
+        assert_eq!(
+            name_targets(header),
+            vec![("flag.cc".to_string(), 1.0)],
+            "{header}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "downloads tree-sitter grammars from GitHub releases"]
+fn only_bodiless_cpp_functions_are_declarations() {
+    let src = "int proto(int x);\nvoid inline_free() {}\nclass A {\n public:\n  void f() {}\n  void g();\n  virtual void h() = 0;\n};\nvoid A::g() {}\n";
+    let file = chunk_source_detailed(src, "a.hpp", Some("cpp"))
+        .graph
+        .expect("cpp graph");
+    let mut declared: Vec<(&str, u32)> = file
+        .symbols
+        .iter()
+        .filter(|s| s.declaration)
+        .map(|s| (s.name.as_str(), s.line))
+        .collect();
+    declared.sort_unstable();
+    assert_eq!(declared, vec![("g", 6), ("h", 7), ("proto", 1)], "{file:?}");
+    // C prototypes stay unmarked.
+    let c = chunk_source_detailed(
+        "int proto(int x);\nint proto(int x) { return x; }\n",
+        "a.c",
+        Some("c"),
+    )
+    .graph
+    .expect("c graph");
+    assert!(c.symbols.iter().all(|s| !s.declaration), "{c:?}");
+}

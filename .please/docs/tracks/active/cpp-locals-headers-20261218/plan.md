@@ -111,13 +111,20 @@ candidate. This also settles `.hpp`/`.cc` pairs, which split today.
   Evidence: `cargo test -p code-search-please --lib chunking::graph -- --ignored` -> 20 passed; `cargo test --workspace` -> 649 lib + 104 + 2 + 36 + 11 passed, clippy -D warnings clean
 - [x] (2026-12-18 19:30 KST) T002 Give `.h` files that hold C++ a C++ graph pass
   Evidence: `cargo test -p code-search-please chunking` -> 58 passed (39 ignored); `cargo test -p code-search-please --lib chunking::graph -- --ignored` -> 23 passed (AC-005..007 in tests/headers.rs, each failing with the pass disabled); `--lib chunking -- --ignored` -> 39 passed (AC-008 plain-C cases, chunks identical with/without the pass, `missing_grammar = cpp` with the C graph kept); `cargo test --workspace` -> 654 lib + 104 + 2 + 36 + 11 passed, clippy -D warnings clean
+- [x] (2026-12-18 20:30 KST) T003 Link a call to the definition when a C++ declaration and definition share name and owner
+  Evidence: `cargo test -p code-search-please graph::resolve` -> 65 passed (6 new in declaration_tests.rs; the two linking tests split 0.5/0.5 with the drop disabled); `cargo test -p code-search-please --lib chunking::graph -- --ignored` -> 25 passed (AC-012 end to end for flag.h and flag.hpp -> [(flag.cc, 1.0)], was [(flag.cc, 0.5), (flag.h, 0.5)]; inline `void f() {}` unmarked); `cargo test --workspace` -> 660 lib + 104 + 2 + 36 + 11 passed, clippy -D warnings clean
 
 ## Decision Log
 
 - 2026-12-18: Designed inline from one explorer pass, with no architect agent; the rejected alternatives are in Architecture Decision.
 - 2026-12-18: A header declaration and its out-of-line definition link to the definition (user decision on spec review D1, AC-012).
+- Decision: T003's drop also runs on the bare-name list (calls no rule narrowed), counts two missing owners as equal (a free prototype yields to its free definition), and only a function or method definition takes over a declaration.
+  Rationale: the plan names the narrowed list; a header prototype and its `.cc` definition split the same way on an unqualified call, and a same-named type must never replace a declaration. One side effect: a recursive call inside the definition, whose only other candidate was the header declaration, now gets no edge (the definition is the caller), as recursion already does elsewhere.
+  Date/Author: 2026-12-18 / implement-executor
 
 ## Surprises & Discoveries
 
 - Observation: the C++ pass needs no index schema or `CHUNKER_VERSION` bump of its own; T001's 10 -> 11 bump (unreleased on this branch) already rebuilds every cached index, and its doc comment now names the `.h` change too.
   Evidence: `crates/csp/src/indexing/index.rs` INDEX_SCHEMA_VERSION doc; `missing_grammar = "cpp"` on an AST-chunked file is consumed unchanged by `files_to_rechunk`, which only reads the language.
+- Observation: with T002's pass disabled, AC-005's `flag.Name()` reached one `Name` at 1.0 only by coincidence: the C parse gives both headers an owner-less `Name`, receiver narrowing finds no `Flag` owner, and the import-stem rule then keeps `flag.h` because the parameter `flag` matches the stem of the included `flag.h`. It does not touch T003's rule, which only reads C++ declarations (C symbols stay unmarked).
+  Evidence: scratch dump of `try_chunk_with_definitions(<flag.h>, "c")` -> `GraphSymbol { name: "Name", line: 4, parent: None, owner: None }` for both headers.
