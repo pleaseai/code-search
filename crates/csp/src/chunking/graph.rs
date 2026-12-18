@@ -242,9 +242,35 @@ fn owner_name(text: &str) -> Option<String> {
     is_identifier(last).then(|| last.to_string())
 }
 
+/// The class holding a named Kotlin `companion object` that defines `def`. The
+/// companion is a symbol of its own, so `parent` would give the companion, not
+/// the class whose members its functions are called on. An unnamed companion
+/// has no symbol, so its functions already have the class as parent.
+fn companion_owner(def: tree_sitter::Node, text: &str) -> Option<String> {
+    let body = def.parent().filter(|p| p.kind() == "class_body")?;
+    let companion = body.parent().filter(|p| p.kind() == "companion_object")?;
+    let mut cursor = companion.walk();
+    let named = companion
+        .children(&mut cursor)
+        .any(|c| c.kind() == "type_identifier");
+    if !named {
+        return None;
+    }
+    let class = companion
+        .parent()
+        .filter(|p| p.kind() == "class_body")?
+        .parent()?;
+    let mut cursor = class.walk();
+    let name = class
+        .children(&mut cursor)
+        .find(|c| c.kind() == "type_identifier")?;
+    owner_name(name.utf8_text(text.as_bytes()).ok()?)
+}
+
 /// The owner of a definition where `parent` cannot give it: the scope of a C++
 /// out-of-line name (`A::f`, `ns::A::f`: `A`), or the type of the Rust `impl`
-/// block holding the definition (`impl Foo`, `impl Trait for Foo`: `Foo`).
+/// block holding the definition (`impl Foo`, `impl Trait for Foo`: `Foo`), or
+/// the class of a function in a named Kotlin companion object.
 pub(super) fn scope_owner(
     name_node: tree_sitter::Node,
     def_node: tree_sitter::Node,
@@ -255,6 +281,9 @@ pub(super) fn scope_owner(
             let scope = parent.child_by_field_name("scope")?;
             return owner_name(scope.utf8_text(text.as_bytes()).ok()?);
         }
+    }
+    if let Some(owner) = companion_owner(def_node, text) {
+        return Some(owner);
     }
     let list = def_node
         .parent()
