@@ -37,7 +37,9 @@ use crate::types::{Chunk, ContentType, IndexStats};
 /// `chunks.json`, read by the definition boosts (#131). v7: per-file call-graph
 /// facts in `graph.json` (#132). v8: call qualifiers, symbol owners and import
 /// aliases in `graph.json` (#275). v9: receiver bindings in `graph.json` (#275).
-pub const INDEX_SCHEMA_VERSION: u32 = 9;
+/// v10: C and C++ function spans cover the body, so a body call names its
+/// function as the caller (#294).
+pub const INDEX_SCHEMA_VERSION: u32 = 10;
 
 /// Default content selection (code-only).
 pub const DEFAULT_CONTENT: &[ContentType] = &[ContentType::Code];

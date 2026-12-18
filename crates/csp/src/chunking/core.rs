@@ -345,7 +345,12 @@ pub(super) fn extract_symbols(
         let Ok(name) = node.utf8_text(text.as_bytes()) else {
             continue;
         };
-        let mut span = SymbolSpan::new(name.to_string(), kind, node, def_node);
+        let span_node = if matches!(kind, "function" | "method") {
+            c_function_definition(def_node).unwrap_or(def_node)
+        } else {
+            def_node
+        };
+        let mut span = SymbolSpan::new(name.to_string(), kind, node, span_node);
         span.owner = super::graph::scope_owner(node, def_node, text);
         spans.push(span);
         per_chunk[slot].push(Definition {
@@ -358,6 +363,30 @@ pub(super) fn extract_symbols(
         definitions.sort_by(|a, b| a.line.cmp(&b.line).then_with(|| a.name.cmp(&b.name)));
     }
     (per_chunk, spans)
+}
+
+/// The `function_definition` whose declarator is the C/C++ `function_declarator`
+/// `def`, so a function's span covers its body. A prototype and a declarator
+/// inside a parameter list have no such definition and give `None`.
+fn c_function_definition(def: tree_sitter::Node) -> Option<tree_sitter::Node> {
+    if def.kind() != "function_declarator" {
+        return None;
+    }
+    let mut top = def;
+    while let Some(parent) = top.parent() {
+        if !matches!(
+            parent.kind(),
+            "pointer_declarator"
+                | "reference_declarator"
+                | "parenthesized_declarator"
+                | "attributed_declarator"
+        ) {
+            break;
+        }
+        top = parent;
+    }
+    let parent = top.parent().filter(|p| p.kind() == "function_definition")?;
+    (parent.child_by_field_name("declarator")?.id() == top.id()).then_some(parent)
 }
 
 /// A half-open `[start, end)` boundary in character offsets.

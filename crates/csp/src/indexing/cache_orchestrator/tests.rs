@@ -746,6 +746,13 @@ fn load_or_build_rebuilds_a_schema_8_cache() {
     assert_old_graph_schema_is_rebuilt(8);
 }
 
+#[test]
+fn load_or_build_rebuilds_a_schema_9_cache() {
+    // A schema-9 cache attributes C and C++ body calls to the enclosing
+    // class or file: rebuilt, not read as if its callers were complete (AC-011).
+    assert_old_graph_schema_is_rebuilt(9);
+}
+
 fn assert_old_graph_schema_is_rebuilt(version: u32) {
     let home = tempdir().unwrap();
     let (src, cache_dir) = build_valid_cache(home.path());

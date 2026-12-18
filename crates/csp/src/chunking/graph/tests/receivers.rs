@@ -180,18 +180,18 @@ fn bindings_for_constructor_locals_parameters_and_fields() {
         (
             "cpp",
             "class S {\n  Repo* repo;\n  void f(const Store& store, Pool* pool) {\n    Repo a;\n    Repo b(1);\n    Repo* c = new Repo();\n    auto d = Repo(2);\n    auto e = new Repo();\n    Repo* g;\n    a.save(); b.save(); c->save(); d.save(); e->save(); store.open(); pool->get(); repo->save(); g->save();\n  }\n};\n",
-            // A C++ function symbol spans only its declarator, so the body's
-            // locals and the parameters belong to the class, as the body's
-            // calls do.
+            // A C++ function symbol spans its whole definition, so the body's
+            // locals and the parameters belong to the function; the field stays
+            // the class's.
             &[
-                ("a", "Repo", Some("S")),
-                ("b", "Repo", Some("S")),
-                ("c", "Repo", Some("S")),
-                ("d", "Repo", Some("S")),
-                ("e", "Repo", Some("S")),
-                ("g", "Repo", Some("S")),
-                ("store", "Store", Some("S")),
-                ("pool", "Pool", Some("S")),
+                ("a", "Repo", Some("f")),
+                ("b", "Repo", Some("f")),
+                ("c", "Repo", Some("f")),
+                ("d", "Repo", Some("f")),
+                ("e", "Repo", Some("f")),
+                ("g", "Repo", Some("f")),
+                ("store", "Store", Some("f")),
+                ("pool", "Pool", Some("f")),
                 ("repo", "Repo", Some("S")),
             ],
         ),
