@@ -1,1 +1,2 @@
+- [Grammar probe recipe](reference_grammar_probe.md) — where bundled tags.scm lives; scratch-crate way to dump tree-sitter node kinds (no node-types.json on disk)
 - [csp parity findings 2026-10](project_csp_parity_findings_2026-10.md) — which upstream semble #260-#295 behaviors csp already has vs real gaps (512-token chunk-embedding truncation, lenient BM25 doc order)
