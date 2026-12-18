@@ -710,31 +710,17 @@ fn chunk_tree(
         });
     }
     let grammar = grammar_for(language).ok_or(AstFailure::NoGrammar)?;
-    let tree = {
-        // The scanner is created in `set_language`, used by `parse`, and
-        // destroyed when the parser drops, so all three stay under the lock.
-        let _guard = lock(&grammar.parse_lock);
-        let mut parser = Parser::new();
-        if parser.set_language(&grammar.language).is_err() {
-            return Err(AstFailure::Parse);
-        }
-        parser
-            .parse(text.as_bytes(), None)
-            .ok_or(AstFailure::Parse)?
-    };
+    let tree = parse(&grammar, text)?;
     let byte_boundaries = merge_node(&TsNode(tree.root_node()), desired_length);
     let (definitions, graph) = match (&grammar.tags, extract) {
         (Some(tags), true) => {
-            let (definitions, spans) = extract_symbols(tags, &tree, text, &byte_boundaries);
-            let facts = extract_graph(grammar.graph.as_deref(), &tree, text, spans);
-            let graph = FileGraph {
-                test: false,
-                symbols: facts.symbols,
-                calls: facts.calls,
-                imports: facts.imports,
-                aliases: facts.aliases,
-                bindings: facts.bindings,
-            };
+            let (definitions, graph) = file_graph(
+                tags,
+                grammar.graph.as_deref(),
+                &tree,
+                text,
+                &byte_boundaries,
+            );
             (Some(definitions), Some(graph))
         }
         _ => (None, None),
@@ -751,6 +737,40 @@ fn chunk_tree(
         definitions,
         graph,
     })
+}
+
+/// Parse `text` with `grammar`, holding its parse lock.
+fn parse(grammar: &Grammar, text: &str) -> Result<Tree, AstFailure> {
+    // The scanner is created in `set_language`, used by `parse`, and
+    // destroyed when the parser drops, so all three stay under the lock.
+    let _guard = lock(&grammar.parse_lock);
+    let mut parser = Parser::new();
+    if parser.set_language(&grammar.language).is_err() {
+        return Err(AstFailure::Parse);
+    }
+    parser.parse(text.as_bytes(), None).ok_or(AstFailure::Parse)
+}
+
+/// Each byte boundary's definitions and the file's call-graph facts, read from
+/// `tree` with the grammar's tags and graph queries.
+fn file_graph(
+    tags: &TagsQuery,
+    graph: Option<&GraphQuery>,
+    tree: &Tree,
+    text: &str,
+    byte_boundaries: &[ChunkBoundary],
+) -> (Vec<Vec<Definition>>, FileGraph) {
+    let (definitions, spans) = extract_symbols(tags, tree, text, byte_boundaries);
+    let facts = extract_graph(graph, tree, text, spans);
+    let graph = FileGraph {
+        test: false,
+        symbols: facts.symbols,
+        calls: facts.calls,
+        imports: facts.imports,
+        aliases: facts.aliases,
+        bindings: facts.bindings,
+    };
+    (definitions, graph)
 }
 
 #[cfg(test)]
