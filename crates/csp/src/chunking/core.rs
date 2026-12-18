@@ -317,6 +317,7 @@ pub(super) fn extract_symbols(
     let mut per_chunk: Vec<Vec<Definition>> = vec![Vec::new(); byte_boundaries.len()];
     let mut spans: Vec<SymbolSpan> = Vec::new();
     let mut seen: HashSet<usize> = HashSet::new();
+    let is_cpp = tree.language().name() == Some("cpp");
     let mut cursor = QueryCursor::new();
     let mut matches = cursor.matches(&tags.query, tree.root_node(), text.as_bytes());
     while let Some(found) = matches.next() {
@@ -350,9 +351,13 @@ pub(super) fn extract_symbols(
         } else {
             def_node
         };
-        let mut span = SymbolSpan::new(name.to_string(), kind, node, span_node);
-        span.owner = super::graph::scope_owner(node, def_node, text);
-        spans.push(span);
+        // A C++ `T x(args);` in a function body parses as a prototype, so it
+        // keeps its chunk `Definition` but is no graph symbol.
+        if !(is_cpp && is_local_object_declaration(def_node)) {
+            let mut span = SymbolSpan::new(name.to_string(), kind, node, span_node);
+            span.owner = super::graph::scope_owner(node, def_node, text);
+            spans.push(span);
+        }
         per_chunk[slot].push(Definition {
             name: name.to_string(),
             kind: kind.to_string(),
@@ -363,6 +368,27 @@ pub(super) fn extract_symbols(
         definitions.sort_by(|a, b| a.line.cmp(&b.line).then_with(|| a.name.cmp(&b.name)));
     }
     (per_chunk, spans)
+}
+
+/// Whether the C++ `function_declarator` `def` is a `T x(args);` object
+/// declaration inside a function body, which the grammar reads as a prototype:
+/// its `declaration` sits under a `compound_statement` at any depth.
+pub(super) fn is_local_object_declaration(def: tree_sitter::Node) -> bool {
+    def.kind() == "function_declarator"
+        && def.parent().is_some_and(|p| p.kind() == "declaration")
+        && has_ancestor(def, "compound_statement")
+}
+
+/// Whether some ancestor of `node` has the given kind.
+pub(super) fn has_ancestor(node: tree_sitter::Node, kind: &str) -> bool {
+    let mut cur = node.parent();
+    while let Some(n) = cur {
+        if n.kind() == kind {
+            return true;
+        }
+        cur = n.parent();
+    }
+    false
 }
 
 /// The `function_definition` whose declarator is the C/C++ `function_declarator`

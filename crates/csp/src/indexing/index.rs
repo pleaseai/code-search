@@ -38,8 +38,9 @@ use crate::types::{Chunk, ContentType, IndexStats};
 /// facts in `graph.json` (#132). v8: call qualifiers, symbol owners and import
 /// aliases in `graph.json` (#275). v9: receiver bindings in `graph.json` (#275).
 /// v10: C and C++ function spans cover the body, so a body call names its
-/// function as the caller (#294).
-pub const INDEX_SCHEMA_VERSION: u32 = 10;
+/// function as the caller (#294). v11: a C++ `T x(args);` local binds its type
+/// and is no function symbol (#297).
+pub const INDEX_SCHEMA_VERSION: u32 = 11;
 
 /// Default content selection (code-only).
 pub const DEFAULT_CONTENT: &[ContentType] = &[ContentType::Code];
