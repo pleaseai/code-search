@@ -99,6 +99,9 @@ One PR with one schema bump: the two halves touch the same extraction and test f
 - [x] (2026-12-18 11:54 KST) T001 Attribute C and C++ body calls to their function (5dddfb1)
   Evidence: `cargo test --workspace` → lib 649 passed, 0 failed; `cargo test -p code-search-please --lib cache_orchestrator` → 25 passed incl. `load_or_build_rebuilds_a_schema_9_cache`; `cargo test -p code-search-please --lib chunking::graph -- --ignored` → 8 passed incl. `c_and_cpp_body_calls_belong_to_their_function` (AC-001, AC-002, AC-012, AC-013) and `a_cpp_function_span_covers_its_body_but_a_prototype_keeps_its_declarator`.
   Note: schema literals in `index/tests.rs:293` and `index/tests/retriever.rs:32` also moved 9 → 10; the `graph.rs` comments at 84 and 238-240 describe owners, not spans, so they stay.
+- [x] (2026-12-18 12:20 KST) T002 Narrow `this` and `this->x` inside C++ out-of-line methods (3290181)
+  Evidence: `cargo test --workspace` → lib 649 passed, 0 failed; `cargo test -p code-search-please --lib chunking::graph` → 15 passed; `graph::resolve` → 59 passed; `chunking::graph -- --ignored` → 9 passed incl. `cpp_this_calls_in_out_of_line_methods_narrow_to_their_type` (AC-003, AC-004; fails with 2 candidates when the `this->` rewrite is removed). `only_plain_paths_are_qualifiers` covers `this->x` → `this.x`, `p->x` and `$this->x` → none (AC-005).
+  Note: PHP has no graph supplement (`csp-graph-php.scm` does not exist), so the real PHP grammar records no calls and AC-005 is proven at the qualifier level only.
 
 ## Decision Log
 
