@@ -1,13 +1,14 @@
 {
   "track_id": "more-receivers-20261218",
   "type": "feature",
-  "status": "in_progress",
+  "status": "completed",
   "created_at": "2026-12-18T02:31:11Z",
-  "updated_at": "2026-12-18T02:47:57Z",
+  "updated_at": "2026-12-18T08:06:02Z",
   "issue": "#294",
-  "pr": "",
+  "pr": "#298",
   "project": "2",
   "project_item_id": "PVTI_lADODf_st84BRosizhSnpqE",
   "issue_linked": true,
-  "code_branch": "amondnet/294-more-receivers"
+  "code_branch": "amondnet/294-more-receivers",
+  "code_pr": "#298"
 }

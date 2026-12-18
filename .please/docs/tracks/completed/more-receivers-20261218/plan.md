@@ -82,10 +82,10 @@ One PR with one schema bump: the two halves touch the same extraction and test f
 
 ## Verification
 
-- [ ] Before each Rust commit: `cargo fmt --all && cargo clippy --all-targets --all-features -- -D warnings && cargo test --workspace` (toolchain 1.94.1).
-- [ ] `cargo test -p code-search-please --lib chunking::graph -- --ignored` passes (real C, C++ and Kotlin grammars).
-- [ ] The PR body shows the per-language call-graph table beside the `26d2334` run, with NDCG@10, recall@10 and `graph.json` size.
-- [ ] `docs/` changes pass the docs gate; README EN and KO stay in sync if either changes.
+- [x] Before each Rust commit: `cargo fmt --all && cargo clippy --all-targets --all-features -- -D warnings && cargo test --workspace` (toolchain 1.94.1).
+- [x] `cargo test -p code-search-please --lib chunking::graph -- --ignored` passes (real C, C++ and Kotlin grammars).
+- [x] The PR body shows the per-language call-graph table beside the `26d2334` run, with NDCG@10, recall@10 and `graph.json` size.
+- [x] `docs/` changes pass the docs gate; README EN and KO stay in sync if either changes.
 
 ## Review Focus
 
@@ -108,6 +108,7 @@ One PR with one schema bump: the two halves touch the same extraction and test f
   Evidence: `cargo test --workspace` → lib 649 passed, 0 failed; `graph::resolve` → 59 passed (incl. `S.kt` case); `chunking::graph -- --ignored` → 12 passed incl. `kotlin_receivers_narrow_to_their_declared_type` (AC-006, AC-007, AC-008, AC-010, parameter, class-body property, lambda parameter, secondary-constructor parameter) and `a_kotlin_this_call_narrows_to_its_class` (AC-009). The AC-006 case fails (2 candidates, 0.5) with the supplement reverted.
 - [x] (2026-12-18 13:35 KST) T005 Measure against `26d2334` and update ADR-0013 and the docs
   Evidence: `csp-bench run --per-query` on `26d2334` and on the head (aff7ad6), run back to back → per-query files byte-identical (1251 same); NDCG@10 0.8572, recall@10 0.9657 on both. Index time 19.7 s → 19.6 s; graph.json 31.51 → 33.16 MiB (+5.2%). Ambiguous edge share: kotlin 79.0% → 76.3%, c 89.2% → 88.7%, cpp 94.2% → 95.5% (STOP condition, see Decision Log); every other language unchanged. Edges: c 50,439 → 85,879, cpp 66,633 → 228,301, kotlin 15,366 → 14,354. Per-call classes (scratch dump, reverted): cpp sure 20,286 → 20,149, ambiguous 41,438 → 41,450, unresolved 23,453 → 23,578, per-call ambiguous share 67.1% → 67.3%; c per-call share 73.6% both; kotlin sure 3,619 → 3,803, ambiguous 3,006 → 2,841, unresolved 3,957 → 3,938. Unresolved rises are recursion now attributed to its own caller (c 134 of 134, cpp 129 of 130; the other is `max` in `str_format/bind.cc`). ADR-0013 gains §6 and the scoping consequence; `how-it-works.mdx` describes C++ `this->`, function-scoped C/C++ locals, Kotlin receivers and the remaining gaps; docs typecheck, build and check pass.
+- [x] (2026-12-18 17:03 KST) Review-stage commits (SHA: `ec6586e`, `7cb5937`, `15d989e`, `e60ec9c`, `7b7bebf`, `c18c20e`)
 
 ## Decision Log
 
@@ -123,3 +124,27 @@ One PR with one schema bump: the two halves touch the same extraction and test f
 - `.h` maps to C (`indexing/files.rs:205`, as upstream), so a C++ class declared in a header gives its methods no owner and a receiver of that type falls back.
 - `void ns::A::h() {}` gives no symbol at all (only the in-class prototype is one), so its body calls have no caller; the old docs said "no owner".
 - An in-class prototype plus an out-of-line definition in the same file gives two owned candidates, so `this->g()` there links both at 0.5 (T002).
+
+## Outcomes & Retrospective
+
+### What Was Shipped
+
+- C and C++ function and method symbols span their whole definition, so a body call names its function as the caller and its parameters and locals scope to it. A function that returns a function pointer spans its body too, while prototypes and function-pointer parameters keep the declarator span.
+- A leading C++ `this->` reads as `this.`, so `this->g()` and `this->repo.save()` narrow in out-of-line methods.
+- Kotlin gets call qualifiers for plain-path receivers, companion owners and receiver bindings (typed locals, capitalized constructor calls, parameters, constructor and class-body properties, top-level properties, lambda parameters), and joins the implicit-`this` languages. `vararg` parameters and constructor properties stay untyped. Inside a named companion, `this.x` and `this.g()` resolve against the companion.
+- Index schema 9 → 10. Search results are byte-identical, and `graph.json` grows 5.2%. The ambiguous edge share falls for Kotlin (79.0% → 76.3%) and C (89.2% → 88.7%) and rises for C++ (94.2% → 95.5%, accepted with follow-up #297).
+
+### What Went Well
+
+- The T005 STOP rule caught the C++ edge-share rise before it shipped unexplained. A per-call breakdown showed the rise is mostly the edge split from per-function callers (per-call share 67.1% → 67.3%), which made the accept-or-rework decision quick and evidence-based.
+- Each review round's validators probed with the real binary (`csp neighbors` on scratch `.kt` files). That turned speculative findings into confirmed or refuted ones and kept fixes small and test-backed.
+
+### What Could Improve
+
+- Adding Kotlin to the implicit-`this` languages exposed scope edge cases: anonymous objects, nested non-`inner` classes, lambdas with a receiver, and `init`/accessor locals. Review found them one per round over six rounds. A short up-front list of the language's scope-introducing constructs, checked against `field_scope`/`innermost`, would have surfaced them at plan time.
+- The first companion fix (`receiver_owner`) regressed `this.g()`. Splitting "whose methods `this` names" from "whose fields `this` reads" (`receiver_owner` vs `receiver_scope`) was the right model from the start.
+
+### Tech Debt Created
+
+- #297: C++ `T x(args);` locals bind nothing, and C++ classes in `.h` files get no owner.
+- #299: Kotlin scope edge cases (anonymous-object properties, nested non-`inner` classes, lambdas with a receiver and member extensions, `init`/secondary-constructor/accessor locals, `vararg` detection by text, enum companions) and C functions returning a pointer to an array.

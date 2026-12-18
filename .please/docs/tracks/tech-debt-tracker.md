@@ -11,6 +11,7 @@
 | TD-006 | call-graph-signals-20261215 | Call edges resolve by name only, so 51.4% (javascript) to 99.6% (sourcepawn) of edges are ambiguous and only unique or locally resolved names feed `covering_test`. Type- or import-aware resolution is the prerequisite for retrying a graph ranking signal (ADR-0010) | Low | 2026-12-15 |
 | TD-007 | call-graph-signals-20261215 | bash, haskell, php and zig have no tags query, so they produce no graph facts and no `covering_test`; the Node SDK does not expose `covering_test` | Low | 2026-12-15 |
 | TD-008 | graph-query-tools-20261215 | `impact` validates `depth`/`min_confidence`/`limit` only after loading the index, so a bad value on a cold cache builds the index before failing; the Node SDK does not expose `def`/`neighbors`/`impact` (ADR-0011) | Low | 2026-12-15 |
+| TD-009 | more-receivers-20261218 | Receiver narrowing gaps after C++ out-of-line and Kotlin support: C++ `T x(args);` locals and `.h` classes (#297); Kotlin anonymous-object, nested-class, receiver-lambda, `init`/accessor scopes, text-based `vararg` detection, and C array-returning function spans (#299) | Low | 2026-12-18 |
 
 ## Resolved
 
