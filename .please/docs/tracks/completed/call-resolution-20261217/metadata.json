@@ -1,0 +1,17 @@
+{
+  "track_id": "call-resolution-20261217",
+  "type": "feature",
+  "status": "completed",
+  "created_at": "2026-12-17T06:11:09Z",
+  "updated_at": "2026-12-18T01:12:44Z",
+  "issue": "#275",
+  "pr": "https://github.com/pleaseai/code-search/pull/292",
+  "project": "2",
+  "project_item_id": "PVTI_lADODf_st84BRosizhSUWn0",
+  "issue_linked": true,
+  "code_branch": "amondnet/275-call-resolution-receivers",
+  "code_pr": "https://github.com/pleaseai/code-search/pull/292",
+  "step1_pr": "https://github.com/pleaseai/code-search/pull/289",
+  "step2_pr": "https://github.com/pleaseai/code-search/pull/291",
+  "step3_pr": "https://github.com/pleaseai/code-search/pull/292"
+}
