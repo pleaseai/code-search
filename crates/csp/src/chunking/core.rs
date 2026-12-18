@@ -683,6 +683,9 @@ pub struct AstChunks {
     /// `None` exactly when `definitions` is. [`FileGraph::test`] is left
     /// `false`: only the caller knows the file's path.
     pub graph: Option<FileGraph>,
+    /// The parse tree holds `ERROR` or `MISSING` nodes: the grammar did not
+    /// read the whole text cleanly.
+    pub has_error: bool,
 }
 
 /// [`try_chunk`], also extracting each chunk's definitions from the same parse
@@ -696,6 +699,18 @@ pub fn try_chunk_with_definitions(
     chunk_tree(text, language, desired_length, true)
 }
 
+/// Only the call-graph facts of `text` read with `language`'s grammar, from
+/// the same chunk boundaries [`try_chunk_with_definitions`] would use; its
+/// chunks and definitions are discarded. `Ok(None)` when the grammar has no
+/// usable tags query or the text is blank.
+pub fn try_graph(
+    text: &str,
+    language: &str,
+    desired_length: usize,
+) -> Result<Option<FileGraph>, AstFailure> {
+    chunk_tree(text, language, desired_length, true).map(|ast| ast.graph)
+}
+
 fn chunk_tree(
     text: &str,
     language: &str,
@@ -707,6 +722,7 @@ fn chunk_tree(
             boundaries: Vec::new(),
             definitions: None,
             graph: None,
+            has_error: false,
         });
     }
     let grammar = grammar_for(language).ok_or(AstFailure::NoGrammar)?;
@@ -736,6 +752,7 @@ fn chunk_tree(
         boundaries,
         definitions,
         graph,
+        has_error: tree.root_node().has_error(),
     })
 }
 

@@ -39,7 +39,8 @@ use crate::types::{Chunk, ContentType, IndexStats};
 /// aliases in `graph.json` (#275). v9: receiver bindings in `graph.json` (#275).
 /// v10: C and C++ function spans cover the body, so a body call names its
 /// function as the caller (#294). v11: a C++ `T x(args);` local binds its type
-/// and is no function symbol (#297).
+/// and is no function symbol, and a `.h` file holding C++ takes its graph facts
+/// from a C++ parse (#297).
 pub const INDEX_SCHEMA_VERSION: u32 = 11;
 
 /// Default content selection (code-only).

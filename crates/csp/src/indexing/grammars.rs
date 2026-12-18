@@ -6,7 +6,8 @@
 //!   links a curated set, ADR-0007; other builds link none and download). A
 //!   cache whose `chunkerFingerprint` differs is rebuilt in full.
 //! - A file that was line-chunked only because its grammar could not be loaded
-//!   records the language in its manifest entry (`missingGrammar`).
+//!   records the language in its manifest entry (`missingGrammar`); so does a
+//!   `.h` file holding C++ that kept its C graph for want of the `cpp` grammar.
 //!   [`files_to_rechunk`] picks those whose grammar now loads, checked with
 //!   [`grammar_available_offline`]: no network, one check per language.
 
@@ -69,7 +70,7 @@ pub fn grammar_available_offline(language: &str) -> bool {
     OFFLINE_REGISTRY.get_language(language).is_ok()
 }
 
-/// Indexed paths of files that were line-chunked for a missing grammar which
+/// Indexed paths of files that recorded a missing grammar (`missingGrammar`) which
 /// `available` now reports as loadable. `available` runs once per language.
 pub(crate) fn files_to_rechunk(
     files: &FileManifest,

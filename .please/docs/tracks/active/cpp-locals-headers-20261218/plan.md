@@ -109,6 +109,8 @@ candidate. This also settles `.hpp`/`.cc` pairs, which split today.
 
 - [x] (2026-12-18 12:00 KST) T001 Bind C++ `T x(args);` locals in function bodies and drop them from graph symbols, at schema 11
   Evidence: `cargo test -p code-search-please --lib chunking::graph -- --ignored` -> 20 passed; `cargo test --workspace` -> 649 lib + 104 + 2 + 36 + 11 passed, clippy -D warnings clean
+- [x] (2026-12-18 19:30 KST) T002 Give `.h` files that hold C++ a C++ graph pass
+  Evidence: `cargo test -p code-search-please chunking` -> 58 passed (39 ignored); `cargo test -p code-search-please --lib chunking::graph -- --ignored` -> 23 passed (AC-005..007 in tests/headers.rs, each failing with the pass disabled); `--lib chunking -- --ignored` -> 39 passed (AC-008 plain-C cases, chunks identical with/without the pass, `missing_grammar = cpp` with the C graph kept); `cargo test --workspace` -> 654 lib + 104 + 2 + 36 + 11 passed, clippy -D warnings clean
 
 ## Decision Log
 
@@ -116,3 +118,6 @@ candidate. This also settles `.hpp`/`.cc` pairs, which split today.
 - 2026-12-18: A header declaration and its out-of-line definition link to the definition (user decision on spec review D1, AC-012).
 
 ## Surprises & Discoveries
+
+- Observation: the C++ pass needs no index schema or `CHUNKER_VERSION` bump of its own; T001's 10 -> 11 bump (unreleased on this branch) already rebuilds every cached index, and its doc comment now names the `.h` change too.
+  Evidence: `crates/csp/src/indexing/index.rs` INDEX_SCHEMA_VERSION doc; `missing_grammar = "cpp"` on an AST-chunked file is consumed unchanged by `files_to_rechunk`, which only reads the language.
