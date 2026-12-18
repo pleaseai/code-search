@@ -306,6 +306,18 @@ fn innermost(spans: &[SymbolSpan], byte: usize) -> Option<u32> {
         .and_then(|i| u32::try_from(i).ok())
 }
 
+/// Whether `name` names a Kotlin `vararg` parameter (`vararg xs: T`, an
+/// `Array<out T>`): its `parameter` follows a `parameter_modifiers` that holds
+/// `vararg`.
+fn is_vararg_parameter(name: tree_sitter::Node, text: &str) -> bool {
+    name.parent()
+        .filter(|p| p.kind() == "parameter")
+        .and_then(|p| p.prev_named_sibling())
+        .filter(|m| m.kind() == "parameter_modifiers")
+        .and_then(|m| m.utf8_text(text.as_bytes()).ok())
+        .is_some_and(|m| m.split_whitespace().any(|w| w == "vararg"))
+}
+
 /// The full path an aliased `path` node names: the node's text behind the
 /// paths of its enclosing Rust `scoped_use_list`s (`use a::{b as c}` gives
 /// `a::b`) or the module of its Python `from` import (`from m import a as b`
@@ -406,10 +418,12 @@ pub(super) fn extract_graph(
         }
         let local = capture(graph.binding_name).map(|c| (c, false));
         if let Some((bound, field)) = local.or(capture(graph.binding_field).map(|c| (c, true))) {
-            // A pattern without `@binding.type` (an untyped parameter), or a
-            // captured type that is no plain name (`var`, `auto`, `A[]`),
+            // A pattern without `@binding.type` (an untyped parameter), a
+            // captured type that is no plain name (`var`, `auto`, `A[]`), or a
+            // Kotlin `vararg` parameter (its declared type is the element's)
             // declares the name with no known type: an empty type.
             let ty = match capture(graph.binding_type) {
+                Some(_) if is_vararg_parameter(bound.node, text) => Some(String::new()),
                 Some(t) => t
                     .node
                     .utf8_text(text.as_bytes())
