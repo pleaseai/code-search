@@ -66,7 +66,7 @@ candidate. This also settles `.hpp`/`.cc` pairs, which split today.
   Validation: AC-001 to AC-004, AC-010 and AC-011 hold, also for a declaration in a nested block, a lambda body or after a `case` label; the local's chunk `Definition` is still emitted, so chunk boundaries and definitions are unchanged; a C body's local prototype keeps its symbol; an index saved at schema 10 is rebuilt (AC-009).
   Method: `cargo test -p code-search-please chunking::graph` and `cache_orchestrator`, plus `cargo test -p code-search-please --lib chunking::graph -- --ignored`
   STOP: dropping the span requires changing `Chunk::definitions` or a chunk boundary.
-- [ ] T002 Give `.h` files that hold C++ a C++ graph pass (file: crates/csp/src/chunking/source.rs) [FR-3, FR-4, AC-005, AC-006, AC-007, AC-008]
+- [x] T002 Give `.h` files that hold C++ a C++ graph pass (file: crates/csp/src/chunking/source.rs) [FR-3, FR-4, AC-005, AC-006, AC-007, AC-008]
   Validation: AC-005 to AC-007 hold through `chunk_source_detailed(src, "x.h", Some("c"))`; a plain C header (including one using `new` or `class` as an identifier, or naming C++ only in a comment or string, also when its C parse has errors) yields byte-identical chunks and graph facts to today (AC-008); a `.h` file's chunks and definitions are identical with and without the pass; when the `cpp` grammar is unavailable the C graph is kept and `missing_grammar` is `cpp`.
   Method: `cargo test -p code-search-please chunking`, plus `cargo test -p code-search-please --lib chunking::graph -- --ignored`
   STOP: the C++ pass changes any chunk or `Definition` of a `.h` file.
