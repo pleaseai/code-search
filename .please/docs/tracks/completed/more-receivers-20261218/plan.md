@@ -146,5 +146,5 @@ One PR with one schema bump: the two halves touch the same extraction and test f
 
 ### Tech Debt Created
 
-- #297: C++ `T x(args);` locals bind nothing, and C++ classes in `.h` files get no owner.
-- #299: Kotlin scope edge cases (anonymous-object properties, nested non-`inner` classes, lambdas with a receiver and member extensions, `init`/secondary-constructor/accessor locals, `vararg` detection by text, enum companions) and C functions returning a pointer to an array.
+- Issue #297: C++ `T x(args);` locals bind nothing, and C++ classes in `.h` files get no owner.
+- Issue #299: Kotlin scope edge cases (anonymous-object properties, nested non-`inner` classes, lambdas with a receiver and member extensions, `init`/secondary-constructor/accessor locals, `vararg` detection by text, enum companions) and C functions returning a pointer to an array.
