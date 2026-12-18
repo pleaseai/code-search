@@ -66,7 +66,7 @@ One PR with one schema bump: the two halves touch the same extraction and test f
 - [x] T004 Bind Kotlin receivers and read Kotlin fields through implicit `this` (file: crates/csp/src/graph/resolve/narrow.rs) (depends on T003) [FR-6, FR-7, AC-006, AC-007, AC-008, AC-009, AC-010]
   Validation: AC-006 to AC-010 hold end to end; a lambda parameter binds with no type; a secondary-constructor parameter does not become a class field; `S.kt` reads a field through a bare name in the resolver's implicit-`this` test.
   Method: `cargo test -p code-search-please graph::resolve`, plus `cargo test -p code-search-please --lib chunking::graph -- --ignored` with multi-line Kotlin sources
-- [ ] T005 Measure against `26d2334` and update ADR-0013 and the docs (file: docs/src/content/docs/how-it-works.mdx) (depends on T002, T004) [NFR-1, NFR-2, SC-1, SC-2]
+- [x] T005 Measure against `26d2334` and update ADR-0013 and the docs (file: docs/src/content/docs/how-it-works.mdx) (depends on T002, T004) [NFR-1, NFR-2, SC-1, SC-2]
   Validation: compare reports every query as same with identical NDCG@10 and recall@10; the per-language call-graph table shows C++ ambiguous share below 94.2%, Kotlin's recorded, and no language above its `26d2334` value; `graph.json` within 10%; ADR-0013 §5 and its consequences, `how-it-works.mdx` and the stale comments (`csp-graph-cpp.scm`, `scope_owner`) describe the new behavior.
   Method: `cargo run --release -p csp-bench -- run --per-query <run>.queries.json --output <run>.json` on `26d2334` and on the head, then `compare <base>.json <head>.json --fail-on-regression --base-queries <base>.queries.json --candidate-queries <head>.queries.json`; docs: `bun run typecheck && bun run build && bun run check` in `docs/`
 
@@ -106,6 +106,8 @@ One PR with one schema bump: the two halves touch the same extraction and test f
   Evidence: `cargo test --workspace` → lib 649 passed, 0 failed; `cargo test -p code-search-please --lib chunking::graph -- --ignored` → 11 passed incl. `kotlin_calls_carry_qualifiers_and_companion_owners` (`x`, `this.x`, `A`, `pkg.A` qualified; `q!!`, `super`, `a()`, `this@Service` none; one call per name node; named-companion function owned by its class); `kotlin` removed from `WITHOUT_QUALIFIERS`.
 - [x] (2026-12-18 13:10 KST) T004 Bind Kotlin receivers and read Kotlin fields through implicit `this` (aff7ad6)
   Evidence: `cargo test --workspace` → lib 649 passed, 0 failed; `graph::resolve` → 59 passed (incl. `S.kt` case); `chunking::graph -- --ignored` → 12 passed incl. `kotlin_receivers_narrow_to_their_declared_type` (AC-006, AC-007, AC-008, AC-010, parameter, class-body property, lambda parameter, secondary-constructor parameter) and `a_kotlin_this_call_narrows_to_its_class` (AC-009). The AC-006 case fails (2 candidates, 0.5) with the supplement reverted.
+- [x] (2026-12-18 13:35 KST) T005 Measure against `26d2334` and update ADR-0013 and the docs
+  Evidence: `csp-bench run --per-query` on `26d2334` and on the head (aff7ad6), run back to back → per-query files byte-identical (1251 same); NDCG@10 0.8572, recall@10 0.9657 on both. Index time 19.7 s → 19.6 s; graph.json 31.51 → 33.16 MiB (+5.2%). Ambiguous edge share: kotlin 79.0% → 76.3%, c 89.2% → 88.7%, cpp 94.2% → 95.5% (STOP condition, see Decision Log); every other language unchanged. Edges: c 50,439 → 85,879, cpp 66,633 → 228,301, kotlin 15,366 → 14,354. Per-call classes (scratch dump, reverted): cpp sure 20,286 → 20,149, ambiguous 41,438 → 41,450, unresolved 23,453 → 23,578, per-call ambiguous share 67.1% → 67.3%; c per-call share 73.6% both; kotlin sure 3,619 → 3,803, ambiguous 3,006 → 2,841, unresolved 3,957 → 3,938. Unresolved rises are recursion now attributed to its own caller (c 134 of 134, cpp 129 of 130; the other is `max` in `str_format/bind.cc`). ADR-0013 gains §6 and the scoping consequence; `how-it-works.mdx` describes C++ `this->`, function-scoped C/C++ locals, Kotlin receivers and the remaining gaps; docs typecheck, build and check pass.
 
 ## Decision Log
 
@@ -113,5 +115,11 @@ One PR with one schema bump: the two halves touch the same extraction and test f
 - 2026-12-18: Scope is C++ out-of-line methods and Kotlin (user decision); C/C++ caller attribution is fixed rather than worked around for narrowing (user decision).
 - 2026-12-18: One PR and one schema bump (9 → 10) for both halves.
 - 2026-12-18: T001 may update the C++ case of `bindings_for_constructor_locals_parameters_and_fields` from class scope `S` to the function: the old expectation encoded the declarator-only span (user decision).
+- 2026-12-18 (T005): STOP fired for C++ (ambiguous edge share 94.2% → 95.5%, SC-1 not met as worded). User accepted with follow-up #297: the edge share rises mostly because per-function callers split file- and class-level edges, the per-call share moves 67.1% → 67.3%, and the 134 C++ calls that went sure → ambiguous were sure only through a binding borrowed from another function. The gaps they expose (`T x(args);` binds nothing; `.h` is read as C, so header classes give no owner) go to #297.
 
 ## Surprises & Discoveries
+
+- `T x(args);` in a C++ function body (e.g. `absl::ScopedMockLog test_sink(arg);`) parses as a function prototype, so it is a symbol and binds nothing.
+- `.h` maps to C (`indexing/files.rs:205`, as upstream), so a C++ class declared in a header gives its methods no owner and a receiver of that type falls back.
+- `void ns::A::h() {}` gives no symbol at all (only the in-class prototype is one), so its body calls have no caller; the old docs said "no owner".
+- An in-class prototype plus an out-of-line definition in the same file gives two owned candidates, so `this->g()` there links both at 0.5 (T002).
