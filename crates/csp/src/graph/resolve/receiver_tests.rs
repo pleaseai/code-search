@@ -313,7 +313,7 @@ fn field_and_global(caller: u32) -> FileGraph {
 #[test]
 fn a_bare_name_reads_fields_only_with_an_implicit_this() {
     // Python, Rust and TypeScript never read a field through a bare name, so
-    // `repo` in `S.f` is the file's `repo`; Java, C# and C++ read the field.
+    // `repo` in `S.f` is the file's `repo`; Java, C#, C++ and Kotlin read the field.
     for (path, want) in [
         ("s.py", "cache.py"),
         ("s.rs", "cache.rs"),
@@ -321,6 +321,7 @@ fn a_bare_name_reads_fields_only_with_an_implicit_this() {
         ("S.java", "repo.java"),
         ("S.cs", "repo.cs"),
         ("s.cpp", "repo.cpp"),
+        ("S.kt", "repo.kt"),
     ] {
         let ext = path.rsplit('.').next().unwrap();
         let repo = format!("repo.{ext}");

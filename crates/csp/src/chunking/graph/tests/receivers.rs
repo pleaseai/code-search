@@ -359,6 +359,106 @@ fn cpp_this_calls_in_out_of_line_methods_narrow_to_their_type() {
 
 #[test]
 #[ignore = "downloads tree-sitter grammars from GitHub releases"]
+fn kotlin_receivers_narrow_to_their_declared_type() {
+    // `Repo.save` is on line 2 and `Cache.save` on line 6; `caller` is the
+    // function whose calls are read. Kotlin bodies are multi-line: the grammar
+    // mis-parses a one-line body.
+    let types =
+        "class Repo {\n    fun save() {\n    }\n}\nclass Cache {\n    fun save() {\n    }\n}\n";
+    // (name, class body, expected `save` callee lines, confidence 1.0?)
+    let cases: [(&str, &str, &[u32], bool); 8] = [
+        (
+            "AC-006 declared type",
+            "class S {\n    fun f() {\n        val repo: Repo = makeRepo()\n        repo.save()\n    }\n}\n",
+            &[2],
+            true,
+        ),
+        (
+            "AC-007 constructor",
+            "class S {\n    fun f() {\n        val r = Repo()\n        r.save()\n    }\n}\n",
+            &[2],
+            true,
+        ),
+        (
+            "AC-008 constructor property",
+            "class S(val repo: Repo) {\n    fun f() {\n        repo.save()\n        this.repo.save()\n    }\n}\n",
+            &[2],
+            true,
+        ),
+        (
+            "class-body property",
+            "class S {\n    val repo: Repo = makeRepo()\n    fun f() {\n        repo.save()\n    }\n}\n",
+            &[2],
+            true,
+        ),
+        (
+            "parameter",
+            "class S {\n    fun f(c: Cache) {\n        c.save()\n    }\n}\n",
+            &[6],
+            true,
+        ),
+        (
+            "AC-010 factory without a declared type",
+            "class S {\n    fun f() {\n        val r = makeRepo()\n        r.save()\n    }\n}\n",
+            &[2, 6],
+            false,
+        ),
+        (
+            "lambda parameter has no type",
+            "class S(val repo: Repo) {\n    fun f() {\n        list.forEach { repo ->\n            repo.save()\n        }\n    }\n}\n",
+            &[2, 6],
+            false,
+        ),
+        (
+            "secondary constructor parameter is no field",
+            "class S {\n    constructor(repo: Repo) {\n    }\n    fun f() {\n        repo.save()\n    }\n}\n",
+            &[2, 6],
+            false,
+        ),
+    ];
+    for (case, body, want, exact) in cases {
+        let src = format!("{types}{body}");
+        let ast = crate::chunking::core::try_chunk_with_definitions(&src, "kotlin", 750)
+            .unwrap_or_else(|e| panic!("{case}: {e:?}"));
+        let file = ast.graph.unwrap_or_else(|| panic!("{case}: no graph"));
+        let graphs = crate::graph::FileGraphs::from([("S.kt".to_string(), file)]);
+        let graph = crate::graph::resolve(&graphs, &[], false);
+        let mut got: Vec<(u32, f64)> = graph
+            .edges()
+            .iter()
+            .filter_map(|e| {
+                let callee = graph.symbol(e.callee)?;
+                (callee.name == "save").then_some((callee.line, e.confidence))
+            })
+            .collect();
+        got.sort_by_key(|&(line, _)| line);
+        let lines: Vec<u32> = got.iter().map(|&(l, _)| l).collect();
+        assert_eq!(lines, want, "{case}: {got:?}");
+        assert_eq!(got.iter().all(|&(_, c)| c == 1.0), exact, "{case}: {got:?}");
+    }
+}
+
+#[test]
+#[ignore = "downloads tree-sitter grammars from GitHub releases"]
+fn a_kotlin_this_call_narrows_to_its_class() {
+    // AC-009: `A.g` (line 2) and `B.g` both exist; `A.f` calls `this.g()`.
+    let src = "class A {\n    fun g() {\n    }\n    fun f() {\n        this.g()\n    }\n}\nclass B {\n    fun g() {\n    }\n}\n";
+    let ast = crate::chunking::core::try_chunk_with_definitions(src, "kotlin", 750).unwrap();
+    let graphs = crate::graph::FileGraphs::from([("A.kt".to_string(), ast.graph.unwrap())]);
+    let graph = crate::graph::resolve(&graphs, &[], false);
+    let got: Vec<(u32, f64)> = graph
+        .edges()
+        .iter()
+        .filter_map(|e| {
+            let callee = graph.symbol(e.callee)?;
+            (callee.name == "g").then_some((callee.line, e.confidence))
+        })
+        .collect();
+    assert_eq!(got, vec![(2, 1.0)]);
+}
+
+#[test]
+#[ignore = "downloads tree-sitter grammars from GitHub releases"]
 fn an_untyped_lambda_parameter_shadows_a_typed_field() {
     // `repo -> repo.save()` in `S.f`: the lambda's `repo` is not the field
     // `Repo repo`, so the call is not narrowed to `Repo.save`.

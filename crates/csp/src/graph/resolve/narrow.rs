@@ -35,7 +35,7 @@ const SELF_LIKE: [&str; 5] = ["self", "this", "Self", "cls", "super"];
 
 /// Languages where a bare name can read a field of the enclosing class
 /// (an implicit `this`).
-const IMPLICIT_THIS: [&str; 4] = ["java", "csharp", "c", "cpp"];
+const IMPLICIT_THIS: [&str; 5] = ["java", "csharp", "c", "cpp", "kotlin"];
 
 /// The last segment of a qualifier path.
 fn last_segment(qualifier: &str) -> &str {
