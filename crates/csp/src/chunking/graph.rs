@@ -308,14 +308,31 @@ fn innermost(spans: &[SymbolSpan], byte: usize) -> Option<u32> {
 
 /// Whether `name` names a Kotlin `vararg` parameter (`vararg xs: T`, an
 /// `Array<out T>`): its `parameter` follows a `parameter_modifiers` that holds
-/// `vararg`.
+/// `vararg`, or, for a constructor property (`vararg val xs: T`), its
+/// `class_parameter` has a `modifiers` child that does.
 fn is_vararg_parameter(name: tree_sitter::Node, text: &str) -> bool {
-    name.parent()
-        .filter(|p| p.kind() == "parameter")
-        .and_then(|p| p.prev_named_sibling())
-        .filter(|m| m.kind() == "parameter_modifiers")
-        .and_then(|m| m.utf8_text(text.as_bytes()).ok())
-        .is_some_and(|m| m.split_whitespace().any(|w| w == "vararg"))
+    let has_vararg = |m: tree_sitter::Node| {
+        m.utf8_text(text.as_bytes())
+            .is_ok_and(|m| m.split_whitespace().any(|w| w == "vararg"))
+    };
+    let Some(parent) = name.parent() else {
+        return false;
+    };
+    match parent.kind() {
+        "parameter" => parent
+            .prev_named_sibling()
+            .filter(|m| m.kind() == "parameter_modifiers")
+            .is_some_and(has_vararg),
+        "class_parameter" => {
+            let mut cursor = parent.walk();
+            let found = parent
+                .named_children(&mut cursor)
+                .filter(|m| m.kind() == "modifiers")
+                .any(has_vararg);
+            found
+        }
+        _ => false,
+    }
 }
 
 /// The full path an aliased `path` node names: the node's text behind the

@@ -366,7 +366,7 @@ fn kotlin_receivers_narrow_to_their_declared_type() {
     let types =
         "class Repo {\n    fun save() {\n    }\n}\nclass Cache {\n    fun save() {\n    }\n}\n";
     // (name, class body, expected `save` callee lines, confidence 1.0?)
-    let cases: [(&str, &str, &[u32], bool); 9] = [
+    let cases: [(&str, &str, &[u32], bool); 10] = [
         (
             "AC-006 declared type",
             "class S {\n    fun f() {\n        val repo: Repo = makeRepo()\n        repo.save()\n    }\n}\n",
@@ -400,6 +400,12 @@ fn kotlin_receivers_narrow_to_their_declared_type() {
         (
             "vararg parameter is an array of its declared type",
             "class S {\n    fun f(vararg repos: Repo) {\n        repos.save()\n    }\n}\n",
+            &[2, 6],
+            false,
+        ),
+        (
+            "vararg constructor property is an array of its declared type",
+            "class S(vararg val repos: Repo) {\n    fun f() {\n        repos.save()\n    }\n}\n",
             &[2, 6],
             false,
         ),
