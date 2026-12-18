@@ -60,10 +60,10 @@ One PR with one schema bump: the two halves touch the same extraction and test f
 - [x] T002 Narrow `this` and `this->x` inside C++ out-of-line methods (file: crates/csp/src/chunking/graph.rs) (depends on T001) [FR-2, FR-3, AC-003, AC-004, AC-005]
   Validation: AC-003 and AC-004 hold end to end; `this->x.f()` records qualifier `this.x`; `p->x.f()` and a PHP `$this->x->f()` text give no qualifier (AC-005).
   Method: `cargo test -p code-search-please chunking::graph` and `graph::resolve`, plus the `--ignored` end-to-end receivers test
-- [ ] T003 Capture Kotlin call qualifiers and companion owners (file: crates/csp/src/chunking/queries/csp-graph-kotlin.scm) [FR-4, FR-5]
+- [x] T003 Capture Kotlin call qualifiers and companion owners (file: crates/csp/src/chunking/queries/csp-graph-kotlin.scm) [FR-4, FR-5]
   Validation: `x.f()`, `this.x.f()`, `A.f()` and `pkg.A.f()` carry their qualifiers; `q!!.f()` and `super.f()` carry none; each name node still yields one call; a function in a named companion object is owned by the enclosing class; `kotlin` leaves `WITHOUT_QUALIFIERS`.
   Method: `cargo test -p code-search-please chunking::graph`, plus the `--ignored` qualifiers table test
-- [ ] T004 Bind Kotlin receivers and read Kotlin fields through implicit `this` (file: crates/csp/src/graph/resolve/narrow.rs) (depends on T003) [FR-6, FR-7, AC-006, AC-007, AC-008, AC-009, AC-010]
+- [x] T004 Bind Kotlin receivers and read Kotlin fields through implicit `this` (file: crates/csp/src/graph/resolve/narrow.rs) (depends on T003) [FR-6, FR-7, AC-006, AC-007, AC-008, AC-009, AC-010]
   Validation: AC-006 to AC-010 hold end to end; a lambda parameter binds with no type; a secondary-constructor parameter does not become a class field; `S.kt` reads a field through a bare name in the resolver's implicit-`this` test.
   Method: `cargo test -p code-search-please graph::resolve`, plus `cargo test -p code-search-please --lib chunking::graph -- --ignored` with multi-line Kotlin sources
 - [ ] T005 Measure against `26d2334` and update ADR-0013 and the docs (file: docs/src/content/docs/how-it-works.mdx) (depends on T002, T004) [NFR-1, NFR-2, SC-1, SC-2]
