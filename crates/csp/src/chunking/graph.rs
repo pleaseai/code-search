@@ -205,7 +205,14 @@ fn is_identifier(s: &str) -> bool {
 /// The qualifier for a receiver or scope node's text: set only for a plain
 /// dotted or `::` path of identifiers, so calls, generics, indexing and
 /// literals give `None`. `super` and `base` are not qualifiers; `this` is.
+///
+/// A leading literal `this->` reads as `this.`, so C++ `this->repo` is the
+/// two-segment `this.repo` that the receiver bindings read; any other `->`
+/// (`p->x`) stays no qualifier.
 fn plain_qualifier(text: &str) -> Option<String> {
+    if let Some(rest) = text.strip_prefix("this->") {
+        return plain_qualifier(&format!("this.{rest}"));
+    }
     let mut segments = text.split("::").flat_map(|part| part.split('.'));
     if !segments.all(|s| is_identifier(s) && !matches!(s, "super" | "base" | "null" | "nullptr")) {
         return None;

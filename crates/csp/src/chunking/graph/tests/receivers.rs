@@ -324,6 +324,41 @@ fn self_this_and_bound_receivers_resolve_to_their_type_end_to_end() {
 
 #[test]
 #[ignore = "downloads tree-sitter grammars from GitHub releases"]
+fn cpp_this_calls_in_out_of_line_methods_narrow_to_their_type() {
+    // AC-003: `A::g` (line 1) and `B::g` (line 2) both exist; `A::f` calls `this->g()`.
+    // AC-004: `Repo::save` (line 3) and `Cache::save` both exist; `A::f` calls
+    // `this->repo.save()` on its `Repo repo` field.
+    let src = "class A { Repo repo; void g() {} void f(); };\nclass B { void g() {} };\nclass Repo { public: void save() {} };\nclass Cache { public: void save() {} };\nvoid A::f() {\n  this->g();\n  this->repo.save();\n}\n";
+    let ast = crate::chunking::core::try_chunk_with_definitions(src, "cpp", 750).unwrap();
+    let file = ast.graph.unwrap();
+    let graphs = crate::graph::FileGraphs::from([("a".to_string(), file)]);
+    let graph = crate::graph::resolve(&graphs, &[], false);
+    let edges = |name: &str| -> Vec<(u32, u32, f64)> {
+        graph
+            .edges()
+            .iter()
+            .filter_map(|e| {
+                let callee = graph.symbol(e.callee)?;
+                let caller = graph.symbol(e.caller_symbol()?)?;
+                (callee.name == name && caller.name == "f").then_some((
+                    callee.line,
+                    callee.start_line,
+                    e.confidence,
+                ))
+            })
+            .collect()
+    };
+    let g = edges("g");
+    assert_eq!(g.len(), 1, "{g:?}");
+    // `A::g`, never `B::g`.
+    assert_eq!((g[0].0, g[0].2), (1, 1.0), "{g:?}");
+    let save = edges("save");
+    assert_eq!(save.len(), 1, "{save:?}");
+    assert_eq!((save[0].0, save[0].2), (3, 1.0), "{save:?}");
+}
+
+#[test]
+#[ignore = "downloads tree-sitter grammars from GitHub releases"]
 fn an_untyped_lambda_parameter_shadows_a_typed_field() {
     // `repo -> repo.save()` in `S.f`: the lambda's `repo` is not the field
     // `Repo repo`, so the call is not narrowed to `Repo.save`.
