@@ -102,6 +102,9 @@ extension with no counterpart in upstream semble.
 - [ ] SC-1: on the benchmark corpus, the share of ambiguous call links falls for C++ (94.2% after
   #292) and rises for no language; Kotlin's share is measured and recorded, and is expected to fall
   (see Assumptions) (issue #294).
+  Outcome (T005): Kotlin (79.0% → 76.3%) and C (89.2% → 88.7%) fell, but C++ rose to 95.5%, so
+  SC-1 is not met as worded. The rise comes from splitting class- and file-level edges per function
+  (per-call share 67.1% → 67.3%); the user accepted it with follow-up #297 (plan Decision Log).
 - [ ] SC-2: NDCG@10 and recall@10 are unchanged (issue #294).
 
 ## Out of Scope

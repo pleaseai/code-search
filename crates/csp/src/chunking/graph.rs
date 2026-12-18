@@ -206,12 +206,15 @@ fn is_identifier(s: &str) -> bool {
 /// dotted or `::` path of identifiers, so calls, generics, indexing and
 /// literals give `None`. `super` and `base` are not qualifiers; `this` is.
 ///
-/// A leading literal `this->` reads as `this.`, so C++ `this->repo` is the
-/// two-segment `this.repo` that the receiver bindings read; any other `->`
-/// (`p->x`) stays no qualifier.
+/// A leading `this->` (whitespace allowed around the arrow) reads as `this.`,
+/// so C++ `this->repo` is the two-segment `this.repo` that the receiver
+/// bindings read; any other `->` (`p->x`) stays no qualifier.
 fn plain_qualifier(text: &str) -> Option<String> {
-    if let Some(rest) = text.strip_prefix("this->") {
-        return plain_qualifier(&format!("this.{rest}"));
+    if let Some(rest) = text
+        .strip_prefix("this")
+        .and_then(|r| r.trim_start().strip_prefix("->"))
+    {
+        return plain_qualifier(&format!("this.{}", rest.trim_start()));
     }
     let mut segments = text.split("::").flat_map(|part| part.split('.'));
     if !segments.all(|s| is_identifier(s) && !matches!(s, "super" | "base" | "null" | "nullptr")) {

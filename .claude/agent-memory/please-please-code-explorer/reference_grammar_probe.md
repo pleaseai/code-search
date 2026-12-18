@@ -7,6 +7,8 @@ metadata:
 
 csp's grammars come from `tree-sitter-language-pack =1.9.1`. No `node-types.json` is shipped anywhere on disk.
 
+The paths and toolchain name below are from a macOS (x86_64) machine. On Linux or Windows the parser cache and the rustup toolchain directory differ (`rustup which --toolchain 1.94.1 cargo` finds the toolchain).
+
 - Bundled tags queries: `target/rust-1.94.1/debug/build/tree-sitter-language-pack-*/out/_parsers/parsers/<lang>/queries/tags.scm` (also embedded in `queries_generated.rs` beside it). Pack grammar pins are in the crate's `language_definitions.json` (kotlin = fwcd/tree-sitter-kotlin rev c8ac3d26).
 - Parser dylibs are cached at `~/Library/Caches/tree-sitter-language-pack/v1.9.1/libs/`.
 - To see real node kinds and field names: make a scratch crate in /tmp with `tree-sitter = "0.26"` and `tree-sitter-language-pack = "=1.9.1"`, build with `PATH=~/.rustup/toolchains/1.94.1-x86_64-apple-darwin/bin:$PATH CARGO_TARGET_DIR=/tmp/x cargo build --offline` (about 45 s), then call `get_language(name)` and walk the tree printing `field_name_for_child`. Delete it afterwards.

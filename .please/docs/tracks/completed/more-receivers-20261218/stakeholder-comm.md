@@ -19,7 +19,7 @@ Hello. The two cases planned for this round are done, and here is where they sta
 **What was wrong**: In C and C++ code, csp credited a call inside a function to the surrounding class, or to no function at all, so `neighbors` and `impact` could not name the real caller. C++ methods defined outside their class could not tell which object a call such as `this->repo.save()` was made on. Kotlin calls were matched by method name alone.
 
 **What we changed**:
-- In C and C++, every call inside a function body is now credited to that function.
+- In C and C++, every call inside a function body is now credited to that function. The exception is a C++ function defined with a namespace-qualified class name, such as `ns::A::h()`, which csp does not yet recognize as a function.
 - A C++ method defined outside its class now follows `this->` calls and fields to the right type.
 - Kotlin calls now use the declared type of the variable, parameter or property they are made on, the same way Java and C# calls already did.
 
@@ -30,7 +30,7 @@ Search results and their order do not change.
 **Results by language** (share of call links that remain uncertain, before → after):
 - **Kotlin**: 79.0% → 76.3%.
 - **C**: 89.2% → 88.7%.
-- **C++**: 94.2% → 95.5%. This share went up, not down. Calls that used to be grouped per class or per file are now listed under each function, which roughly triples the number of C++ links. Counted per call, the uncertain share is almost flat (67.1% → 67.3%). Two remaining C++ gaps are now visible, and we are tracking them separately: local variables written as `Type name(args);`, and classes declared in `.h` header files.
+- **C++**: 94.2% → 95.5%. This share went up, not down. Calls that used to be grouped per class or per file are now listed under each function, which roughly triples the number of C++ links. Counted per call, the uncertain share is almost flat (67.1% → 67.3%). Three C++ gaps remain: local variables written as `Type name(args);`, classes declared in `.h` header files, and functions defined as `ns::A::h()`. We are tracking the first two separately, and the third stays open for a later round.
 
 A few rarer Kotlin patterns, such as anonymous objects and nested classes, are also tracked for a later round.
 
