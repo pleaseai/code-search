@@ -282,7 +282,7 @@ mod receivers;
 fn c_and_cpp_body_calls_belong_to_their_function() {
     // (language, source, call, expected caller symbol name) (AC-001, AC-002,
     // AC-012, AC-013).
-    let cases: [(&str, &str, &str, &str); 6] = [
+    let cases: [(&str, &str, &str, &str); 8] = [
         ("cpp", "void run() {\n  save();\n}\n", "save", "run"),
         (
             "cpp",
@@ -294,6 +294,18 @@ fn c_and_cpp_body_calls_belong_to_their_function() {
         ("cpp", "int* make() {\n  return mk();\n}\n", "mk", "make"),
         ("cpp", "int& pick() {\n  return pk();\n}\n", "pk", "pick"),
         ("c", "void run(void) {\n  save();\n}\n", "save", "run"),
+        (
+            "c",
+            "int (*getf(void))(int) {\n  return gf();\n}\n",
+            "gf",
+            "getf",
+        ),
+        (
+            "cpp",
+            "int (*getf(void))(int) {\n  return gf();\n}\n",
+            "gf",
+            "getf",
+        ),
     ];
     for (language, src, call, caller) in cases {
         let ast = crate::chunking::core::try_chunk_with_definitions(src, language, 750)
@@ -328,4 +340,20 @@ fn a_cpp_function_span_covers_its_body_but_a_prototype_keeps_its_declarator() {
         .symbols
         .iter()
         .all(|s| s.name != "cb" || s.end_line == 5));
+}
+
+#[test]
+#[ignore = "downloads tree-sitter grammars from GitHub releases"]
+fn a_function_returning_a_function_pointer_spans_its_body_but_its_prototype_does_not() {
+    let src = "int (*getf(void))(int) {\n  return gf();\n}\nint (*protof(void))(int);\n";
+    for language in ["c", "cpp"] {
+        let ast = crate::chunking::core::try_chunk_with_definitions(src, language, 750).unwrap();
+        let graph = ast.graph.unwrap();
+        let span = |name: &str| {
+            let s = graph.symbols.iter().find(|s| s.name == name).unwrap();
+            (s.line, s.start_line, s.end_line)
+        };
+        assert_eq!(span("getf"), (1, 1, 3), "{language}");
+        assert_eq!(span("protof"), (4, 4, 4), "{language}");
+    }
 }
