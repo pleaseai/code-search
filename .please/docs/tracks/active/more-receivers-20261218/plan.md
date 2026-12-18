@@ -1,0 +1,106 @@
+# Plan: Receiver narrowing for C++ out-of-line methods and Kotlin
+
+> Track: more-receivers-20261218
+> Spec: [spec.md](./spec.md)
+
+## Overview
+
+- **Source**: /please:plan
+- **Track**: more-receivers-20261218
+- **Issue**: #294
+- **Created**: 2026-12-18
+- **Approach**: widen C/C++ function symbol spans to the whole definition so body calls get their function as caller, read `this->x` as `this.x`, and give Kotlin the qualifier, owner and binding facts the step 3 resolver already uses; one schema bump (9 → 10), one PR.
+- **Plan Depth**: standard
+- **Planned At**: 26d2334
+
+## Context
+
+### Problem
+
+`extract_symbols` (`chunking/core.rs:311-366`) takes a symbol's byte range from its `@definition.*` node. The C and C++ tags queries mark the `function_declarator` as that node, so a C/C++ function spans only its signature, and `innermost(spans, call_start)` (`chunking/graph.rs:436`) gives a body call the enclosing class or no caller. An out-of-line `void A::f()` already gets `owner: A` from `scope_owner`, but no body call reaches it. `plain_qualifier` rejects `this->x`.
+
+Kotlin methods already sit inside their class span, and calls in a Kotlin function already have that function as caller. What Kotlin lacks is facts: `csp-graph-kotlin.scm` captures only imports, so its calls carry no qualifier, and it has no bindings.
+
+Span ranges feed only the graph (`Definition` carries no range), so chunks and search are untouched. `graph.json` stores the lines, so `INDEX_SCHEMA_VERSION` goes 9 → 10.
+
+### Non-Goals
+
+Considered and not built:
+- Cross-file field lookup for `this->x.f()` when class `A` is declared in a header: lookups stay in the caller's file by design (ADR-0013). Evidence to revisit: the measurement shows most C++ out-of-line files miss their class.
+- Kotlin extension functions (`fun Repo.save()`) owned by their receiver type, and `this` inside them naming that type. Evidence to revisit: Kotlin ambiguity stays high after T004 and the residue is mostly extension calls.
+
+### STOP Conditions
+
+- NDCG@10, recall@10 or any per-query result differs from the run on `26d2334`.
+- A language's ambiguous share rises, or its unresolved calls rise for a reason other than a call now attributed to its own recursive caller.
+- Index time exceeds 1.3× the `26d2334` run, or `graph.json` grows over 10% (31.51 MiB after #292).
+
+## Architecture Decision
+
+**C/C++ attribution (FR-1).** Widen in code, next to `scope_owner` in `extract_symbols`: when a function or method's definition node is a `function_declarator`, climb through `pointer_declarator`, `reference_declarator`, `parenthesized_declarator` and `attributed_declarator`, and use the parent `function_definition` when its `declarator` field is that chain. `line` stays the name's line. A prototype (no `function_definition`) and a declarator inside a parameter list keep today's span. Rejected: a supplement pattern in `csp-cpp.scm`, which misses C (no C supplement) and depends on the first-match dedup order.
+
+Body calls, parameters and locals then land in the function, so the C++ `@binding.scope` parameter patterns become redundant (keep them, fix their comment). Inline methods keep the class as parent, so implicit-`this` field lookups still reach the class. Class-level edges split into per-method edges, and self-recursive calls lose their bogus file- or class-level edge under the recursion rule (`graph/resolve.rs:250-264`).
+
+**`this->` (FR-2, FR-3).** `this` already resolves through `receiver_owner` once the caller is `A::f` (`Owner::Named("A")`). `plain_qualifier` rewrites a leading literal `this->` to `this.`, so `this->x` becomes the two-segment `this.x` that `receiver_names` and `receiver_types` already read. Only the prefix: `p->x.f()` stays unqualified, so `x` is never read as an owner name. PHP has no graph supplement and its `$this->` starts with `$`, so no language gate is needed.
+
+**Kotlin (FR-4 to FR-7).** Positional patterns, since the grammar has no field names:
+- Qualifier: `(call_expression (navigation_expression (_) @qualifier (navigation_suffix (simple_identifier) @name))) @reference.call`. The bundled patterns match first, so `qualified_only` stays false and an unnarrowed call falls back as in Java.
+- Owner: a function in a named `companion_object` gets the enclosing class as `owner` (a `scope_owner` rule); an unnamed companion has no symbol, so its parent is already the class.
+- Bindings, following `csp-graph-java.scm`: a typed `property_declaration` local, `val x = A(..)` restricted to a capitalized callee with `#match?` (as Rust), parameters under `function_declaration` only (a `secondary_constructor` has no symbol, so its parameters would land in the class), `class_parameter` with `binding_pattern_kind` and class-body properties as `@binding.field`, top-level properties as `@binding.name`, untyped lambda parameters as a typeless name.
+- `IMPLICIT_THIS` gains `kotlin`; `WITHOUT_QUALIFIERS` loses it.
+
+One PR with one schema bump: the two halves touch the same extraction and test files, and two bumps would rebuild every cache twice.
+
+## Tasks
+
+- [ ] T001 Attribute C and C++ body calls to their function by widening function spans, at schema 10 (file: crates/csp/src/chunking/core.rs) [FR-1, FR-8, AC-001, AC-002, AC-011, AC-012, AC-013]
+  Validation: AC-001, AC-002, AC-012 and AC-013 hold; `def` reports a C++ function's whole body as its line range while `line` is unchanged; a prototype and a function-pointer parameter keep their declarator span; an index saved at schema 9 is rebuilt (AC-011).
+  Method: `cargo test -p code-search-please chunking::graph` and `cache_orchestrator`, plus `cargo test -p code-search-please --lib chunking::graph -- --ignored`
+  STOP: any chunk boundary or search output changes.
+- [ ] T002 Narrow `this` and `this->x` inside C++ out-of-line methods (file: crates/csp/src/chunking/graph.rs) (depends on T001) [FR-2, FR-3, AC-003, AC-004, AC-005]
+  Validation: AC-003 and AC-004 hold end to end; `this->x.f()` records qualifier `this.x`; `p->x.f()` and a PHP `$this->x->f()` text give no qualifier (AC-005).
+  Method: `cargo test -p code-search-please chunking::graph` and `graph::resolve`, plus the `--ignored` end-to-end receivers test
+- [ ] T003 Capture Kotlin call qualifiers and companion owners (file: crates/csp/src/chunking/queries/csp-graph-kotlin.scm) [FR-4, FR-5]
+  Validation: `x.f()`, `this.x.f()`, `A.f()` and `pkg.A.f()` carry their qualifiers; `q!!.f()` and `super.f()` carry none; each name node still yields one call; a function in a named companion object is owned by the enclosing class; `kotlin` leaves `WITHOUT_QUALIFIERS`.
+  Method: `cargo test -p code-search-please chunking::graph`, plus the `--ignored` qualifiers table test
+- [ ] T004 Bind Kotlin receivers and read Kotlin fields through implicit `this` (file: crates/csp/src/graph/resolve/narrow.rs) (depends on T003) [FR-6, FR-7, AC-006, AC-007, AC-008, AC-009, AC-010]
+  Validation: AC-006 to AC-010 hold end to end; a lambda parameter binds with no type; a secondary-constructor parameter does not become a class field; `S.kt` reads a field through a bare name in the resolver's implicit-`this` test.
+  Method: `cargo test -p code-search-please graph::resolve`, plus `cargo test -p code-search-please --lib chunking::graph -- --ignored` with multi-line Kotlin sources
+- [ ] T005 Measure against `26d2334` and update ADR-0013 and the docs (file: docs/src/content/docs/how-it-works.mdx) (depends on T002, T004) [NFR-1, NFR-2, SC-1, SC-2]
+  Validation: compare reports every query as same with identical NDCG@10 and recall@10; the per-language call-graph table shows C++ ambiguous share below 94.2%, Kotlin's recorded, and no language above its `26d2334` value; `graph.json` within 10%; ADR-0013 §5 and its consequences, `how-it-works.mdx` and the stale comments (`csp-graph-cpp.scm`, `scope_owner`) describe the new behavior.
+  Method: `cargo run --release -p csp-bench -- run --per-query <run>.queries.json --output <run>.json` on `26d2334` and on the head, then `compare <base>.json <head>.json --fail-on-regression --base-queries <base>.queries.json --candidate-queries <head>.queries.json`; docs: `bun run typecheck && bun run build && bun run check` in `docs/`
+
+## Key Files
+
+- `crates/csp/src/chunking/core.rs` (`extract_symbols`)
+- `crates/csp/src/chunking/graph.rs` (`plain_qualifier`, `scope_owner`), `crates/csp/src/chunking/graph/bindings.rs`
+- `crates/csp/src/chunking/queries/csp-graph-kotlin.scm`, `crates/csp/src/chunking/queries/csp-graph-cpp.scm`
+- `crates/csp/src/graph/resolve/narrow.rs` (`IMPLICIT_THIS`)
+- `crates/csp/src/chunking/graph/tests/receivers.rs`, `crates/csp/src/chunking/graph/tests/qualifiers.rs`, `crates/csp/src/graph/resolve/receiver_tests.rs`
+- `crates/csp/src/indexing/index.rs` (`INDEX_SCHEMA_VERSION`), `crates/csp/src/indexing/cache_orchestrator/tests.rs`
+- `.please/docs/decisions/0013-name-qualified-call-resolution.md`, `docs/src/content/docs/how-it-works.mdx`
+
+## Verification
+
+- [ ] Before each Rust commit: `cargo fmt --all && cargo clippy --all-targets --all-features -- -D warnings && cargo test --workspace` (toolchain 1.94.1).
+- [ ] `cargo test -p code-search-please --lib chunking::graph -- --ignored` passes (real C, C++ and Kotlin grammars).
+- [ ] The PR body shows the per-language call-graph table beside the `26d2334` run, with NDCG@10, recall@10 and `graph.json` size.
+- [ ] `docs/` changes pass the docs gate; README EN and KO stay in sync if either changes.
+
+## Review Focus
+
+- A `function_declarator` inside a parameter list (`void f(int cb(int))`) and a prototype keep their declarator span (T001).
+- `p->x.f()` gives no qualifier, so `x` is never read as a type name (T002).
+- Kotlin receivers that are not plain paths (`q!!.f()`, `a().f()`, `this@Outer.f()`) give no qualifier (T003).
+- Secondary-constructor parameters stay out of the class's fields (T004).
+
+## Progress
+
+## Decision Log
+
+- 2026-12-18: Phase 3 designed inline from one exploration pass; the seams were unambiguous.
+- 2026-12-18: Scope is C++ out-of-line methods and Kotlin (user decision); C/C++ caller attribution is fixed rather than worked around for narrowing (user decision).
+- 2026-12-18: One PR and one schema bump (9 → 10) for both halves.
+- 2026-12-18: T001 may update the C++ case of `bindings_for_constructor_locals_parameters_and_fields` from class scope `S` to the function: the old expectation encoded the declarator-only span (user decision).
+
+## Surprises & Discoveries
