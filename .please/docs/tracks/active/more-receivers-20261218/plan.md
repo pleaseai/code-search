@@ -53,7 +53,7 @@ One PR with one schema bump: the two halves touch the same extraction and test f
 
 ## Tasks
 
-- [ ] T001 Attribute C and C++ body calls to their function by widening function spans, at schema 10 (file: crates/csp/src/chunking/core.rs) [FR-1, FR-8, AC-001, AC-002, AC-011, AC-012, AC-013]
+- [x] T001 Attribute C and C++ body calls to their function by widening function spans, at schema 10 (file: crates/csp/src/chunking/core.rs) [FR-1, FR-8, AC-001, AC-002, AC-011, AC-012, AC-013]
   Validation: AC-001, AC-002, AC-012 and AC-013 hold; `def` reports a C++ function's whole body as its line range while `line` is unchanged; a prototype and a function-pointer parameter keep their declarator span; an index saved at schema 9 is rebuilt (AC-011).
   Method: `cargo test -p code-search-please chunking::graph` and `cache_orchestrator`, plus `cargo test -p code-search-please --lib chunking::graph -- --ignored`
   STOP: any chunk boundary or search output changes.
@@ -95,6 +95,10 @@ One PR with one schema bump: the two halves touch the same extraction and test f
 - Secondary-constructor parameters stay out of the class's fields (T004).
 
 ## Progress
+
+- [x] (2026-12-18 11:54 KST) T001 Attribute C and C++ body calls to their function (5dddfb1)
+  Evidence: `cargo test --workspace` → lib 649 passed, 0 failed; `cargo test -p code-search-please --lib cache_orchestrator` → 25 passed incl. `load_or_build_rebuilds_a_schema_9_cache`; `cargo test -p code-search-please --lib chunking::graph -- --ignored` → 8 passed incl. `c_and_cpp_body_calls_belong_to_their_function` (AC-001, AC-002, AC-012, AC-013) and `a_cpp_function_span_covers_its_body_but_a_prototype_keeps_its_declarator`.
+  Note: schema literals in `index/tests.rs:293` and `index/tests/retriever.rs:32` also moved 9 → 10; the `graph.rs` comments at 84 and 238-240 describe owners, not spans, so they stay.
 
 ## Decision Log
 
