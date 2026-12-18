@@ -102,6 +102,10 @@ One PR with one schema bump: the two halves touch the same extraction and test f
 - [x] (2026-12-18 12:20 KST) T002 Narrow `this` and `this->x` inside C++ out-of-line methods (3290181)
   Evidence: `cargo test --workspace` → lib 649 passed, 0 failed; `cargo test -p code-search-please --lib chunking::graph` → 15 passed; `graph::resolve` → 59 passed; `chunking::graph -- --ignored` → 9 passed incl. `cpp_this_calls_in_out_of_line_methods_narrow_to_their_type` (AC-003, AC-004; fails with 2 candidates when the `this->` rewrite is removed). `only_plain_paths_are_qualifiers` covers `this->x` → `this.x`, `p->x` and `$this->x` → none (AC-005).
   Note: PHP has no graph supplement (`csp-graph-php.scm` does not exist), so the real PHP grammar records no calls and AC-005 is proven at the qualifier level only.
+- [x] (2026-12-18 12:50 KST) T003 Capture Kotlin call qualifiers and companion owners (bc06a7b)
+  Evidence: `cargo test --workspace` → lib 649 passed, 0 failed; `cargo test -p code-search-please --lib chunking::graph -- --ignored` → 11 passed incl. `kotlin_calls_carry_qualifiers_and_companion_owners` (`x`, `this.x`, `A`, `pkg.A` qualified; `q!!`, `super`, `a()`, `this@Service` none; one call per name node; named-companion function owned by its class); `kotlin` removed from `WITHOUT_QUALIFIERS`.
+- [x] (2026-12-18 13:10 KST) T004 Bind Kotlin receivers and read Kotlin fields through implicit `this` (aff7ad6)
+  Evidence: `cargo test --workspace` → lib 649 passed, 0 failed; `graph::resolve` → 59 passed (incl. `S.kt` case); `chunking::graph -- --ignored` → 12 passed incl. `kotlin_receivers_narrow_to_their_declared_type` (AC-006, AC-007, AC-008, AC-010, parameter, class-body property, lambda parameter, secondary-constructor parameter) and `a_kotlin_this_call_narrows_to_its_class` (AC-009). The AC-006 case fails (2 candidates, 0.5) with the supplement reverted.
 
 ## Decision Log
 
