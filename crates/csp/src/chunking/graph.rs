@@ -205,7 +205,17 @@ fn is_identifier(s: &str) -> bool {
 /// The qualifier for a receiver or scope node's text: set only for a plain
 /// dotted or `::` path of identifiers, so calls, generics, indexing and
 /// literals give `None`. `super` and `base` are not qualifiers; `this` is.
+///
+/// A leading `this->` (whitespace allowed around the arrow) reads as `this.`,
+/// so C++ `this->repo` is the two-segment `this.repo` that the receiver
+/// bindings read; any other `->` (`p->x`) stays no qualifier.
 fn plain_qualifier(text: &str) -> Option<String> {
+    if let Some(rest) = text
+        .strip_prefix("this")
+        .and_then(|r| r.trim_start().strip_prefix("->"))
+    {
+        return plain_qualifier(&format!("this.{}", rest.trim_start()));
+    }
     let mut segments = text.split("::").flat_map(|part| part.split('.'));
     if !segments.all(|s| is_identifier(s) && !matches!(s, "super" | "base" | "null" | "nullptr")) {
         return None;
@@ -235,9 +245,39 @@ fn owner_name(text: &str) -> Option<String> {
     is_identifier(last).then(|| last.to_string())
 }
 
+/// The class holding a named Kotlin `companion object` that defines the
+/// function `def`. The companion is a symbol of its own, so `parent` would give
+/// the companion, not the class whose members its functions are called on. An
+/// unnamed companion has no symbol, so its functions already have the class as
+/// parent; a class or object nested in the companion keeps its own identity.
+fn companion_owner(def: tree_sitter::Node, text: &str) -> Option<String> {
+    if def.kind() != "function_declaration" {
+        return None;
+    }
+    let body = def.parent().filter(|p| p.kind() == "class_body")?;
+    let companion = body.parent().filter(|p| p.kind() == "companion_object")?;
+    let mut cursor = companion.walk();
+    let named = companion
+        .children(&mut cursor)
+        .any(|c| c.kind() == "type_identifier");
+    if !named {
+        return None;
+    }
+    let class = companion
+        .parent()
+        .filter(|p| p.kind() == "class_body")?
+        .parent()?;
+    let mut cursor = class.walk();
+    let name = class
+        .children(&mut cursor)
+        .find(|c| c.kind() == "type_identifier")?;
+    owner_name(name.utf8_text(text.as_bytes()).ok()?)
+}
+
 /// The owner of a definition where `parent` cannot give it: the scope of a C++
 /// out-of-line name (`A::f`, `ns::A::f`: `A`), or the type of the Rust `impl`
-/// block holding the definition (`impl Foo`, `impl Trait for Foo`: `Foo`).
+/// block holding the definition (`impl Foo`, `impl Trait for Foo`: `Foo`), or
+/// the class of a function in a named Kotlin companion object.
 pub(super) fn scope_owner(
     name_node: tree_sitter::Node,
     def_node: tree_sitter::Node,
@@ -248,6 +288,9 @@ pub(super) fn scope_owner(
             let scope = parent.child_by_field_name("scope")?;
             return owner_name(scope.utf8_text(text.as_bytes()).ok()?);
         }
+    }
+    if let Some(owner) = companion_owner(def_node, text) {
+        return Some(owner);
     }
     let list = def_node
         .parent()
@@ -264,6 +307,35 @@ fn innermost(spans: &[SymbolSpan], byte: usize) -> Option<u32> {
         .rev()
         .find(|&i| spans[i].end_byte > byte)
         .and_then(|i| u32::try_from(i).ok())
+}
+
+/// Whether `name` names a Kotlin `vararg` parameter (`vararg xs: T`, an
+/// `Array<out T>`): its `parameter` follows a `parameter_modifiers` that holds
+/// `vararg`, or, for a constructor property (`vararg val xs: T`), its
+/// `class_parameter` has a `modifiers` child that does.
+fn is_vararg_parameter(name: tree_sitter::Node, text: &str) -> bool {
+    let has_vararg = |m: tree_sitter::Node| {
+        m.utf8_text(text.as_bytes())
+            .is_ok_and(|m| m.split_whitespace().any(|w| w == "vararg"))
+    };
+    let Some(parent) = name.parent() else {
+        return false;
+    };
+    match parent.kind() {
+        "parameter" => parent
+            .prev_named_sibling()
+            .filter(|m| m.kind() == "parameter_modifiers")
+            .is_some_and(has_vararg),
+        "class_parameter" => {
+            let mut cursor = parent.walk();
+            let found = parent
+                .named_children(&mut cursor)
+                .filter(|m| m.kind() == "modifiers")
+                .any(has_vararg);
+            found
+        }
+        _ => false,
+    }
 }
 
 /// The full path an aliased `path` node names: the node's text behind the
@@ -366,10 +438,12 @@ pub(super) fn extract_graph(
         }
         let local = capture(graph.binding_name).map(|c| (c, false));
         if let Some((bound, field)) = local.or(capture(graph.binding_field).map(|c| (c, true))) {
-            // A pattern without `@binding.type` (an untyped parameter), or a
-            // captured type that is no plain name (`var`, `auto`, `A[]`),
+            // A pattern without `@binding.type` (an untyped parameter), a
+            // captured type that is no plain name (`var`, `auto`, `A[]`), or a
+            // Kotlin `vararg` parameter (its declared type is the element's)
             // declares the name with no known type: an empty type.
             let ty = match capture(graph.binding_type) {
+                Some(_) if is_vararg_parameter(bound.node, text) => Some(String::new()),
                 Some(t) => t
                     .node
                     .utf8_text(text.as_bytes())

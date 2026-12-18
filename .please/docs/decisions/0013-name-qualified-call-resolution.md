@@ -3,7 +3,8 @@
 - **Status**: Accepted
 - **Date**: 2026-12-17
 - **Deciders**: csp maintainers
-- **Context**: [Issue #275](https://github.com/pleaseai/code-search/issues/275); track `call-resolution-20261217`
+- **Context**: [Issue #275](https://github.com/pleaseai/code-search/issues/275); track `call-resolution-20261217`.
+  §6 added by [issue #294](https://github.com/pleaseai/code-search/issues/294); track `more-receivers-20261218`
 - **Amends**: [ADR 0010](0010-call-graph-edges-and-signals.md) §2 (name-only resolution) and §3 (schema)
 - **Builds on**: [ADR 0011](0011-graph-query-tools.md) (the graph queries read the same edges)
 
@@ -58,15 +59,33 @@ stored facts drop it.
      `self.x`, `this.x` and `cls.x` name the type of the owner's field `x`, read from the class
      the caller sits in (by symbol, so two nested classes of the same name keep their own
      fields). A bare `x` names the nearest binding in the caller's scope chain, then the owner's
-     field, then a file-level one. Only Java, C# and C++ let a bare name reach a field, so in
-     Python, Rust and TypeScript the chain skips class scopes and the owner's fields; it still
+     field, then a file-level one. Only Java, C#, C++ and Kotlin let a bare name reach a field, so
+     in Python, Rust and TypeScript the chain skips class scopes and the owner's fields; it still
      reads enclosing functions, namespaces and modules.
    - The receiver type is tried before rule 1 and wins over a type of the same name. When the
      type owns no candidate, rules 1 to 3 run on the qualifier as written, so the fallback is
      unchanged. `super` never narrows.
-   - Bindings are read for Java, C#, C++, TypeScript, Python and Rust. JavaScript, Kotlin,
-     Scala, Swift, Go, Ruby, Lua, Elixir and C carry no bindings yet.
+   - Bindings are read for Java, C#, C++, TypeScript, Python, Rust and (since §6) Kotlin.
+     JavaScript, Scala, Swift, Go, Ruby, Lua, Elixir and C carry no bindings yet.
    - `INDEX_SCHEMA_VERSION` goes 8 → 9.
+6. **C and C++ calls belong to their function, and Kotlin gets the facts (schema 10).**
+   - A C or C++ function or method symbol spans its whole `function_definition`, not just its
+     `function_declarator` (climbing through pointer, reference, parenthesized and attributed
+     declarators). Its `line` stays the name's line. A prototype and a declarator inside a
+     parameter list keep the declarator span. Spans feed only the graph, so chunks and search
+     are unchanged. A body call now has its function as caller instead of the enclosing class
+     or no caller, so its parameters and locals scope to the function, and a self-recursive call
+     follows the recursion rule instead of leaving a file- or class-level edge.
+   - A leading literal `this->` in a qualifier reads as `this.`, so C++ `this->x.f()` narrows by
+     the type of the owner's field `x`, and `this->g()` in an out-of-line `A::f` narrows to `A`.
+     Any other `->` (`p->x`) still gives no qualifier.
+   - Kotlin calls record their receiver as a qualifier when it is a plain path (`x`, `this.x`,
+     `A`, `pkg.A`). A function in a named `companion object` is owned by the enclosing class.
+     Kotlin bindings cover typed locals, `val x = A(..)` with a capitalized callee, function
+     parameters, primary-constructor and class-body properties (as fields), top-level
+     properties, and lambda parameters (untyped ones with an unknown type). Secondary
+     constructors have no symbol, so their parameters are not bound.
+   - `INDEX_SCHEMA_VERSION` goes 9 → 10.
 
 ## Alternatives considered
 
@@ -89,5 +108,14 @@ stored facts drop it.
   which owns no candidate, so the call falls back to rules 1 to 3.
 - A call inside a lambda whose untyped parameter shares a name with a typed binding of the
   enclosing function narrows by that outer type, because the lambda owns no scope.
-- C++ out-of-line methods (`void A::f() { this->g(); }`) have no caller symbol, so `this`
-  falls back there, and `this->x.f()` carries no qualifier.
+- Since §6, a C++ definition written as `ns::A::h()` outside its class still has no symbol, so
+  calls in its body have no caller.
+- Since §6, a C/C++ local or parameter is visible only in its own function. Before, a function's
+  span ended at its declarator, so locals of different functions shared the file or namespace
+  scope and one function's call could narrow by another function's binding. On the benchmark
+  corpus 134 C++ calls that were sure only through such a borrowed binding are now ambiguous,
+  the C++ ambiguous edge share reads 94.2% → 95.5% because calls that shared one file- or
+  class-level edge now get one edge per function (66,633 → 228,301 edges), and the per-call
+  ambiguous share moves 67.1% → 67.3%. Two gaps remain: a declaration written `T x(args);`
+  parses as a function prototype and binds nothing, and a C++ class declared in a `.h` file is
+  parsed as C (as upstream semble maps `.h`), so its methods have no owner.

@@ -276,3 +276,84 @@ fn graph_supplements_compile_and_capture_calls_and_imports() {
 
 mod qualifiers;
 mod receivers;
+
+#[test]
+#[ignore = "downloads tree-sitter grammars from GitHub releases"]
+fn c_and_cpp_body_calls_belong_to_their_function() {
+    // (language, source, call, expected caller symbol name) (AC-001, AC-002,
+    // AC-012, AC-013).
+    let cases: [(&str, &str, &str, &str); 8] = [
+        ("cpp", "void run() {\n  save();\n}\n", "save", "run"),
+        (
+            "cpp",
+            "class A {\n  void g() {\n    h();\n  }\n};\n",
+            "h",
+            "g",
+        ),
+        ("cpp", "void A::f() {\n  h();\n}\n", "h", "f"),
+        ("cpp", "int* make() {\n  return mk();\n}\n", "mk", "make"),
+        ("cpp", "int& pick() {\n  return pk();\n}\n", "pk", "pick"),
+        ("c", "void run(void) {\n  save();\n}\n", "save", "run"),
+        (
+            "c",
+            "int (*getf(void))(int) {\n  return gf();\n}\n",
+            "gf",
+            "getf",
+        ),
+        (
+            "cpp",
+            "int (*getf(void))(int) {\n  return gf();\n}\n",
+            "gf",
+            "getf",
+        ),
+    ];
+    for (language, src, call, caller) in cases {
+        let ast = crate::chunking::core::try_chunk_with_definitions(src, language, 750)
+            .unwrap_or_else(|e| panic!("{language}: {e:?}"));
+        let graph = ast.graph.unwrap_or_else(|| panic!("{language}: no graph"));
+        let site = graph
+            .calls
+            .iter()
+            .find(|c| c.name == call)
+            .unwrap_or_else(|| panic!("{language}: no call {call} in {:?}", graph.calls));
+        let owner = site.caller.map(|i| graph.symbols[i as usize].name.as_str());
+        assert_eq!(owner, Some(caller), "{language}: {call}");
+    }
+}
+
+#[test]
+#[ignore = "downloads tree-sitter grammars from GitHub releases"]
+fn a_cpp_function_span_covers_its_body_but_a_prototype_keeps_its_declarator() {
+    let src = "void run() {\n  save();\n}\nvoid proto(int x);\nvoid takes(int cb(int)) {\n}\n";
+    let ast = crate::chunking::core::try_chunk_with_definitions(src, "cpp", 750).unwrap();
+    let graph = ast.graph.unwrap();
+    let span = |name: &str| {
+        let s = graph.symbols.iter().find(|s| s.name == name).unwrap();
+        (s.line, s.start_line, s.end_line)
+    };
+    // `line` stays the name's line; the span covers the whole body.
+    assert_eq!(span("run"), (1, 1, 3));
+    assert_eq!(span("proto"), (4, 4, 4));
+    assert_eq!(span("takes"), (5, 5, 6));
+    // The function-pointer parameter's declarator is no function definition.
+    assert!(graph
+        .symbols
+        .iter()
+        .all(|s| s.name != "cb" || s.end_line == 5));
+}
+
+#[test]
+#[ignore = "downloads tree-sitter grammars from GitHub releases"]
+fn a_function_returning_a_function_pointer_spans_its_body_but_its_prototype_does_not() {
+    let src = "int (*getf(void))(int) {\n  return gf();\n}\nint (*protof(void))(int);\n";
+    for language in ["c", "cpp"] {
+        let ast = crate::chunking::core::try_chunk_with_definitions(src, language, 750).unwrap();
+        let graph = ast.graph.unwrap();
+        let span = |name: &str| {
+            let s = graph.symbols.iter().find(|s| s.name == name).unwrap();
+            (s.line, s.start_line, s.end_line)
+        };
+        assert_eq!(span("getf"), (1, 1, 3), "{language}");
+        assert_eq!(span("protof"), (4, 4, 4), "{language}");
+    }
+}

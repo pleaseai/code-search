@@ -180,18 +180,18 @@ fn bindings_for_constructor_locals_parameters_and_fields() {
         (
             "cpp",
             "class S {\n  Repo* repo;\n  void f(const Store& store, Pool* pool) {\n    Repo a;\n    Repo b(1);\n    Repo* c = new Repo();\n    auto d = Repo(2);\n    auto e = new Repo();\n    Repo* g;\n    a.save(); b.save(); c->save(); d.save(); e->save(); store.open(); pool->get(); repo->save(); g->save();\n  }\n};\n",
-            // A C++ function symbol spans only its declarator, so the body's
-            // locals and the parameters belong to the class, as the body's
-            // calls do.
+            // A C++ function symbol spans its whole definition, so the body's
+            // locals and the parameters belong to the function; the field stays
+            // the class's.
             &[
-                ("a", "Repo", Some("S")),
-                ("b", "Repo", Some("S")),
-                ("c", "Repo", Some("S")),
-                ("d", "Repo", Some("S")),
-                ("e", "Repo", Some("S")),
-                ("g", "Repo", Some("S")),
-                ("store", "Store", Some("S")),
-                ("pool", "Pool", Some("S")),
+                ("a", "Repo", Some("f")),
+                ("b", "Repo", Some("f")),
+                ("c", "Repo", Some("f")),
+                ("d", "Repo", Some("f")),
+                ("e", "Repo", Some("f")),
+                ("g", "Repo", Some("f")),
+                ("store", "Store", Some("f")),
+                ("pool", "Pool", Some("f")),
                 ("repo", "Repo", Some("S")),
             ],
         ),
@@ -320,6 +320,211 @@ fn self_this_and_bound_receivers_resolve_to_their_type_end_to_end() {
             "{language}: {saves:?}"
         );
     }
+}
+
+#[test]
+#[ignore = "downloads tree-sitter grammars from GitHub releases"]
+fn cpp_this_calls_in_out_of_line_methods_narrow_to_their_type() {
+    // AC-003: `A::g` (line 1) and `B::g` (line 2) both exist; `A::f` calls `this->g()`.
+    // AC-004: `Repo::save` (line 3) and `Cache::save` both exist; `A::f` calls
+    // `this->repo.save()` on its `Repo repo` field.
+    let src = "class A { Repo repo; void g() {} void f(); };\nclass B { void g() {} };\nclass Repo { public: void save() {} };\nclass Cache { public: void save() {} };\nvoid A::f() {\n  this->g();\n  this->repo.save();\n}\n";
+    let ast = crate::chunking::core::try_chunk_with_definitions(src, "cpp", 750).unwrap();
+    let file = ast.graph.unwrap();
+    let graphs = crate::graph::FileGraphs::from([("a".to_string(), file)]);
+    let graph = crate::graph::resolve(&graphs, &[], false);
+    let edges = |name: &str| -> Vec<(u32, u32, f64)> {
+        graph
+            .edges()
+            .iter()
+            .filter_map(|e| {
+                let callee = graph.symbol(e.callee)?;
+                let caller = graph.symbol(e.caller_symbol()?)?;
+                (callee.name == name && caller.name == "f").then_some((
+                    callee.line,
+                    callee.start_line,
+                    e.confidence,
+                ))
+            })
+            .collect()
+    };
+    let g = edges("g");
+    assert_eq!(g.len(), 1, "{g:?}");
+    // `A::g`, never `B::g`.
+    assert_eq!((g[0].0, g[0].2), (1, 1.0), "{g:?}");
+    let save = edges("save");
+    assert_eq!(save.len(), 1, "{save:?}");
+    assert_eq!((save[0].0, save[0].2), (3, 1.0), "{save:?}");
+}
+
+#[test]
+#[ignore = "downloads tree-sitter grammars from GitHub releases"]
+fn kotlin_receivers_narrow_to_their_declared_type() {
+    // `Repo.save` is on line 2 and `Cache.save` on line 6; `caller` is the
+    // function whose calls are read. Kotlin bodies are multi-line: the grammar
+    // mis-parses a one-line body.
+    let types =
+        "class Repo {\n    fun save() {\n    }\n}\nclass Cache {\n    fun save() {\n    }\n}\n";
+    // (name, class body, expected `save` callee lines, confidence 1.0?)
+    let cases: [(&str, &str, &[u32], bool); 10] = [
+        (
+            "AC-006 declared type",
+            "class S {\n    fun f() {\n        val repo: Repo = makeRepo()\n        repo.save()\n    }\n}\n",
+            &[2],
+            true,
+        ),
+        (
+            "AC-007 constructor",
+            "class S {\n    fun f() {\n        val r = Repo()\n        r.save()\n    }\n}\n",
+            &[2],
+            true,
+        ),
+        (
+            "AC-008 constructor property",
+            "class S(val repo: Repo) {\n    fun f() {\n        repo.save()\n        this.repo.save()\n    }\n}\n",
+            &[2],
+            true,
+        ),
+        (
+            "class-body property",
+            "class S {\n    val repo: Repo = makeRepo()\n    fun f() {\n        repo.save()\n    }\n}\n",
+            &[2],
+            true,
+        ),
+        (
+            "parameter",
+            "class S {\n    fun f(c: Cache) {\n        c.save()\n    }\n}\n",
+            &[6],
+            true,
+        ),
+        (
+            "vararg parameter is an array of its declared type",
+            "class S {\n    fun f(vararg repos: Repo) {\n        repos.save()\n    }\n}\n",
+            &[2, 6],
+            false,
+        ),
+        (
+            "vararg constructor property is an array of its declared type",
+            "class S(vararg val repos: Repo) {\n    fun f() {\n        repos.save()\n    }\n}\n",
+            &[2, 6],
+            false,
+        ),
+        (
+            "AC-010 factory without a declared type",
+            "class S {\n    fun f() {\n        val r = makeRepo()\n        r.save()\n    }\n}\n",
+            &[2, 6],
+            false,
+        ),
+        (
+            "lambda parameter has no type",
+            "class S(val repo: Repo) {\n    fun f() {\n        list.forEach { repo ->\n            repo.save()\n        }\n    }\n}\n",
+            &[2, 6],
+            false,
+        ),
+        (
+            "secondary constructor parameter is no field",
+            "class S {\n    constructor(repo: Repo) {\n    }\n    fun f() {\n        repo.save()\n    }\n}\n",
+            &[2, 6],
+            false,
+        ),
+    ];
+    for (case, body, want, exact) in cases {
+        let src = format!("{types}{body}");
+        let ast = crate::chunking::core::try_chunk_with_definitions(&src, "kotlin", 750)
+            .unwrap_or_else(|e| panic!("{case}: {e:?}"));
+        let file = ast.graph.unwrap_or_else(|| panic!("{case}: no graph"));
+        let graphs = crate::graph::FileGraphs::from([("S.kt".to_string(), file)]);
+        let graph = crate::graph::resolve(&graphs, &[], false);
+        let mut got: Vec<(u32, f64)> = graph
+            .edges()
+            .iter()
+            .filter_map(|e| {
+                let callee = graph.symbol(e.callee)?;
+                (callee.name == "save").then_some((callee.line, e.confidence))
+            })
+            .collect();
+        got.sort_by_key(|&(line, _)| line);
+        let lines: Vec<u32> = got.iter().map(|&(l, _)| l).collect();
+        assert_eq!(lines, want, "{case}: {got:?}");
+        assert_eq!(got.iter().all(|&(_, c)| c == 1.0), exact, "{case}: {got:?}");
+    }
+}
+
+#[test]
+#[ignore = "downloads tree-sitter grammars from GitHub releases"]
+fn a_kotlin_this_call_narrows_to_its_class() {
+    // AC-009: `A.g` (line 2) and `B.g` both exist; `A.f` calls `this.g()`.
+    let src = "class A {\n    fun g() {\n    }\n    fun f() {\n        this.g()\n    }\n}\nclass B {\n    fun g() {\n    }\n}\n";
+    let ast = crate::chunking::core::try_chunk_with_definitions(src, "kotlin", 750).unwrap();
+    let graphs = crate::graph::FileGraphs::from([("A.kt".to_string(), ast.graph.unwrap())]);
+    let graph = crate::graph::resolve(&graphs, &[], false);
+    let got: Vec<(u32, f64)> = graph
+        .edges()
+        .iter()
+        .filter_map(|e| {
+            let callee = graph.symbol(e.callee)?;
+            (callee.name == "g").then_some((callee.line, e.confidence))
+        })
+        .collect();
+    assert_eq!(got, vec![(2, 1.0)]);
+}
+
+#[test]
+#[ignore = "downloads tree-sitter grammars from GitHub releases"]
+fn a_kotlin_this_field_in_a_named_companion_resolves_against_the_companion() {
+    // `Service.repo` is a `Cache`, `Named.repo` a `Repo`: `this.repo.save()` in
+    // the companion's `f` reads the companion's field, so only `Repo.save` links.
+    let src = "class Repo {\n    fun save() {\n    }\n}\nclass Cache {\n    fun save() {\n    }\n}\nclass Service {\n    val repo: Cache = Cache()\n    companion object Named {\n        val repo: Repo = Repo()\n        fun f() {\n            this.repo.save()\n        }\n    }\n}\n";
+    let ast = crate::chunking::core::try_chunk_with_definitions(src, "kotlin", 750).unwrap();
+    let graphs = crate::graph::FileGraphs::from([("S.kt".to_string(), ast.graph.unwrap())]);
+    let graph = crate::graph::resolve(&graphs, &[], false);
+    let got: Vec<(u32, f64)> = graph
+        .edges()
+        .iter()
+        .filter_map(|e| {
+            let callee = graph.symbol(e.callee)?;
+            (callee.name == "save").then_some((callee.line, e.confidence))
+        })
+        .collect();
+    assert_eq!(got, vec![(2, 1.0)]);
+}
+
+#[test]
+#[ignore = "downloads tree-sitter grammars from GitHub releases"]
+fn a_kotlin_this_call_in_a_named_companion_links_the_companions_own_function() {
+    // `this.g()` in the companion's `f` calls the companion's `g`, not the unrelated top-level `Named.g`.
+    let src = "class Service {\n    companion object Named {\n        fun g() {\n        }\n        fun f() {\n            this.g()\n        }\n    }\n}\nclass Named {\n    fun g() {\n    }\n}\n";
+    let ast = crate::chunking::core::try_chunk_with_definitions(src, "kotlin", 750).unwrap();
+    let graphs = crate::graph::FileGraphs::from([("S.kt".to_string(), ast.graph.unwrap())]);
+    let graph = crate::graph::resolve(&graphs, &[], false);
+    let got: Vec<(u32, f64)> = graph
+        .edges()
+        .iter()
+        .filter_map(|e| {
+            let callee = graph.symbol(e.callee)?;
+            (callee.name == "g").then_some((callee.line, e.confidence))
+        })
+        .collect();
+    assert_eq!(got, vec![(3, 1.0)]);
+}
+
+#[test]
+#[ignore = "downloads tree-sitter grammars from GitHub releases"]
+fn a_kotlin_class_nested_in_a_named_companion_keeps_its_own_this_fields() {
+    // `Nested.repo` is a `Cache`, the companion's a `Repo`: `this.repo.save()` in `Nested.f` reads `Nested`'s field.
+    let src = "class Repo {\n    fun save() {\n    }\n}\nclass Cache {\n    fun save() {\n    }\n}\nclass Service {\n    companion object Named {\n        val repo: Repo = Repo()\n        class Nested {\n            val repo: Cache = Cache()\n            fun f() {\n                this.repo.save()\n            }\n        }\n    }\n}\n";
+    let ast = crate::chunking::core::try_chunk_with_definitions(src, "kotlin", 750).unwrap();
+    let graphs = crate::graph::FileGraphs::from([("S.kt".to_string(), ast.graph.unwrap())]);
+    let graph = crate::graph::resolve(&graphs, &[], false);
+    let got: Vec<(u32, f64)> = graph
+        .edges()
+        .iter()
+        .filter_map(|e| {
+            let callee = graph.symbol(e.callee)?;
+            (callee.name == "save").then_some((callee.line, e.confidence))
+        })
+        .collect();
+    assert_eq!(got, vec![(6, 1.0)]);
 }
 
 #[test]

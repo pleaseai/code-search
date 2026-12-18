@@ -16,6 +16,16 @@ fn only_plain_paths_are_qualifiers() {
         ("List<A>", None),
         ("a[0]", None),
         ("a->b", None),
+        ("this->x", Some("this.x")),
+        ("this->x.y", Some("this.x.y")),
+        ("this -> x", Some("this.x")),
+        ("this->\n    x", Some("this.x")),
+        ("thisx->y", None),
+        ("this->x->y", None),
+        ("this->", None),
+        ("p->x", None),
+        ("p->this->x", None),
+        ("$this->x", None),
         ("\"s\"", None),
         ("1", None),
         ("", None),
@@ -155,10 +165,54 @@ fn java_csharp_and_cpp_calls_carry_qualifiers_and_owners() {
 }
 
 /// Supplements with no `@qualifier` pattern: their call syntax does not expose
-/// the receiver cheaply (Kotlin, Scala, Lua, Elixir) or the language has no
+/// the receiver cheaply (Scala, Lua, Elixir) or the language has no
 /// qualified call to narrow. A new supplement must either capture qualifiers or
 /// be added here on purpose.
-const WITHOUT_QUALIFIERS: [&str; 4] = ["elixir", "kotlin", "lua", "scala"];
+const WITHOUT_QUALIFIERS: [&str; 3] = ["elixir", "lua", "scala"];
+
+#[test]
+#[ignore = "downloads tree-sitter grammars from GitHub releases"]
+fn kotlin_calls_carry_qualifiers_and_companion_owners() {
+    let src = "class Service {\n    fun run() {\n        x.f()\n        this.x.f()\n        A.f()\n        pkg.A.f()\n        q!!.f()\n        super.f()\n        a().f()\n        this@Service.f()\n        plain()\n    }\n    companion object Named {\n        fun make() {}\n    }\n    companion object {\n        fun make2() {}\n    }\n}\n";
+    let ast = crate::chunking::core::try_chunk_with_definitions(src, "kotlin", 750).unwrap();
+    let g = ast.graph.unwrap();
+    // One call per name node, with the receiver's plain path as qualifier.
+    let mut got: Vec<(u32, Option<String>)> = g
+        .calls
+        .iter()
+        .filter(|c| c.name == "f")
+        .map(|c| (c.line, c.qualifier.clone()))
+        .collect();
+    got.sort();
+    let want: Vec<(u32, Option<&str>)> = vec![
+        (3, Some("x")),
+        (4, Some("this.x")),
+        (5, Some("A")),
+        (6, Some("pkg.A")),
+        (7, None),
+        (8, None),
+        (9, None),
+        (10, None),
+    ];
+    let got: Vec<(u32, Option<&str>)> = got.iter().map(|(l, q)| (*l, q.as_deref())).collect();
+    assert_eq!(got, want);
+    assert!(g
+        .calls
+        .iter()
+        .any(|c| c.name == "plain" && c.qualifier.is_none()));
+    assert!(g.calls.iter().all(|c| !c.qualified_only));
+    let owner = |name: &str| {
+        g.symbols
+            .iter()
+            .find(|s| s.name == name)
+            .unwrap_or_else(|| panic!("{name}"))
+            .owner
+            .clone()
+    };
+    assert_eq!(owner("make").as_deref(), Some("Service"));
+    assert_eq!(owner("make2"), None);
+    assert_eq!(owner("run"), None);
+}
 
 #[test]
 fn every_supplement_captures_qualifiers_or_is_listed_without() {

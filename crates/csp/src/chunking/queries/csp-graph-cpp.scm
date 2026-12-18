@@ -36,8 +36,8 @@
 (declaration type: (placeholder_type_specifier) declarator: (init_declarator declarator: (identifier) @binding.name value: (call_expression function: [(identifier) (qualified_identifier) (template_function)] @binding.type)))
 (declaration type: (placeholder_type_specifier) declarator: (init_declarator declarator: (_ (identifier) @binding.name) value: (new_expression type: (_) @binding.type)))
 (declaration type: (placeholder_type_specifier) declarator: (init_declarator declarator: (identifier) @binding.name value: (new_expression type: (_) @binding.type)))
-; A function symbol spans only its declarator, so the calls in its body belong
-; to the enclosing class or file; `@binding.scope` puts a parameter there too.
+; A function symbol spans its whole definition, so `@binding.scope` puts a
+; parameter in that function.
 (function_definition declarator: (function_declarator parameters: (parameter_list (parameter_declaration type: (_) @binding.type declarator: (identifier) @binding.name)))) @binding.scope
 (function_definition declarator: (function_declarator parameters: (parameter_list (parameter_declaration type: (_) @binding.type declarator: (pointer_declarator declarator: (identifier) @binding.name))))) @binding.scope
 (function_definition declarator: (function_declarator parameters: (parameter_list (parameter_declaration type: (_) @binding.type declarator: (reference_declarator (identifier) @binding.name))))) @binding.scope
