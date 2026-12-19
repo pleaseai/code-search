@@ -4,7 +4,8 @@
 - **Date**: 2026-12-17
 - **Deciders**: csp maintainers
 - **Context**: [Issue #275](https://github.com/pleaseai/code-search/issues/275); track `call-resolution-20261217`.
-  §6 added by [issue #294](https://github.com/pleaseai/code-search/issues/294); track `more-receivers-20261218`
+  §6 added by [issue #294](https://github.com/pleaseai/code-search/issues/294); track `more-receivers-20261218`.
+  §7 added by [issue #297](https://github.com/pleaseai/code-search/issues/297); track `cpp-locals-headers-20261218`
 - **Amends**: [ADR 0010](0010-call-graph-edges-and-signals.md) §2 (name-only resolution) and §3 (schema)
 - **Builds on**: [ADR 0011](0011-graph-query-tools.md) (the graph queries read the same edges)
 
@@ -86,6 +87,30 @@ stored facts drop it.
      properties, and lambda parameters (untyped ones with an unknown type). Secondary
      constructors have no symbol, so their parameters are not bound.
    - `INDEX_SCHEMA_VERSION` goes 9 → 10.
+7. **C++ locals written `T x(args);`, C++ in `.h` headers, and declarations (schema 11).**
+   - Inside a function body, `T x(args);` parses as a prototype. It now binds the local `x` to
+     type `T` and is no longer a graph function symbol, so it cannot be a caller or a target. Its
+     chunk definition stays. A prototype at file or namespace scope stays a symbol and binds
+     nothing, and a local prototype in a C body keeps its symbol.
+   - A `.h` file is still detected, chunked and searched as C. When its C parse has errors and its
+     code, outside comments and literals, carries a C++ marker (`namespace`, `template <`, `::`,
+     or `class`/`struct` with an access specifier), its graph facts come from a C++ parse, so a
+     class declared there owns its methods. Its chunks and definitions keep the C parse, and its
+     calls count under `c`. If the C++ grammar cannot load, the file keeps its C graph and records
+     `missingGrammar = cpp`, so it is redone once the grammar loads.
+   - A C++ function symbol with no body (a prototype or a member declaration) is marked `decl`
+     (written to `graph.json` only when set). A declaration candidate is dropped when a function
+     or method definition with the same name and owner is also a candidate, in the narrowed and
+     the bare-name list, so a header declaration and its out-of-line definition no longer split
+     an edge. A declaration with no definition in the index stays a target.
+   - `INDEX_SCHEMA_VERSION` goes 10 → 11.
+   - Measured on the benchmark corpus against 26d2334 and 9c12fa7: the C++ per-call ambiguous
+     share (ambiguous ÷ (sure + ambiguous) calls, a call is ambiguous when any picked edge has
+     confidence below 1) is 67.1% (41,438 ÷ 61,724) at 26d2334, 67.3% (41,450 ÷ 61,599) at
+     9c12fa7 and 56.9% (34,780 ÷ 61,133) after. The C share is 73.6% → 73.6% → 69.8%. The edge
+     ambiguous share reads C++ 95.5% → 91.8% (228,331 → 159,742 edges) and C 88.7% → 86.4%;
+     no other language moves. `graph.json` grows from 34,774,809 to 35,345,231 bytes (+1.6%).
+     All 1,251 benchmark queries keep their NDCG@10 and recall@10 (0.8572 and 0.9657).
 
 ## Alternatives considered
 
@@ -116,6 +141,7 @@ stored facts drop it.
   corpus 134 C++ calls that were sure only through such a borrowed binding are now ambiguous,
   the C++ ambiguous edge share reads 94.2% → 95.5% because calls that shared one file- or
   class-level edge now get one edge per function (66,633 → 228,301 edges), and the per-call
-  ambiguous share moves 67.1% → 67.3%. Two gaps remain: a declaration written `T x(args);`
-  parses as a function prototype and binds nothing, and a C++ class declared in a `.h` file is
-  parsed as C (as upstream semble maps `.h`), so its methods have no owner.
+  ambiguous share moves 67.1% → 67.3%. §7 closes the two gaps this left: `T x(args);` and a C++
+  class declared in a `.h` file.
+- Since §7, a `.h` file is detected as C and chunked as C, and only its graph facts can come from
+  a C++ parse. A `.h` file the marker test does not select keeps its C graph.
