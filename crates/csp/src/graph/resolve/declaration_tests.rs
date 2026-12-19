@@ -165,3 +165,22 @@ fn a_definition_in_another_language_keeps_the_declaration() {
     let got = targets(&graph, "use.cc");
     assert!(got.iter().any(|(f, _, _)| f == "util.hpp"), "{got:?}");
 }
+
+#[test]
+fn a_c_header_prototype_never_replaces_a_declaration() {
+    let declared = FileGraph {
+        symbols: vec![GraphSymbol {
+            declaration: true,
+            ..sym("helper", 1, 1)
+        }],
+        ..FileGraph::default()
+    };
+    let (graphs, chunks) = graph_of(vec![
+        ("util.hpp", declared),
+        ("c_api.h", file(vec![sym("helper", 1, 1)], vec![])),
+        ("use.cc", caller_file(vec![call("helper", 5, Some(0))])),
+    ]);
+    let graph = resolve(&graphs, &chunks, false);
+    let got = targets(&graph, "use.cc");
+    assert!(got.iter().any(|(f, _, _)| f == "util.hpp"), "{got:?}");
+}

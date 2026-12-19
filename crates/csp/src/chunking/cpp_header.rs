@@ -30,19 +30,57 @@ fn is_h_file(file_path: &str) -> bool {
 fn has_cpp_marker(text: &str) -> bool {
     let code = strip_comments_and_literals(text);
     let tokens = tokenize(&code);
-    let mut saw_class = false;
+    // Brace depth, the depth of each open `class`/`struct` body, and whether
+    // a class/struct head is awaiting its `{` (a `;` ends a forward use).
+    let mut depth = 0usize;
+    let mut bodies: Vec<usize> = Vec::new();
+    let mut head = false;
     for (i, &token) in tokens.iter().enumerate() {
         let next = tokens.get(i + 1).copied();
         match token {
             "::" => return true,
             "namespace" if is_namespace_shape(&tokens, i) => return true,
-            "template" if next == Some("<") => return true,
-            "class" | "struct" => saw_class = true,
-            "public" | "private" | "protected" if saw_class && next == Some(":") => return true,
+            "template" if is_template_shape(&tokens, i) => return true,
+            "class" | "struct" => head = true,
+            "{" => {
+                depth += 1;
+                if head {
+                    bodies.push(depth);
+                    head = false;
+                }
+            }
+            "}" => {
+                if bodies.last() == Some(&depth) {
+                    bodies.pop();
+                }
+                depth = depth.saturating_sub(1);
+            }
+            ";" => head = false,
+            "public" | "private" | "protected"
+                if next == Some(":") && bodies.last() == Some(&depth) =>
+            {
+                return true;
+            }
             _ => {}
         }
     }
     false
+}
+
+/// Whether the `template` token at `i` starts a template declaration:
+/// at statement start, then `<>` or `<` with `typename`/`class`/a type and a
+/// name. `template` is a valid C identifier (`if (template < limit)`).
+fn is_template_shape(tokens: &[&str], i: usize) -> bool {
+    let at_start = i == 0 || matches!(tokens[i - 1], ";" | "}" | "{" | ">" | "export");
+    if !at_start || tokens.get(i + 1) != Some(&"<") {
+        return false;
+    }
+    let ident = |t: &&str| t.chars().all(|c| c.is_alphanumeric() || c == '_');
+    match (tokens.get(i + 2), tokens.get(i + 3)) {
+        (Some(&">"), _) => true,
+        (Some(a), Some(b)) => ident(a) && ident(b),
+        _ => false,
+    }
 }
 
 /// Whether the `namespace` token at `i` starts a namespace declaration or a
@@ -51,6 +89,9 @@ fn has_cpp_marker(text: &str) -> bool {
 fn is_namespace_shape(tokens: &[&str], i: usize) -> bool {
     if i > 0 && tokens[i - 1] == "using" {
         return true;
+    }
+    if i > 0 && matches!(tokens[i - 1], "struct" | "union" | "enum") {
+        return false;
     }
     let mut j = i + 1;
     while j < tokens.len() && tokens[j] != "{" {
@@ -141,6 +182,9 @@ mod tests {
             "namespace a { int f(void); }",
             "template <typename T> T id(T x);",
             "template<class T> struct box;",
+            "template <> struct box<int>;",
+            "template <int N> struct arr;",
+            "struct S { int x; };\ntemplate <typename T> T id(T x);",
             "int a = std::max(1, 2);",
             "class Flag {\n public:\n  int Name() const;\n};",
             "struct S {\nprivate :\n  int x;\n};",
@@ -163,6 +207,13 @@ mod tests {
             // A label named like an access specifier, with no class or struct.
             "void f(void) { public: return; }\n",
             "int x = a ? b : c;\n",
+            // A label named like an access specifier after a struct closed.
+            "struct S { int x; };\nvoid f(void) { public: target(); }\nint broken(;\n",
+            // A tag named `namespace`.
+            "struct namespace { int x; };\nint broken(;\n",
+            "union namespace { int x; };\n",
+            // A comparison against an identifier named `template`.
+            "int f(int limit) { if (template < limit) return 1; return 0; }\n",
         ] {
             assert!(!has_cpp_marker(code), "{code}");
         }

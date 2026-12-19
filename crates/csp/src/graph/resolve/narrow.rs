@@ -346,7 +346,8 @@ pub(super) fn narrow(
 /// `Name() const;` in `class Flag` yields to `Flag::Name() const { ... }`.
 /// The candidates share their name already; an owner-less declaration yields
 /// to an owner-less definition. Only a definition in a C or C++ file counts:
-/// a same-named function in another language never replaces a declaration.
+/// a same-named function in another language never replaces a declaration, and
+/// neither does one in a C `.h` file, where a prototype is not marked.
 pub(super) fn prefer_definitions<'c>(
     candidates: &'c [SymbolId],
     files: &[String],
@@ -364,8 +365,8 @@ pub(super) fn prefer_definitions<'c>(
             symbol(c).is_some_and(|s| !s.declaration && is_function(s))
                 && files
                     .get(c.file as usize)
-                    .and_then(|p| detect_language(p))
-                    .is_some_and(|l| l == "c" || l == "cpp")
+                    .and_then(|p| detect_language(p).map(|l| (p, l)))
+                    .is_some_and(|(p, l)| l == "cpp" || (l == "c" && !is_c_header(p)))
         })
         .map(owner)
         .collect();
@@ -376,6 +377,12 @@ pub(super) fn prefer_definitions<'c>(
             .filter(|c| !declared(c) || !defined.contains(&owner(c)))
             .collect(),
     )
+}
+
+/// Whether `path` is a `.h` file: C graph facts leave a bodiless prototype
+/// unmarked there, so a function in one is not known to have a body.
+fn is_c_header(path: &str) -> bool {
+    path.len() >= 2 && path.as_bytes()[path.len() - 2..].eq_ignore_ascii_case(b".h")
 }
 
 /// The candidates whose file passes `in_file`.
