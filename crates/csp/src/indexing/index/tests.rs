@@ -733,6 +733,7 @@ fn graph_fixture() -> (Vec<Chunk>, FileGraphs) {
         parent: None,
         owner: None,
         declaration: false,
+        signature: None,
     };
     let chunks = vec![
         with_definitions(

@@ -361,6 +361,9 @@ pub(super) fn extract_symbols(
                 && matches!(kind, "function" | "method")
                 && def_node.kind() == "function_declarator"
                 && definition.is_none();
+            if is_cpp && matches!(kind, "function" | "method") {
+                span.signature = super::cpp_signature::cpp_signature(def_node, text.as_bytes());
+            }
             spans.push(span);
         }
         per_chunk[slot].push(Definition {

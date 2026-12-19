@@ -5,5 +5,6 @@
 
 pub mod core;
 mod cpp_header;
+mod cpp_signature;
 mod graph;
 pub mod source;

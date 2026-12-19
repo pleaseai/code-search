@@ -97,6 +97,9 @@ Also add `signature: None` to the `GraphSymbol` literals in `chunking/graph/test
 
 ## Progress
 
+- [x] (2026-12-19 12:00 KST) T001 Store a normalized parameter signature on C++ function symbols
+  Evidence: `cargo test -p code-search-please --lib cpp_signature -- --ignored` → 8 passed; chunking `--ignored` → 50 passed; workspace tests green
+
 ## Decision Log
 
 ## Surprises & Discoveries

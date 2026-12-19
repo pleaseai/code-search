@@ -148,6 +148,21 @@ fn the_declaration_mark_is_stored_only_when_set() {
 }
 
 #[test]
+fn the_signature_is_stored_as_sig_only_when_set() {
+    let plain = sym("f", 1, 2);
+    let json = serde_json::to_string(&plain).unwrap();
+    assert!(!json.contains("sig"), "{json}");
+    assert_eq!(serde_json::from_str::<GraphSymbol>(&json).unwrap(), plain);
+    let signed = GraphSymbol {
+        signature: Some("(int)".to_string()),
+        ..plain
+    };
+    let json = serde_json::to_string(&signed).unwrap();
+    assert!(json.contains("\"sig\":\"(int)\""), "{json}");
+    assert_eq!(serde_json::from_str::<GraphSymbol>(&json).unwrap(), signed);
+}
+
+#[test]
 fn a_definition_in_another_language_keeps_the_declaration() {
     let declared = FileGraph {
         symbols: vec![GraphSymbol {

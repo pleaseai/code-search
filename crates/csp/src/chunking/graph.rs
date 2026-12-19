@@ -85,6 +85,8 @@ pub(super) struct SymbolSpan {
     pub(super) owner: Option<String>,
     /// A C++ function or method declared without its body.
     pub(super) declaration: bool,
+    /// The normalized parameter signature of a C++ function or method.
+    pub(super) signature: Option<String>,
 }
 
 /// The graph query source: `bundled` (the grammar's tags query, when it has
@@ -191,6 +193,7 @@ impl SymbolSpan {
             end_line: line_of(def.end_position().row),
             owner: None,
             declaration: false,
+            signature: None,
         }
     }
 }
@@ -396,6 +399,7 @@ pub(super) fn extract_graph(
             parent: innermost(&spans[..i], span.start_byte),
             owner: span.owner.clone(),
             declaration: span.declaration,
+            signature: span.signature.clone(),
         })
         .collect();
     let Some(graph) = graph else {

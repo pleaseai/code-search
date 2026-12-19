@@ -24,6 +24,7 @@ fn sym(name: &str, start: u32, end: u32) -> GraphSymbol {
         parent: None,
         owner: None,
         declaration: false,
+        signature: None,
     }
 }
 
