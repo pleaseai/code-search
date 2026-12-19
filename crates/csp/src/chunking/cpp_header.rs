@@ -28,7 +28,7 @@ fn is_h_file(file_path: &str) -> bool {
 /// carries a C++ marker: `namespace`, `template <`, `::`, or `class`/`struct`
 /// followed later by an access specifier (`public:`, `private:`, `protected:`).
 fn has_cpp_marker(text: &str) -> bool {
-    let code = strip_comments_and_literals(text);
+    let code = directives_to_boundaries(&strip_comments_and_literals(text));
     let tokens = tokenize(&code);
     // Brace depth, the depth of each open `class`/`struct` body, and whether
     // a class/struct head is awaiting its `{` (a `;` ends a forward use).
@@ -41,7 +41,7 @@ fn has_cpp_marker(text: &str) -> bool {
             "::" => return true,
             "namespace" if is_namespace_shape(&tokens, i) => return true,
             "template" if is_template_shape(&tokens, i) => return true,
-            "class" | "struct" => head = true,
+            "class" | "struct" if is_definition_head(&tokens, i) => head = true,
             "{" => {
                 depth += 1;
                 if head {
@@ -65,6 +65,42 @@ fn has_cpp_marker(text: &str) -> bool {
         }
     }
     false
+}
+
+/// Whether the `class`/`struct` token at `i` opens a definition: an optional
+/// name, an optional `final`, then `{` or a `:` base clause. A type use such as
+/// `struct S *s` is not one.
+fn is_definition_head(tokens: &[&str], i: usize) -> bool {
+    let ident = |t: &str| !t.is_empty() && t.chars().all(|c| c.is_alphanumeric() || c == '_');
+    let mut j = i + 1;
+    if tokens.get(j).is_some_and(|t| ident(t)) {
+        j += 1;
+        if tokens.get(j) == Some(&"final") {
+            j += 1;
+        }
+    }
+    matches!(tokens.get(j), Some(&"{" | &":"))
+}
+
+/// `code` with each preprocessor directive line (a first non-blank `#`, with
+/// its backslash-newline continuations) replaced by `;`, so a directive is a
+/// statement boundary and never contributes tokens of its own.
+fn directives_to_boundaries(code: &str) -> String {
+    let mut out = String::with_capacity(code.len());
+    let mut in_directive = false;
+    for line in code.split_inclusive('\n') {
+        let body = line.trim_end_matches(['\n', '\r']);
+        if !in_directive && !body.trim_start().starts_with('#') {
+            out.push_str(line);
+            continue;
+        }
+        if !in_directive {
+            out.push(';');
+        }
+        in_directive = body.ends_with('\\');
+        out.push('\n');
+    }
+    out
 }
 
 /// Whether the `template` token at `i` starts a template declaration:
@@ -189,6 +225,9 @@ mod tests {
             "class Flag {\n public:\n  int Name() const;\n};",
             "struct S {\nprivate :\n  int x;\n};",
             "class C { protected: int y; };",
+            "class D : public B {\n public:\n  int f();\n};",
+            "class E final {\n public:\n  int f();\n};",
+            "#ifndef BOX_H\n#define BOX_H\ntemplate<typename T> struct Box { void f(); };\n#endif\n",
         ] {
             assert!(has_cpp_marker(code), "{code}");
         }
@@ -214,6 +253,10 @@ mod tests {
             "union namespace { int x; };\n",
             // A comparison against an identifier named `template`.
             "int f(int limit) { if (template < limit) return 1; return 0; }\n",
+            // A struct type use is not a class body.
+            "void run(struct S *s) { public: ; int helper(int); helper(1); }\nint broken(;\n",
+            // Include guards and directives add no marker.
+            "#ifndef A_H\n#define A_H\n#define X a ? b : c\n#define T \\\n  template < a b\nint f(void);\n#endif\n",
         ] {
             assert!(!has_cpp_marker(code), "{code}");
         }
