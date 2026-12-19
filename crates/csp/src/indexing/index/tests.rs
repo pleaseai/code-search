@@ -290,7 +290,7 @@ fn save_writes_manifest_fields() {
     idx.save(dir.path(), None).unwrap();
     let raw = std::fs::read_to_string(dir.path().join("manifest.json")).unwrap();
     let value: serde_json::Value = serde_json::from_str(&raw).unwrap();
-    assert_eq!(value["schemaVersion"], 11);
+    assert_eq!(value["schemaVersion"], 12);
     assert_eq!(value["modelId"], "test-model");
     assert_eq!(value["retriever"], "bm25");
     assert!(value["sparseModelId"].is_null());
@@ -701,7 +701,7 @@ fn load_rejects_a_schema_5_index() {
     value["schemaVersion"] = serde_json::json!(5);
     std::fs::write(&manifest_path, value.to_string()).unwrap();
     let err = CspIndex::load_from_disk(dir.path()).unwrap_err();
-    assert_eq!(err, "Index schema version mismatch: expected 11, got 5");
+    assert_eq!(err, "Index schema version mismatch: expected 12, got 5");
 }
 
 #[test]
@@ -718,7 +718,7 @@ fn load_rejects_a_schema_6_index() {
     std::fs::write(&manifest_path, value.to_string()).unwrap();
     std::fs::remove_file(dir.path().join("graph.json")).unwrap();
     let err = CspIndex::load_from_disk(dir.path()).unwrap_err();
-    assert_eq!(err, "Index schema version mismatch: expected 11, got 6");
+    assert_eq!(err, "Index schema version mismatch: expected 12, got 6");
 }
 
 /// Two files: `a.py` defines `main`, which calls `helper` from `b.py`.

@@ -54,7 +54,7 @@ Rejected alternatives:
 
 ## Tasks
 
-- [ ] T001 Store a normalized parameter signature on C++ function symbols (file: crates/csp/src/chunking/cpp_signature.rs) [FR-2, FR-4]
+- [x] T001 Store a normalized parameter signature on C++ function symbols (file: crates/csp/src/chunking/cpp_signature.rs) [FR-2, FR-4]
   Validation: parsed C++ gives equal signatures when only parameter names, default values, spacing or comments differ, for `(void)` vs `()`, and for `Args&&... args` vs `Args&&...`. It gives different signatures for `int` vs `const char*`, `size_t` vs `std::size_t`, `f(int)` vs `f(int) const` vs `f(int) &`, and `f(int)` vs `f(int, ...)`. A parameter list with an `ERROR` node gives no signature. A `GraphSymbol` serializes `sig` only when it is set and round-trips equal.
   Method: `cargo test -p code-search-please --lib cpp_signature -- --ignored` (grammar-backed) plus a serde round-trip unit test next to `the_declaration_mark_is_stored_only_when_set`
   STOP: the grammar's node kinds differ from the design (see Context → STOP Conditions)
@@ -99,6 +99,8 @@ Also add `signature: None` to the `GraphSymbol` literals in `chunking/graph/test
 
 - [x] (2026-12-19 12:00 KST) T001 Store a normalized parameter signature on C++ function symbols
   Evidence: `cargo test -p code-search-please --lib cpp_signature -- --ignored` → 8 passed; chunking `--ignored` → 50 passed; workspace tests green
+- [x] (2026-12-19 13:00 KST) T002 Bump the index schema to 12 so pre-change indexes are rebuilt
+  Evidence: `cargo test -p code-search-please --lib indexing` → 298 passed; new `a_cache_one_schema_behind_is_rebuilt` covers INDEX_SCHEMA_VERSION - 1
 
 ## Decision Log
 
