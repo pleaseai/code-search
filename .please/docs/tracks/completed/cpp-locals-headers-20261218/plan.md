@@ -115,6 +115,7 @@ candidate. This also settles `.hpp`/`.cc` pairs, which split today.
   Evidence: `cargo test -p code-search-please graph::resolve` -> 65 passed (6 new in declaration_tests.rs; the two linking tests split 0.5/0.5 with the drop disabled); `cargo test -p code-search-please --lib chunking::graph -- --ignored` -> 25 passed (AC-012 end to end for flag.h and flag.hpp -> [(flag.cc, 1.0)], was [(flag.cc, 0.5), (flag.h, 0.5)]; inline `void f() {}` unmarked); `cargo test --workspace` -> 660 lib + 104 + 2 + 36 + 11 passed, clippy -D warnings clean
 - [x] (2026-12-19 11:00 KST) T004 Measure against 26d2334 and #298, and update ADR-0013 and the docs
   Evidence: `csp-bench run --per-query` on 26d2334, 9c12fa7 and head, then `compare --fail-on-regression` (both bases) -> 1251 queries same, 0 up/0 down, NDCG@10 0.8572 / recall@10 0.9657 on all three; C++ per-call ambiguous share 41,438/61,724 = 67.1% (26d2334, calibrated), 41,450/61,599 = 67.3% (9c12fa7), 34,780/61,133 = 56.9% (head); C 73.6% -> 73.6% -> 69.8%; edge share C++ 95.5% -> 91.8%, C 88.7% -> 86.4%, no other language changed; graph.json 34,774,809 -> 35,345,231 bytes (+1.6%); docs `bun run typecheck && bun run build && bun run check` clean
+- [x] (2026-12-19 12:35 KST) Review-stage commits (SHA: `ce124f7`, `3e4ae98`, `db16888`, `99bd5a2`)
 
 ## Decision Log
 
@@ -130,3 +131,31 @@ candidate. This also settles `.hpp`/`.cc` pairs, which split today.
   Evidence: `crates/csp/src/indexing/index.rs` INDEX_SCHEMA_VERSION doc; `missing_grammar = "cpp"` on an AST-chunked file is consumed unchanged by `files_to_rechunk`, which only reads the language.
 - Observation: with T002's pass disabled, AC-005's `flag.Name()` reached one `Name` at 1.0 only by coincidence: the C parse gives both headers an owner-less `Name`, receiver narrowing finds no `Flag` owner, and the import-stem rule then keeps `flag.h` because the parameter `flag` matches the stem of the included `flag.h`. It does not touch T003's rule, which only reads C++ declarations (C symbols stay unmarked).
   Evidence: scratch dump of `try_chunk_with_definitions(<flag.h>, "c")` -> `GraphSymbol { name: "Name", line: 4, parent: None, owner: None }` for both headers.
+
+## Outcomes & Retrospective
+
+### What Was Shipped
+
+- C++ `T x(args);` declarations inside a function body bind `x` to `T`. They are no longer graph symbols, and at file or namespace scope they stay prototypes (T001, schema 11).
+- A `.h` file whose C parse has errors and whose code carries a C++ marker gets its graph from the C++ grammar. The markers are `namespace`, a `template <` declaration, `::`, or an access specifier inside a class body. Plain C headers keep their C graph (T002).
+- A C++ declaration yields to a same-named, same-owner definition in a C++ file, so a header declaration and its out-of-line definition no longer split a call (T003).
+- On the 63-repo benchmark at bd7bb93, the C++ per-call ambiguous share fell from 67.3% to 56.9% and the C share from 73.6% to 69.8%. NDCG@10 (0.8572) and recall@10 (0.9657) were unchanged (T004).
+
+### What Went Well
+
+- Every acceptance criterion was traced to a test that fails with its feature disabled, so the spec gate passed on the first try.
+- The cross-model ensemble (gpt and ocr) caught real AC-008 regressions in the marker scanner that unit tests had not covered: C labels, `struct` parameters, include guards and bit-fields.
+- A schema-10 index was shown to be rejected (saved index) or rebuilt (auto cache) by running the real binary, not just by reading the code.
+
+### What Could Improve
+
+- T004 stalled for about 15 hours on background benchmark runs that died silently. Run benchmarks in the foreground, and check the output file and process before reporting that a run is still in progress.
+- The token-based C++ marker scanner needed a fix in each of five review rounds. A heuristic over raw tokens keeps meeting new C edge cases. A structural check, such as an ERROR-node pattern in the C tree or the C++ tree's own error count, would be a sounder base. Weigh it before extending the marker list.
+- `prefer_definitions` moved three times: from all languages, to C/C++, to C++ only. C graph facts cannot tell a prototype from a definition. That limit was in the plan's Surprises section and should have shaped T003's first design.
+- The T004 numbers were measured before the review fixes and were not re-measured on the final head.
+
+### Tech Debt Created
+
+- C graph facts carry no body or declaration bit, so a C definition never replaces a C++ declaration, and a `.h` file read through the C++ pass is still detected as C for that rule.
+- Marker scanner gaps that are known and unproven: a C bit-field named `public`/`private`/`protected`, `::` inside C23 `[[attr]]`, and backslash-newline inside strings and `//` comments.
+- `prefer_definitions` runs before `pick`, so a header declaration's include evidence is lost when several same-owner C++ definitions exist (platform variants, fakes).
