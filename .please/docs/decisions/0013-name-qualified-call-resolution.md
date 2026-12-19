@@ -94,17 +94,18 @@ stored facts drop it.
      nothing, and a local prototype in a C body keeps its symbol.
    - A `.h` file is still detected, chunked and searched as C. When its C parse has errors and its
      code, outside comments and literals, carries a C++ marker (`namespace`, `template <`, `::`,
-     or `class`/`struct` with an access specifier), its graph facts come from a C++ parse, so a
+     a `class` definition, or a `struct` body with an access specifier that is not a bit-field), its graph facts come from a C++ parse, so a
      class declared there owns its methods. Its chunks and definitions keep the C parse, and its
      calls count under `c`. If the C++ grammar cannot load, the file keeps its C graph and records
      `missingGrammar = cpp`, so it is redone once the grammar loads.
    - A C++ function symbol with no body (a prototype or a member declaration) is marked `decl`
      (written to `graph.json` only when set). A declaration candidate is dropped when a function
-     or method definition with the same name and owner is also a candidate, in the narrowed and
+     or method definition with the same name and owner, in a C++ file or a `.h` file whose graph
+     came from the C++ pass (`FileGraph::cpp`, stored as `cpp` only when set), is also a candidate, in the narrowed and
      the bare-name list, so a header declaration and its out-of-line definition no longer split
      an edge. A declaration with no definition in the index stays a target.
    - `INDEX_SCHEMA_VERSION` goes 10 → 11.
-   - Measured on the benchmark corpus against 26d2334 and 9c12fa7: the C++ per-call ambiguous
+   - Measured at bd7bb93, before the review fixes, on the benchmark corpus against 26d2334 and 9c12fa7: the C++ per-call ambiguous
      share (ambiguous ÷ (sure + ambiguous) calls, a call is ambiguous when any picked edge has
      confidence below 1) is 67.1% (41,438 ÷ 61,724) at 26d2334, 67.3% (41,450 ÷ 61,599) at
      9c12fa7 and 56.9% (34,780 ÷ 61,133) after. The C share is 73.6% → 73.6% → 69.8%. The edge

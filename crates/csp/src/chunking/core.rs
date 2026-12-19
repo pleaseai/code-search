@@ -785,6 +785,7 @@ fn file_graph(
     let (definitions, spans) = extract_symbols(tags, tree, text, byte_boundaries);
     let facts = extract_graph(graph, tree, text, spans);
     let graph = FileGraph {
+        cpp: false,
         test: false,
         symbols: facts.symbols,
         calls: facts.calls,

@@ -395,8 +395,9 @@ fn cpp_local_object_keeps_its_chunk_definition() {
 #[test]
 #[ignore = "downloads tree-sitter grammars from GitHub releases"]
 fn cpp_scope_level_prototypes_stay_symbols_without_bindings() {
-    // AC-004/AC-011.
-    let src = "int helper(Config c);\nnamespace n {\nint other(Config c);\n}\n";
+    // AC-004/AC-011. The calls use both names as receivers, so the receiver
+    // filter would keep a binding wrongly made from either prototype.
+    let src = "int helper(Config c);\nnamespace n {\nint other(Config c);\nvoid run() {\n  helper.save();\n  other.save();\n}\n}\n";
     let (_, names, bindings) = start_edges("cpp", src);
     assert!(names.contains(&"helper".to_string()), "{names:?}");
     assert!(names.contains(&"other".to_string()), "{names:?}");

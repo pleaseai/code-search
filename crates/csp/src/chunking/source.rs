@@ -95,7 +95,7 @@ fn chunk_source_with(
                     if graph.is_some() && wants_cpp_graph(file_path, lang, found.has_error, source)
                     {
                         match cpp_graph(source) {
-                            Ok(Some(cpp)) => graph = Some(cpp),
+                            Ok(Some(cpp)) => graph = Some(FileGraph { cpp: true, ..cpp }),
                             // Keep the C graph, and redo the file once the
                             // C++ grammar loads (`files_to_rechunk`).
                             Err(AstFailure::NoGrammar) => missing_grammar = Some("cpp".to_string()),
@@ -377,7 +377,9 @@ mod tests {
         assert_eq!(with.missing_grammar, None);
         assert_ne!(with.graph, without.graph);
         let cpp = try_graph(CPP_HEADER, "cpp", DESIRED_CHUNK_LENGTH_CHARS).unwrap();
-        assert_eq!(with.graph, cpp);
+        // The header's facts are the C++ parse's, marked as such.
+        assert_eq!(with.graph, cpp.map(|g| FileGraph { cpp: true, ..g }));
+        assert!(without.graph.as_ref().is_some_and(|g| !g.cpp));
         // The same text in a `.c` file keeps its C graph.
         let c_file = chunk_source_with(CPP_HEADER, "store.c", Some("c"), &no_cpp_pass);
         assert_eq!(c_file.graph, without.graph);

@@ -25,8 +25,9 @@ fn is_h_file(file_path: &str) -> bool {
 }
 
 /// Whether `text`, outside comments and string and character literals,
-/// carries a C++ marker: `namespace`, `template <`, `::`, or `class`/`struct`
-/// followed later by an access specifier (`public:`, `private:`, `protected:`).
+/// carries a C++ marker: `namespace`, `template <`, `::`, a `class` definition
+/// (`class A {` or `class A : public B`), or a `struct` body holding an access
+/// specifier (`public:`, `private:`, `protected:`) that is not a bit-field.
 fn has_cpp_marker(text: &str) -> bool {
     let code = directives_to_boundaries(&strip_comments_and_literals(text));
     let tokens = tokenize(&code);
@@ -41,7 +42,25 @@ fn has_cpp_marker(text: &str) -> bool {
             "::" => return true,
             "namespace" if is_namespace_shape(&tokens, i) => return true,
             "template" if is_template_shape(&tokens, i) => return true,
-            "class" | "struct" if is_definition_head(&tokens, i) => head = true,
+            // `class` is a valid C tag name (`struct class { ... }`), and
+            // that `class` never opens a head of its own.
+            "class" if i > 0 && matches!(tokens[i - 1], "struct" | "union" | "enum") => {}
+            "class" | "struct" => match definition_head_end(&tokens, i) {
+                // `class` is a valid C identifier, but `class A {` and
+                // `class A : public B` are not C.
+                Some(j)
+                    if token == "class"
+                        && (tokens[j] == "{"
+                            || matches!(
+                                tokens.get(j + 1),
+                                Some(&("public" | "private" | "protected" | "virtual"))
+                            )) =>
+                {
+                    return true;
+                }
+                Some(_) => head = true,
+                None => {}
+            },
             "{" => {
                 depth += 1;
                 if head {
@@ -56,8 +75,12 @@ fn has_cpp_marker(text: &str) -> bool {
                 depth = depth.saturating_sub(1);
             }
             ";" => head = false,
+            // A C bit-field named `public` (`unsigned public : 3;`) is not
+            // one: its width is a single token ended by `;` or `,`.
             "public" | "private" | "protected"
-                if next == Some(":") && bodies.last() == Some(&depth) =>
+                if next == Some(":")
+                    && bodies.last() == Some(&depth)
+                    && !matches!(tokens.get(i + 3), Some(&(";" | ","))) =>
             {
                 return true;
             }
@@ -67,19 +90,49 @@ fn has_cpp_marker(text: &str) -> bool {
     false
 }
 
-/// Whether the `class`/`struct` token at `i` opens a definition: an optional
-/// name, an optional `final`, then `{` or a `:` base clause. A type use such as
+/// The index of the `{` or base-clause `:` when the `class`/`struct` token at
+/// `i` opens a definition: optional attributes (`alignas(16)`,
+/// `[[nodiscard]]`, `__attribute__((packed))`, `__declspec(dllexport)`), an
+/// optional name, an optional `final`, then `{` or `:`. A type use such as
 /// `struct S *s` is not one.
-fn is_definition_head(tokens: &[&str], i: usize) -> bool {
+fn definition_head_end(tokens: &[&str], i: usize) -> Option<usize> {
     let ident = |t: &str| !t.is_empty() && t.chars().all(|c| c.is_alphanumeric() || c == '_');
-    let mut j = i + 1;
+    let mut j = skip_attributes(tokens, i + 1);
     if tokens.get(j).is_some_and(|t| ident(t)) {
         j += 1;
         if tokens.get(j) == Some(&"final") {
             j += 1;
         }
     }
-    matches!(tokens.get(j), Some(&"{" | &":"))
+    matches!(tokens.get(j), Some(&"{" | &":")).then_some(j)
+}
+
+/// The index past the attributes starting at `j`: each `[[ ... ]]` group and
+/// each `alignas`, `__attribute__` or `__declspec` with its parenthesized
+/// argument.
+fn skip_attributes(tokens: &[&str], mut j: usize) -> usize {
+    loop {
+        let (open, close) = match (tokens.get(j), tokens.get(j + 1)) {
+            (Some(&"["), Some(&"[")) => ("[", "]"),
+            (Some(&("alignas" | "__attribute__" | "__declspec")), Some(&"(")) => {
+                j += 1;
+                ("(", ")")
+            }
+            _ => return j,
+        };
+        let mut depth = 0usize;
+        while let Some(&t) = tokens.get(j) {
+            j += 1;
+            if t == open {
+                depth += 1;
+            } else if t == close {
+                depth -= 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+        }
+    }
 }
 
 /// `code` with each preprocessor directive line (a first non-blank `#`, with
@@ -112,9 +165,11 @@ fn is_template_shape(tokens: &[&str], i: usize) -> bool {
         return false;
     }
     let ident = |t: &&str| t.chars().all(|c| c.is_alphanumeric() || c == '_');
+    // A parameter pack (`typename... Args`) tokenizes its ellipsis as `. . .`.
+    let ellipsis = tokens.get(i + 3..i + 6) == Some(&[".", ".", "."][..]);
     match (tokens.get(i + 2), tokens.get(i + 3)) {
         (Some(&">"), _) => true,
-        (Some(a), Some(b)) => ident(a) && ident(b),
+        (Some(a), Some(b)) => ident(a) && (ident(b) || ellipsis),
         _ => false,
     }
 }
@@ -157,10 +212,18 @@ fn strip_comments_and_literals(text: &str) -> String {
             }
             '/' if chars.peek() == Some(&'*') => {
                 chars.next();
+                // Outside a directive, keep the comment's line breaks, so a
+                // directive after a multi-line comment still starts its own
+                // line. Inside one, the comment is a single space and the
+                // directive goes on past it, as the preprocessor reads it.
+                let keep_lines = !in_directive(&out);
                 let mut last = '\0';
                 for n in chars.by_ref() {
                     if last == '*' && n == '/' {
                         break;
+                    }
+                    if n == '\n' && keep_lines {
+                        out.push('\n');
                     }
                     last = n;
                 }
@@ -184,6 +247,27 @@ fn strip_comments_and_literals(text: &str) -> String {
         }
     }
     out
+}
+
+/// Whether the last line of `code` belongs to a preprocessor directive: it
+/// starts with `#`, or continues (backslash-newline) a line that does.
+fn in_directive(code: &str) -> bool {
+    let mut lines = code.rsplit('\n');
+    if lines
+        .next()
+        .is_some_and(|l| l.trim_start().starts_with('#'))
+    {
+        return true;
+    }
+    for line in lines {
+        if !line.trim_end_matches('\r').ends_with('\\') {
+            return false;
+        }
+        if line.trim_start().starts_with('#') {
+            return true;
+        }
+    }
+    false
 }
 
 /// The identifiers and punctuation of `code`, whitespace dropped; `::` is one
@@ -228,6 +312,19 @@ mod tests {
             "class D : public B {\n public:\n  int f();\n};",
             "class E final {\n public:\n  int f();\n};",
             "#ifndef BOX_H\n#define BOX_H\ntemplate<typename T> struct Box { void f(); };\n#endif\n",
+            // Attributes between the class key and the name.
+            "class alignas(16) Flag {\n public:\n  void Name();\n};",
+            "struct [[nodiscard]] R { private: int x; };",
+            "class __declspec(dllexport) W : public B { protected: int y; };",
+            // A class definition with no access specifier.
+            "class Foo { void f() {} };",
+            "class Foo : virtual Base { void f(); };",
+            // A template parameter pack.
+            "template <typename... Args> void f(Args... a) { target(); }",
+            "template <class...> struct list;",
+            // An access specifier after a macro with no semicolon.
+            "struct S { DISALLOW_COPY(S) public: int f(); };",
+            "#define API\nstruct Widget { API public: void f(); };\n",
         ] {
             assert!(has_cpp_marker(code), "{code}");
         }
@@ -257,6 +354,20 @@ mod tests {
             "void run(struct S *s) { public: ; int helper(int); helper(1); }\nint broken(;\n",
             // Include guards and directives add no marker.
             "#ifndef A_H\n#define A_H\n#define X a ? b : c\n#define T \\\n  template < a b\nint f(void);\n#endif\n",
+            // A directive after a multi-line comment still starts its line.
+            "int x; /* note\n*/ #define CPP std::string\nint broken(;\n",
+            // Bit-fields named like access specifiers or typed `class`.
+            "struct flags { unsigned public : 1; unsigned private: 2; };\nint broken(;\n",
+            "typedef int class;\nstruct S { class c : 3; };\nint broken(;\n",
+            // A member access on an identifier named `template`.
+            "int f(struct S s) { return g(template < s.x); }\n",
+            // C tags named `class`.
+            "struct class { int x; };\nint broken(;\n",
+            "enum class { A, B };\nint broken(;\n",
+            // A multi-line comment inside a directive keeps the directive going.
+            "#define DECL /* doc\n */ ns::T\nint f(void);\nint broken(;\n",
+            "#define CPP /* note\n*/ namespace n { int helper(void); }\nint broken(;\n",
+            "#define X \\\n  a /* c\n */ ::b\nint broken(;\n",
         ] {
             assert!(!has_cpp_marker(code), "{code}");
         }

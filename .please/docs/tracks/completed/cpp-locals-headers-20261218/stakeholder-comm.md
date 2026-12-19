@@ -30,8 +30,8 @@ both cases csp fell back to every method with that name. A call to a method decl
 and defined in a `.cpp` file was also split between the two.
 
 **What we changed**: csp now reads `T x(args);` inside a function as an object of type `T`. It reads
-a `.h` header as C++ when the header clearly contains C++ code, and reads plain C headers exactly as
-before. A call now links to the method's definition rather than to its bare declaration. On our
+a `.h` header as C++ when the header clearly contains C++ code, and keeps reading plain C
+headers as C. A call now links to the method's definition rather than to its bare declaration. On our
 63-repository benchmark, the share of C++ calls without a single, sure target fell from about 67%
 to about 57%. Search results did not change.
 

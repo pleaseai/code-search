@@ -203,3 +203,40 @@ fn a_c_source_prototype_never_replaces_a_declaration() {
     let got = targets(&graph, "use.cc");
     assert!(got.iter().any(|(f, _, _)| f == "a.cpp"), "{got:?}");
 }
+
+#[test]
+fn a_definition_in_a_cpp_header_replaces_a_declaration() {
+    // `flag_inl.h` holds C++, so its graph came from the C++ pass and its
+    // out-of-line `Flag::Name() { ... }` is a definition.
+    let defined = FileGraph {
+        cpp: true,
+        ..out_of_line("Flag", "Name")
+    };
+    let (graphs, chunks) = graph_of(vec![
+        ("flag.h", declaring_class("Flag", "Name")),
+        ("flag_inl.h", defined),
+        (
+            "use.cc",
+            caller_file(vec![qcall("Name", 5, Some(0), "Flag", false)]),
+        ),
+    ]);
+    let graph = resolve(&graphs, &chunks, false);
+    assert_eq!(
+        targets(&graph, "use.cc"),
+        vec![("flag_inl.h".into(), "Name".into(), 1.0)]
+    );
+}
+
+#[test]
+fn the_cpp_pass_mark_is_stored_only_when_set() {
+    let plain = FileGraph::default();
+    let json = serde_json::to_string(&plain).unwrap();
+    assert!(!json.contains("cpp"), "{json}");
+    let marked = FileGraph {
+        cpp: true,
+        ..FileGraph::default()
+    };
+    let json = serde_json::to_string(&marked).unwrap();
+    assert!(json.contains("\"cpp\":true"), "{json}");
+    assert_eq!(serde_json::from_str::<FileGraph>(&json).unwrap(), marked);
+}

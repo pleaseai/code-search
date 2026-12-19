@@ -345,9 +345,10 @@ pub(super) fn narrow(
 /// definition among them shares an owner with (#297): a header's
 /// `Name() const;` in `class Flag` yields to `Flag::Name() const { ... }`.
 /// The candidates share their name already; an owner-less declaration yields
-/// to an owner-less definition. Only a definition in a C++ file counts: C graph
-/// facts cannot tell a prototype from a definition, so a same-named function in
-/// a C file (`.c` or `.h`) or another language never replaces a declaration.
+/// to an owner-less definition. Only a definition in a C++ file counts (a `.h`
+/// header counts when its facts come from the C++ pass): C graph facts cannot
+/// tell a prototype from a definition, so a same-named function in a C file
+/// (`.c` or `.h`) or another language never replaces a declaration.
 pub(super) fn prefer_definitions<'c>(
     candidates: &'c [SymbolId],
     files: &[String],
@@ -359,14 +360,15 @@ pub(super) fn prefer_definitions<'c>(
         return Cow::Borrowed(candidates);
     }
     let owner = |c: &SymbolId| owner_of(&facts[c.file as usize].symbols, c.symbol);
-    let defined: Vec<Option<&str>> = candidates
+    let defined: HashSet<Option<&str>> = candidates
         .iter()
         .filter(|c| {
             symbol(c).is_some_and(|s| !s.declaration && is_function(s))
-                && files
-                    .get(c.file as usize)
-                    .and_then(|p| detect_language(p))
-                    .is_some_and(|l| l == "cpp")
+                && (facts[c.file as usize].cpp
+                    || files
+                        .get(c.file as usize)
+                        .and_then(|p| detect_language(p))
+                        .is_some_and(|l| l == "cpp"))
         })
         .map(owner)
         .collect();

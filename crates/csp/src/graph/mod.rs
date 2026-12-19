@@ -36,6 +36,11 @@ pub struct FileGraph {
     /// penalties use ([`crate::ranking::penalties::is_test_path`]).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub test: bool,
+    /// The facts come from a C++ parse of a file detected as C (a `.h`
+    /// header holding C++, #297), so a function with a body is a definition.
+    /// Stored only when set.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cpp: bool,
     /// Symbols the file defines, in source order (the definitions #131
     /// extracts, with their full ranges).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
