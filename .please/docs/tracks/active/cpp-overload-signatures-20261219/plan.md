@@ -99,6 +99,8 @@ Also add `signature: None` to the `GraphSymbol` literals in `chunking/graph/test
 
 - [x] (2026-12-19 12:00 KST) T001 Store a normalized parameter signature on C++ function symbols
   Evidence: `cargo test -p code-search-please --lib cpp_signature -- --ignored` → 8 passed; chunking `--ignored` → 50 passed; workspace tests green
+- [x] (2026-12-19 13:30 KST) T003 Match a C++ declaration to a definition by owner and signature, with the class-member fallback
+  Evidence: `cargo test -p code-search-please --lib declaration_tests` → 25 passed (8 of the 13 new tests failed first, then passed after the change)
 - [x] (2026-12-19 13:00 KST) T002 Bump the index schema to 12 so pre-change indexes are rebuilt
   Evidence: `cargo test -p code-search-please --lib indexing` → 298 passed; new `a_cache_one_schema_behind_is_rebuilt` covers INDEX_SCHEMA_VERSION - 1
 

@@ -5,6 +5,8 @@ use super::narrow_tests::{caller_file, member, qcall, targets};
 use super::tests::{call, file, graph_of, sym};
 use super::*;
 
+mod signatures;
+
 /// `class <class>` with the member `<method>` declared, not defined.
 fn declaring_class(class: &str, method: &str) -> FileGraph {
     FileGraph {
