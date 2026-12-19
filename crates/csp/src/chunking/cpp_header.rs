@@ -76,11 +76,12 @@ fn has_cpp_marker(text: &str) -> bool {
             }
             ";" => head = false,
             // A C bit-field named `public` (`unsigned public : 3;`) is not
-            // one: its width is a single token ended by `;` or `,`.
+            // one: it follows a field type (or a `,` in a declarator list)
+            // and its width is a single token ended by `;` or `,`.
             "public" | "private" | "protected"
                 if next == Some(":")
                     && bodies.last() == Some(&depth)
-                    && !matches!(tokens.get(i + 3), Some(&(";" | ","))) =>
+                    && !is_bit_field(&tokens, i) =>
             {
                 return true;
             }
@@ -88,6 +89,20 @@ fn has_cpp_marker(text: &str) -> bool {
         }
     }
     false
+}
+
+/// Whether the `public`/`private`/`protected` token at `i` (followed by `:`)
+/// names a bit-field: it comes after a field type or a `,`, and its width is
+/// one token ended by `;` or `,`. An access specifier comes after `{`, `;`,
+/// `}`, `:` or a macro call's `)`, and may be followed by a member macro
+/// (`public: API_MEMBERS;`).
+fn is_bit_field(tokens: &[&str], i: usize) -> bool {
+    let after_type = i > 0
+        && (tokens[i - 1] == ","
+            || tokens[i - 1]
+                .chars()
+                .all(|c| c.is_alphanumeric() || c == '_'));
+    after_type && matches!(tokens.get(i + 3), Some(&(";" | ",")))
 }
 
 /// The index of the `{` or base-clause `:` when the `class`/`struct` token at
@@ -325,6 +340,9 @@ mod tests {
             // An access specifier after a macro with no semicolon.
             "struct S { DISALLOW_COPY(S) public: int f(); };",
             "#define API\nstruct Widget { API public: void f(); };\n",
+            // An access specifier followed by a member macro.
+            "struct S { public: API_MEMBERS; void f() { target(); } };",
+            "struct S { int x; private: FIELDS, f(); };",
         ] {
             assert!(has_cpp_marker(code), "{code}");
         }
@@ -358,6 +376,7 @@ mod tests {
             "int x; /* note\n*/ #define CPP std::string\nint broken(;\n",
             // Bit-fields named like access specifiers or typed `class`.
             "struct flags { unsigned public : 1; unsigned private: 2; };\nint broken(;\n",
+            "struct flags { unsigned public : 1, private : 2, protected : WIDTH; };\nint broken(;\n",
             "typedef int class;\nstruct S { class c : 3; };\nint broken(;\n",
             // A member access on an identifier named `template`.
             "int f(struct S s) { return g(template < s.x); }\n",
