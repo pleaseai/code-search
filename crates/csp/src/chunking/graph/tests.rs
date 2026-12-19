@@ -277,6 +277,7 @@ fn graph_supplements_compile_and_capture_calls_and_imports() {
 }
 
 mod headers;
+mod overloads;
 mod qualifiers;
 mod receivers;
 

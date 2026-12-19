@@ -58,10 +58,10 @@ Rejected alternatives:
   Validation: parsed C++ gives equal signatures when only parameter names, default values, spacing or comments differ, for `(void)` vs `()`, and for `Args&&... args` vs `Args&&...`. It gives different signatures for `int` vs `const char*`, `size_t` vs `std::size_t`, `f(int)` vs `f(int) const` vs `f(int) &`, and `f(int)` vs `f(int, ...)`. A parameter list with an `ERROR` node gives no signature. A `GraphSymbol` serializes `sig` only when it is set and round-trips equal.
   Method: `cargo test -p code-search-please --lib cpp_signature -- --ignored` (grammar-backed) plus a serde round-trip unit test next to `the_declaration_mark_is_stored_only_when_set`
   STOP: the grammar's node kinds differ from the design (see Context → STOP Conditions)
-- [ ] T002 Bump the index schema to 12 so pre-change indexes are rebuilt (file: crates/csp/src/indexing/index.rs) [FR-5, AC-009]
+- [x] T002 Bump the index schema to 12 so pre-change indexes are rebuilt (file: crates/csp/src/indexing/index.rs) [FR-5, AC-009]
   Validation: an index whose manifest says schema 11 is rebuilt on load, not read; the constant's doc comment gains a v12 line naming the signature field; the tests that hard-code the version agree with 12.
   Method: `cargo test -p code-search-please --lib indexing`
-- [ ] T003 [TDD] Match a C++ declaration to a definition by owner and signature, with the class-member fallback (file: crates/csp/src/graph/resolve/narrow.rs) (depends on T001) [FR-1, FR-2, FR-3, FR-4, AC-001, AC-002, AC-003, AC-004, AC-005, AC-006, AC-007, AC-008, AC-010, AC-011]
+- [x] T003 [TDD] Match a C++ declaration to a definition by owner and signature, with the class-member fallback (file: crates/csp/src/graph/resolve/narrow.rs) (depends on T001) [FR-1, FR-2, FR-3, FR-4, AC-001, AC-002, AC-003, AC-004, AC-005, AC-006, AC-007, AC-008, AC-010, AC-011]
   Validation: resolver tests built from hand-made facts pass for AC-001 through AC-008, AC-010 and AC-011. With a `None` signature on either side, the #297 owner-only result is unchanged. The fallback stays off when the class has two declarations of the name, or when the parent is a namespace. A nested `ns::A::f` owner resolves without panicking.
   Method: `cargo test -p code-search-please --lib declaration_tests`
 - [ ] T004 Prove the fix end to end on parsed C++, including a friend declaration (file: crates/csp/src/chunking/graph/tests/headers.rs) (depends on T003) [AC-001, AC-002, AC-003]
@@ -101,9 +101,18 @@ Also add `signature: None` to the `GraphSymbol` literals in `chunking/graph/test
   Evidence: `cargo test -p code-search-please --lib cpp_signature -- --ignored` → 8 passed; chunking `--ignored` → 50 passed; workspace tests green
 - [x] (2026-12-19 13:30 KST) T003 Match a C++ declaration to a definition by owner and signature, with the class-member fallback
   Evidence: `cargo test -p code-search-please --lib declaration_tests` → 25 passed (8 of the 13 new tests failed first, then passed after the change)
+- [x] (2026-12-19 14:30 KST) T004 Prove the fix end to end on parsed C++, including a friend declaration
+  Evidence: `cargo test -p code-search-please --lib chunking -- --ignored` → all passed (incl. 2 new overloads tests); `/tmp/loop-301/run.sh target/rust-1.94.1/debug/csp` → PASS, exit 0 (fixture header is a.hpp)
 - [x] (2026-12-19 13:00 KST) T002 Bump the index schema to 12 so pre-change indexes are rebuilt
   Evidence: `cargo test -p code-search-please --lib indexing` → 298 passed; new `a_cache_one_schema_behind_is_rebuilt` covers INDEX_SCHEMA_VERSION - 1
 
 ## Decision Log
 
+- Decision: the T004 fixture uses `a.hpp` instead of `a.h`.
+  Rationale: a `.h` file whose class has only declarations parses cleanly as C, and #300 keeps such a file on the C pass, so it has no owner, declaration mark or signature. That case was failing before this track and is not part of #301.
+  Date/Author: 2026-12-19 / implement-executor
+
 ## Surprises & Discoveries
+
+- Observation: the investigation's `go` repro used `a.h`, so its failure came from the header heuristic (`wants_cpp_graph` needs a C parse error), not from `prefer_definitions`. The `helper` and `same` repros were real overload bugs.
+  Evidence: the C grammar parses `class A { public: void f(int); };` with `has_error` false; `run.sh` with `a.hpp` prints PASS.
