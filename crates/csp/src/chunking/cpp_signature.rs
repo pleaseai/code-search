@@ -3,8 +3,9 @@
 //! The graph resolver pairs a declaration with the definition of the same
 //! overload. Equality is the whole contract: two declarators give the same
 //! string exactly when their parameter types and trailing `const` / `&` / `&&`
-//! qualifiers agree. Parameter names, default values, comments, spacing and a
-//! lone `(void)` do not count. A parameter list with a syntax error gives
+//! qualifiers agree. Parameter names, default values, comments, spacing, a
+//! top-level `const` / `volatile` on a by-value parameter and a lone `(void)`
+//! do not count. A parameter list with a syntax error gives
 //! `None`, so a macro-mangled list never yields a wrong signature.
 
 use tree_sitter::Node;
@@ -123,9 +124,21 @@ fn collect(node: Node, skip: Option<usize>, src: &[u8], out: &mut Vec<String>) {
     };
     let optional = node.kind() == "optional_parameter_declaration";
     let default = node.child_by_field_name("default_value").map(|d| d.id());
+    // A top-level `const` / `volatile` on a by-value parameter does not change
+    // the function type; one under a pointer, reference or array does.
+    let by_value = matches!(
+        node.kind(),
+        "parameter_declaration" | "optional_parameter_declaration"
+    ) && node
+        .child_by_field_name("declarator")
+        .is_none_or(|d| d.kind() == "identifier");
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
         if optional && (Some(child.id()) == default || child.kind() == "=") {
+            continue;
+        }
+        if child.kind() == "attribute_declaration" || (by_value && child.kind() == "type_qualifier")
+        {
             continue;
         }
         collect(child, skip, src, out);
@@ -181,6 +194,19 @@ mod tests {
         same("void f(int a, // first\n int b);", "void f(int, int);");
         same("void f(int a) { }", "void f(int);");
         same("int* f(int a) { return 0; }", "int* f(int);");
+        same("void f(int n);", "void f(const int n) {}");
+        same("void f(int);", "void f(int const);");
+        same("void f(volatile int n);", "void f(int);");
+        same("void f([[maybe_unused]] int n);", "void f(int);");
+    }
+
+    #[test]
+    #[ignore = "downloads tree-sitter grammars from GitHub releases"]
+    fn cpp_signature_keeps_const_under_a_pointer_reference_or_array() {
+        differ("void f(const int* p);", "void f(int* p);");
+        differ("void f(const int& r);", "void f(int& r);");
+        differ("void f(const int p[]);", "void f(int p[]);");
+        differ("void f(const int*);", "void f(int*);");
     }
 
     #[test]
