@@ -345,9 +345,11 @@ pub(super) fn narrow(
 /// definition among them shares an owner with (#297): a header's
 /// `Name() const;` in `class Flag` yields to `Flag::Name() const { ... }`.
 /// The candidates share their name already; an owner-less declaration yields
-/// to an owner-less definition.
+/// to an owner-less definition. Only a definition in a C or C++ file counts:
+/// a same-named function in another language never replaces a declaration.
 pub(super) fn prefer_definitions<'c>(
     candidates: &'c [SymbolId],
+    files: &[String],
     facts: &[&FileGraph],
 ) -> Cow<'c, [SymbolId]> {
     let symbol = |c: &SymbolId| facts[c.file as usize].symbols.get(c.symbol as usize);
@@ -358,7 +360,13 @@ pub(super) fn prefer_definitions<'c>(
     let owner = |c: &SymbolId| owner_of(&facts[c.file as usize].symbols, c.symbol);
     let defined: Vec<Option<&str>> = candidates
         .iter()
-        .filter(|c| symbol(c).is_some_and(|s| !s.declaration && is_function(s)))
+        .filter(|c| {
+            symbol(c).is_some_and(|s| !s.declaration && is_function(s))
+                && files
+                    .get(c.file as usize)
+                    .and_then(|p| detect_language(p))
+                    .is_some_and(|l| l == "c" || l == "cpp")
+        })
         .map(owner)
         .collect();
     Cow::Owned(

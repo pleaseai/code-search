@@ -146,3 +146,22 @@ fn the_declaration_mark_is_stored_only_when_set() {
         declared
     );
 }
+
+#[test]
+fn a_definition_in_another_language_keeps_the_declaration() {
+    let declared = FileGraph {
+        symbols: vec![GraphSymbol {
+            declaration: true,
+            ..sym("helper", 1, 1)
+        }],
+        ..FileGraph::default()
+    };
+    let (graphs, chunks) = graph_of(vec![
+        ("util.hpp", declared),
+        ("script.py", file(vec![sym("helper", 1, 3)], vec![])),
+        ("use.cc", caller_file(vec![call("helper", 5, Some(0))])),
+    ]);
+    let graph = resolve(&graphs, &chunks, false);
+    let got = targets(&graph, "use.cc");
+    assert!(got.iter().any(|(f, _, _)| f == "util.hpp"), "{got:?}");
+}

@@ -361,14 +361,14 @@ pub fn resolve(graphs: &FileGraphs, chunks: &[Chunk], merged: bool) -> CallGraph
             // A C++ declaration yields to its definition (#297).
             let picked = match narrowed {
                 Some(list) => pick(
-                    &narrow::prefer_definitions(&list, &facts),
+                    &narrow::prefer_definitions(&list, &files, &facts),
                     caller,
                     file,
                     &imported,
                 ),
                 None if call.qualified_only => Vec::new(),
                 None => pick(
-                    &narrow::prefer_definitions(candidates, &facts),
+                    &narrow::prefer_definitions(candidates, &files, &facts),
                     caller,
                     file,
                     &imported,

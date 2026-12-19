@@ -34,7 +34,8 @@ fn has_cpp_marker(text: &str) -> bool {
     for (i, &token) in tokens.iter().enumerate() {
         let next = tokens.get(i + 1).copied();
         match token {
-            "namespace" | "::" => return true,
+            "::" => return true,
+            "namespace" if is_namespace_shape(&tokens, i) => return true,
             "template" if next == Some("<") => return true,
             "class" | "struct" => saw_class = true,
             "public" | "private" | "protected" if saw_class && next == Some(":") => return true,
@@ -42,6 +43,25 @@ fn has_cpp_marker(text: &str) -> bool {
         }
     }
     false
+}
+
+/// Whether the `namespace` token at `i` starts a namespace declaration or a
+/// using-directive: `namespace {`, `namespace a {`, `namespace a::b {` or
+/// `using namespace a;`. `namespace` is a valid C identifier.
+fn is_namespace_shape(tokens: &[&str], i: usize) -> bool {
+    if i > 0 && tokens[i - 1] == "using" {
+        return true;
+    }
+    let mut j = i + 1;
+    while j < tokens.len() && tokens[j] != "{" {
+        let t = tokens[j];
+        let ident = t.chars().all(|c| c.is_alphanumeric() || c == '_');
+        if !(ident || t == "::") {
+            return false;
+        }
+        j += 1;
+    }
+    j < tokens.len()
 }
 
 /// `text` with every comment and string or character literal replaced by a
@@ -137,11 +157,25 @@ mod tests {
             // C++ keywords used as C identifiers.
             "int new = 1; int class = 2; int template = 3;\n",
             "struct s { int public; };\n",
+            // `namespace` as a C identifier.
+            "void namespace(void) { target(); }\nint broken(;\n",
+            "int namespace = 1;\n",
             // A label named like an access specifier, with no class or struct.
             "void f(void) { public: return; }\n",
             "int x = a ? b : c;\n",
         ] {
             assert!(!has_cpp_marker(code), "{code}");
+        }
+    }
+
+    #[test]
+    fn namespace_shapes_are_markers() {
+        for code in [
+            "namespace { int f(void); }",
+            "namespace a::b { int f(void); }",
+            "using namespace std;",
+        ] {
+            assert!(has_cpp_marker(code), "{code}");
         }
     }
 
