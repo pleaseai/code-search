@@ -111,6 +111,9 @@ Also add `signature: None` to the `GraphSymbol` literals in `chunking/graph/test
 - Decision: the T004 fixture uses `a.hpp` instead of `a.h`.
   Rationale: a `.h` file whose class has only declarations parses cleanly as C, and #300 keeps such a file on the C pass, so it has no owner, declaration mark or signature. That case was failing before this track and is not part of #301.
   Date/Author: 2026-12-19 / implement-executor
+- Decision: stop the review-fix loop after round 3 and document the remaining parameter spellings instead of normalizing them one by one.
+  Rationale: rounds 1-3 each found more equivalent spellings: top-level `const` (fixed), pointer cv and array/function decay (fixed), then decay under a pointer, `const` on a function-pointer parameter, pointer-to-member names, `(void)` in callback types, renamed template parameters, cv order and `unsigned` vs `unsigned int` (not fixed). A missed spelling leaves the declaration as a co-target next to its definition, the pre-#297 behavior, not a wrong link. A spelling-blind pairing rule for free functions would bring back AC-001's bug. The remaining spellings, GNU `__attribute__` on a parameter and the quadratic `prefer_definitions` cost go to a follow-up.
+  Date/Author: 2026-12-19 / user (review Step 3)
 
 ## Surprises & Discoveries
 
