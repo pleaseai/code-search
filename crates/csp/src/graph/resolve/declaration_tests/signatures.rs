@@ -1,0 +1,294 @@
+//! A C++ declaration yields only to the definition of its own overload
+//! (#301): facts as the C++ graph query emits them, with the normalized
+//! parameter signature on each function symbol.
+
+use super::super::narrow_tests::{caller_file, member, qcall, targets};
+use super::super::tests::{call, graph_of, sym};
+use super::*;
+
+/// A declaration `name` with the signature `sig`.
+fn declared(name: &str, line: u32, sig: Option<&str>) -> GraphSymbol {
+    GraphSymbol {
+        declaration: true,
+        signature: sig.map(Into::into),
+        ..member(name, "function", (line, line), Some(0), None)
+    }
+}
+
+/// `<kind> <class>` (lines 1-10) declaring each `(name, line, signature)`.
+fn class_declaring(kind: &str, class: &str, decls: &[(&str, u32, Option<&str>)]) -> FileGraph {
+    let mut symbols = vec![member(class, kind, (1, 10), None, None)];
+    symbols.extend(decls.iter().map(|(n, l, s)| declared(n, *l, *s)));
+    FileGraph {
+        symbols,
+        ..FileGraph::default()
+    }
+}
+
+fn class_with(class: &str, decls: &[(&str, u32, Option<&str>)]) -> FileGraph {
+    class_declaring("class", class, decls)
+}
+
+/// An out-of-line `<owner>::<name>` definition with the signature `sig`.
+fn defined(owner: &str, name: &str, sig: Option<&str>) -> FileGraph {
+    FileGraph {
+        symbols: vec![GraphSymbol {
+            signature: sig.map(Into::into),
+            ..member(name, "function", (2, 4), None, Some(owner))
+        }],
+        ..FileGraph::default()
+    }
+}
+
+/// A free prototype with the signature `sig`.
+fn prototype(name: &str, line: u32, sig: Option<&str>) -> FileGraph {
+    FileGraph {
+        symbols: vec![GraphSymbol {
+            declaration: true,
+            signature: sig.map(Into::into),
+            ..sym(name, line, line)
+        }],
+        ..FileGraph::default()
+    }
+}
+
+/// A free definition with the signature `sig`.
+fn free_definition(name: &str, sig: Option<&str>) -> FileGraph {
+    FileGraph {
+        symbols: vec![GraphSymbol {
+            signature: sig.map(Into::into),
+            ..sym(name, 1, 3)
+        }],
+        ..FileGraph::default()
+    }
+}
+
+/// The `(file, line)` of each target of the calls in `use.cc`, sorted.
+fn hits(graph: &CallGraph) -> Vec<(String, u32)> {
+    let mut got: Vec<(String, u32)> = graph
+        .edges()
+        .iter()
+        .filter(|e| graph.files[e.caller_file as usize] == "use.cc")
+        .map(|e| {
+            (
+                graph.files[e.callee.file as usize].clone(),
+                graph.symbol(e.callee).unwrap().line,
+            )
+        })
+        .collect();
+    got.sort();
+    got
+}
+
+fn at(file: &str, line: u32) -> (String, u32) {
+    (file.to_string(), line)
+}
+
+fn member_call(owner: &str, name: &str) -> FileGraph {
+    caller_file(vec![qcall(name, 5, Some(0), owner, false)])
+}
+
+#[test]
+fn a_free_declaration_of_another_overload_stays_a_target() {
+    // AC-001
+    let (graphs, chunks) = graph_of(vec![
+        ("util.hpp", prototype("helper", 1, Some("(int)"))),
+        ("other.cc", free_definition("helper", Some("(const char*)"))),
+        ("use.cc", caller_file(vec![call("helper", 5, Some(0))])),
+    ]);
+    let graph = resolve(&graphs, &chunks, false);
+    let got = hits(&graph);
+    assert!(got.contains(&at("util.hpp", 1)), "{got:?}");
+}
+
+#[test]
+fn a_member_declaration_of_another_overload_stays_a_target() {
+    // AC-002 and AC-010: `f(int)` stays, `f(const char*)` yields to its
+    // definition. The class declares two overloads, so the fallback is off.
+    let (graphs, chunks) = graph_of(vec![
+        (
+            "a.h",
+            class_with(
+                "A",
+                &[("f", 3, Some("(int)")), ("f", 4, Some("(const char*)"))],
+            ),
+        ),
+        ("a.cc", defined("A", "f", Some("(const char*)"))),
+        ("use.cc", member_call("A", "f")),
+    ]);
+    let graph = resolve(&graphs, &chunks, false);
+    assert_eq!(hits(&graph), vec![at("a.cc", 2), at("a.h", 3)]);
+}
+
+#[test]
+fn equal_signatures_link_only_to_the_definition() {
+    // AC-003, AC-004 and AC-005: names, defaults and `(void)` are already
+    // normalized away in the signature, so the two sides arrive equal.
+    let (graphs, chunks) = graph_of(vec![
+        ("util.hpp", prototype("same", 1, Some("(int)"))),
+        ("util.cc", free_definition("same", Some("(int)"))),
+        ("use.cc", caller_file(vec![call("same", 5, Some(0))])),
+    ]);
+    let graph = resolve(&graphs, &chunks, false);
+    assert_eq!(
+        targets(&graph, "use.cc"),
+        vec![("util.cc".into(), "same".into(), 1.0)]
+    );
+}
+
+#[test]
+fn a_class_member_with_one_declaration_and_one_definition_pairs_across_spellings() {
+    // AC-006: `k(size_t)` declared, `B::k(std::size_t)` defined.
+    let (graphs, chunks) = graph_of(vec![
+        ("b.h", class_with("B", &[("k", 3, Some("(size_t)"))])),
+        ("b.cc", defined("B", "k", Some("(std::size_t)"))),
+        ("use.cc", member_call("B", "k")),
+    ]);
+    let graph = resolve(&graphs, &chunks, false);
+    assert_eq!(hits(&graph), vec![at("b.cc", 2)]);
+}
+
+#[test]
+fn a_struct_and_a_union_member_also_take_the_fallback() {
+    for kind in ["struct", "union"] {
+        let (graphs, chunks) = graph_of(vec![
+            ("b.h", class_declaring(kind, "B", &[("k", 3, Some("(a)"))])),
+            ("b.cc", defined("B", "k", Some("(b)"))),
+            ("use.cc", member_call("B", "k")),
+        ]);
+        let graph = resolve(&graphs, &chunks, false);
+        assert_eq!(hits(&graph), vec![at("b.cc", 2)], "{kind}");
+    }
+}
+
+#[test]
+fn a_free_declaration_with_a_differently_spelled_definition_stays() {
+    // AC-007: `m(size_t)` vs `m(std::size_t)` with no class around them.
+    let (graphs, chunks) = graph_of(vec![
+        ("m.hpp", prototype("m", 1, Some("(size_t)"))),
+        ("m.cc", free_definition("m", Some("(std::size_t)"))),
+        ("use.cc", caller_file(vec![call("m", 5, Some(0))])),
+    ]);
+    let graph = resolve(&graphs, &chunks, false);
+    assert!(hits(&graph).contains(&at("m.hpp", 1)));
+}
+
+#[test]
+fn a_member_overload_differing_only_in_a_qualifier_stays() {
+    // AC-008: `p(int) const` is defined, the non-const `p(int)` is not.
+    let (graphs, chunks) = graph_of(vec![
+        (
+            "c.h",
+            class_with(
+                "C",
+                &[("p", 3, Some("(int) const")), ("p", 4, Some("(int)"))],
+            ),
+        ),
+        ("c.cc", defined("C", "p", Some("(int) const"))),
+        ("use.cc", member_call("C", "p")),
+    ]);
+    let graph = resolve(&graphs, &chunks, false);
+    assert_eq!(hits(&graph), vec![at("c.cc", 2), at("c.h", 4)]);
+}
+
+#[test]
+fn an_in_class_definition_never_takes_the_fallback() {
+    // AC-011: `q(int)` declared, `q(const char*)` defined in the class body
+    // (so no `owner`), and no other definition.
+    let in_class = FileGraph {
+        symbols: vec![
+            member("D", "class", (1, 10), None, None),
+            declared("q", 2, Some("(int)")),
+            GraphSymbol {
+                signature: Some("(const char*)".into()),
+                ..member("q", "function", (3, 3), Some(0), None)
+            },
+        ],
+        ..FileGraph::default()
+    };
+    let (graphs, chunks) = graph_of(vec![("d.hpp", in_class), ("use.cc", member_call("D", "q"))]);
+    let graph = resolve(&graphs, &chunks, false);
+    assert_eq!(hits(&graph), vec![at("d.hpp", 2), at("d.hpp", 3)]);
+}
+
+#[test]
+fn a_missing_signature_keeps_the_owner_only_rule() {
+    // A symbol with no signature (an unreadable list, or an index built
+    // before signatures) behaves as in #297, whichever side lacks it.
+    for (decl, def) in [
+        (None, Some("(const char*)")),
+        (Some("(int)"), None),
+        (None, None),
+    ] {
+        let (graphs, chunks) = graph_of(vec![
+            ("util.hpp", prototype("helper", 1, decl)),
+            ("other.cc", free_definition("helper", def)),
+            ("use.cc", caller_file(vec![call("helper", 5, Some(0))])),
+        ]);
+        let graph = resolve(&graphs, &chunks, false);
+        assert_eq!(
+            targets(&graph, "use.cc"),
+            vec![("other.cc".into(), "helper".into(), 1.0)],
+            "{decl:?} / {def:?}"
+        );
+    }
+}
+
+#[test]
+fn the_fallback_is_off_when_the_class_declares_the_name_twice() {
+    // Two declarations of `k`, one definition whose spelling matches neither:
+    // nothing says which one it defines, so both stay.
+    let (graphs, chunks) = graph_of(vec![
+        (
+            "b.h",
+            class_with("B", &[("k", 3, Some("(size_t)")), ("k", 4, Some("(long)"))]),
+        ),
+        ("b.cc", defined("B", "k", Some("(std::size_t)"))),
+        ("use.cc", member_call("B", "k")),
+    ]);
+    let graph = resolve(&graphs, &chunks, false);
+    assert_eq!(
+        hits(&graph),
+        vec![at("b.cc", 2), at("b.h", 3), at("b.h", 4)]
+    );
+}
+
+#[test]
+fn the_fallback_is_off_when_the_class_has_two_definitions() {
+    let (graphs, chunks) = graph_of(vec![
+        ("b.h", class_with("B", &[("k", 3, Some("(size_t)"))])),
+        ("b1.cc", defined("B", "k", Some("(int)"))),
+        ("b2.cc", defined("B", "k", Some("(char)"))),
+        ("use.cc", member_call("B", "k")),
+    ]);
+    let graph = resolve(&graphs, &chunks, false);
+    assert_eq!(
+        hits(&graph),
+        vec![at("b.h", 3), at("b1.cc", 2), at("b2.cc", 2)]
+    );
+}
+
+#[test]
+fn a_namespace_parent_never_takes_the_fallback() {
+    // Review focus: `ns::f(int)` declared in `namespace ns { }`, only the
+    // other overload `ns::f(char)` defined. The declaration keeps its link.
+    let declared_in_ns = class_declaring("namespace", "ns", &[("f", 3, Some("(int)"))]);
+    let (graphs, chunks) = graph_of(vec![
+        ("ns.h", declared_in_ns),
+        ("ns.cc", defined("ns", "f", Some("(char)"))),
+        ("use.cc", caller_file(vec![call("f", 5, Some(0))])),
+    ]);
+    let graph = resolve(&graphs, &chunks, false);
+    assert!(hits(&graph).contains(&at("ns.h", 3)), "{:?}", hits(&graph));
+}
+
+#[test]
+fn a_nested_owner_resolves_without_panicking() {
+    let (graphs, chunks) = graph_of(vec![
+        ("a.h", class_with("A", &[("f", 3, Some("(int)"))])),
+        ("a.cc", defined("ns::A", "f", Some("(char)"))),
+        ("use.cc", caller_file(vec![call("f", 5, Some(0))])),
+    ]);
+    let graph = resolve(&graphs, &chunks, false);
+    assert!(!hits(&graph).is_empty());
+}

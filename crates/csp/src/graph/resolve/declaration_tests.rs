@@ -5,6 +5,8 @@ use super::narrow_tests::{caller_file, member, qcall, targets};
 use super::tests::{call, file, graph_of, sym};
 use super::*;
 
+mod signatures;
+
 /// `class <class>` with the member `<method>` declared, not defined.
 fn declaring_class(class: &str, method: &str) -> FileGraph {
     FileGraph {
@@ -145,6 +147,21 @@ fn the_declaration_mark_is_stored_only_when_set() {
         serde_json::from_str::<GraphSymbol>(&json).unwrap(),
         declared
     );
+}
+
+#[test]
+fn the_signature_is_stored_as_sig_only_when_set() {
+    let plain = sym("f", 1, 2);
+    let json = serde_json::to_string(&plain).unwrap();
+    assert!(!json.contains("sig"), "{json}");
+    assert_eq!(serde_json::from_str::<GraphSymbol>(&json).unwrap(), plain);
+    let signed = GraphSymbol {
+        signature: Some("(int)".to_string()),
+        ..plain
+    };
+    let json = serde_json::to_string(&signed).unwrap();
+    assert!(json.contains("\"sig\":\"(int)\""), "{json}");
+    assert_eq!(serde_json::from_str::<GraphSymbol>(&json).unwrap(), signed);
 }
 
 #[test]

@@ -108,6 +108,12 @@ pub struct GraphSymbol {
     /// when set, so a graph without declarations keeps its bytes.
     #[serde(rename = "decl", default, skip_serializing_if = "std::ops::Not::not")]
     pub declaration: bool,
+    /// The normalized parameter types and trailing qualifiers of a C++
+    /// function or method, so a declaration pairs with the definition of its
+    /// own overload (#301). Stored as `sig`, only when set. `None` for any
+    /// other language, and for a C++ parameter list the grammar could not read.
+    #[serde(rename = "sig", default, skip_serializing_if = "Option::is_none")]
+    pub signature: Option<String>,
 }
 
 /// A call site: the called name as written, and where it is.
