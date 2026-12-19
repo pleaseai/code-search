@@ -33,6 +33,10 @@
 (declaration type: (_) @binding.type declarator: (init_declarator declarator: (identifier) @binding.name))
 (declaration type: (_) @binding.type declarator: (init_declarator declarator: (pointer_declarator declarator: (identifier) @binding.name)))
 (declaration type: (_) @binding.type declarator: (init_declarator declarator: (reference_declarator (identifier) @binding.name)))
+; `A x(..)` in a function body parses as a prototype: a `function_declarator`.
+; Extraction keeps this binding only under a `compound_statement`, so a
+; namespace-scope prototype (`int helper(Config c);`) binds nothing.
+(declaration type: (_) @binding.type declarator: (function_declarator declarator: (identifier) @binding.name))
 (declaration type: (placeholder_type_specifier) declarator: (init_declarator declarator: (identifier) @binding.name value: (call_expression function: [(identifier) (qualified_identifier) (template_function)] @binding.type)))
 (declaration type: (placeholder_type_specifier) declarator: (init_declarator declarator: (_ (identifier) @binding.name) value: (new_expression type: (_) @binding.type)))
 (declaration type: (placeholder_type_specifier) declarator: (init_declarator declarator: (identifier) @binding.name value: (new_expression type: (_) @binding.type)))

@@ -83,6 +83,8 @@ pub(super) struct SymbolSpan {
     pub(super) end_line: u32,
     /// The owning type of a C++ out-of-line definition (`void A::f() {}`).
     pub(super) owner: Option<String>,
+    /// A C++ function or method declared without its body.
+    pub(super) declaration: bool,
 }
 
 /// The graph query source: `bundled` (the grammar's tags query, when it has
@@ -188,6 +190,7 @@ impl SymbolSpan {
             start_line: line_of(def.start_position().row),
             end_line: line_of(def.end_position().row),
             owner: None,
+            declaration: false,
         }
     }
 }
@@ -392,6 +395,7 @@ pub(super) fn extract_graph(
             end_line: span.end_line,
             parent: innermost(&spans[..i], span.start_byte),
             owner: span.owner.clone(),
+            declaration: span.declaration,
         })
         .collect();
     let Some(graph) = graph else {
@@ -451,7 +455,18 @@ pub(super) fn extract_graph(
                     .map(|t| bindings::binding_type(t).unwrap_or_default()),
                 None => Some(String::new()),
             };
-            let name = bound.node.utf8_text(text.as_bytes()).ok();
+            // A name declared through a `function_declarator` is a `T x(args);`
+            // object only inside a function body; elsewhere it is a prototype.
+            let prototype = bound
+                .node
+                .parent()
+                .is_some_and(|p| p.kind() == "function_declarator")
+                && !super::core::has_ancestor(bound.node, "compound_statement");
+            let name = bound
+                .node
+                .utf8_text(text.as_bytes())
+                .ok()
+                .filter(|_| !prototype);
             if let (Some(ty), Some(name)) = (ty, name.filter(|n| is_identifier(n))) {
                 let at = capture(graph.binding_scope).unwrap_or(bound);
                 let inner = innermost(&spans, at.node.start_byte());

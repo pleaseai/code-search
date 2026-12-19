@@ -6,8 +6,10 @@
 //! for line numbering (semble parity).
 
 use super::core::{
-    chunk_lines, is_supported_language, try_chunk_with_definitions, AstFailure, ChunkBoundary,
+    chunk_lines, is_supported_language, try_chunk_with_definitions, try_graph, AstFailure,
+    ChunkBoundary,
 };
+use super::cpp_header::wants_cpp_graph;
 use crate::graph::FileGraph;
 use crate::ranking::penalties::is_test_path;
 use crate::types::{Chunk, Definition};
@@ -34,7 +36,9 @@ pub struct SourceChunks {
     pub chunks: Vec<Chunk>,
     /// The language whose pack grammar could not be loaded, so the file fell
     /// back to line chunking. `None` when the file was AST-chunked, has no
-    /// pack language, or its grammar loaded but the parse failed.
+    /// pack language, or its grammar loaded but the parse failed. Also `cpp`
+    /// for a `.h` file that holds C++ when the C++ grammar could not be
+    /// loaded: it keeps its C chunks and C graph until that grammar loads.
     pub missing_grammar: Option<String>,
     /// The file's call-graph facts (#132): `None` when its definitions were
     /// not extracted (line-chunked, or no usable tags query).
@@ -47,10 +51,27 @@ pub fn chunk_source(source: &str, file_path: &str, language: Option<&str>) -> Ve
 }
 
 /// [`chunk_source`], also reporting a grammar that could not be loaded.
+///
+/// A `.h` file detected as C whose C parse has errors and whose code carries a
+/// C++ marker takes its graph facts from a C++ parse (#297); its chunks and
+/// definitions keep the C parse.
 pub fn chunk_source_detailed(
     source: &str,
     file_path: &str,
     language: Option<&str>,
+) -> SourceChunks {
+    chunk_source_with(source, file_path, language, &|text| {
+        try_graph(text, "cpp", DESIRED_CHUNK_LENGTH_CHARS)
+    })
+}
+
+/// [`chunk_source_detailed`] with the C++ graph pass injected, so a test can
+/// stand in for a C++ grammar that cannot load.
+fn chunk_source_with(
+    source: &str,
+    file_path: &str,
+    language: Option<&str>,
+    cpp_graph: &dyn Fn(&str) -> Result<Option<FileGraph>, AstFailure>,
 ) -> SourceChunks {
     if source.trim().is_empty() {
         return SourceChunks {
@@ -70,7 +91,18 @@ pub fn chunk_source_detailed(
                 Ok(found) => {
                     boundaries = Some(found.boundaries);
                     definitions = found.definitions;
-                    graph = found.graph.map(|graph| FileGraph {
+                    graph = found.graph;
+                    if graph.is_some() && wants_cpp_graph(file_path, lang, found.has_error, source)
+                    {
+                        match cpp_graph(source) {
+                            Ok(Some(cpp)) => graph = Some(FileGraph { cpp: true, ..cpp }),
+                            // Keep the C graph, and redo the file once the
+                            // C++ grammar loads (`files_to_rechunk`).
+                            Err(AstFailure::NoGrammar) => missing_grammar = Some("cpp".to_string()),
+                            Ok(None) | Err(AstFailure::Parse) => {}
+                        }
+                    }
+                    graph = graph.map(|graph| FileGraph {
                         test: is_test_path(file_path),
                         ..graph
                     });
@@ -298,6 +330,71 @@ mod tests {
         assert_eq!(chunks[0].definitions, Some(vec![def("a", 1)]));
         assert_eq!(chunks[1].definitions, Some(vec![]));
         assert_eq!((chunks[1].start_line, chunks[1].end_line), (3, 4));
+    }
+
+    /// A C++ graph pass that must never run.
+    fn no_cpp_pass(text: &str) -> Result<Option<FileGraph>, AstFailure> {
+        panic!("C++ graph pass ran on {text:?}")
+    }
+
+    const CPP_HEADER: &str =
+        "class Repo {\n public:\n  void save() {}\n};\nclass Store {\n  Repo repo;\n public:\n  void flush() { repo.save(); }\n};\n";
+
+    #[test]
+    #[ignore = "downloads tree-sitter grammars from GitHub releases"]
+    fn plain_c_headers_never_get_the_cpp_pass() {
+        // AC-008: (source, whether its C parse has errors).
+        let cases = [
+            ("struct point { int x, y; };\nint add(int a, int b) { return sum(a, b); }\n", false),
+            // C++ named only in a comment or a string, on a clean C parse.
+            ("// class A { public: }; namespace n\nint f(void) { return g(); }\n", false),
+            ("const char *s = \"std::string\";\nint f(void) { return g(); }\n", false),
+            // C++ keywords used as identifiers, with a parse error elsewhere.
+            ("int new = 1;\nint class = 2;\nint f(void) { return g(new, class); }\nint broken(;\n", true),
+            // C++ named only in a comment or a string, with a parse error.
+            ("/* namespace n { template <class T> } */\nint f(void) { g(); }\nint broken(;\n", true),
+            ("const char *p = \"public: ::\";\nint f(void) { g(); }\nint broken(;\n", true),
+        ];
+        for (src, errors) in cases {
+            let ast = try_chunk_with_definitions(src, "c", DESIRED_CHUNK_LENGTH_CHARS).unwrap();
+            assert_eq!(ast.has_error, errors, "{src}");
+            let got = chunk_source_with(src, "x.h", Some("c"), &no_cpp_pass);
+            assert_eq!(got, chunk_source_detailed(src, "x.h", Some("c")), "{src}");
+            assert_eq!(got.missing_grammar, None, "{src}");
+            assert!(got.graph.is_some_and(|g| !g.calls.is_empty()), "{src}");
+        }
+    }
+
+    #[test]
+    #[ignore = "downloads tree-sitter grammars from GitHub releases"]
+    fn cpp_pass_replaces_only_the_graph_of_a_header() {
+        let ast = try_chunk_with_definitions(CPP_HEADER, "c", DESIRED_CHUNK_LENGTH_CHARS).unwrap();
+        assert!(ast.has_error);
+        let with = chunk_source_detailed(CPP_HEADER, "store.h", Some("c"));
+        let without = chunk_source_with(CPP_HEADER, "store.h", Some("c"), &|_| Ok(None));
+        assert_eq!(with.chunks, without.chunks);
+        assert!(with.chunks.iter().all(|c| c.definitions.is_some()));
+        assert_eq!(with.missing_grammar, None);
+        assert_ne!(with.graph, without.graph);
+        let cpp = try_graph(CPP_HEADER, "cpp", DESIRED_CHUNK_LENGTH_CHARS).unwrap();
+        // The header's facts are the C++ parse's, marked as such.
+        assert_eq!(with.graph, cpp.map(|g| FileGraph { cpp: true, ..g }));
+        assert!(without.graph.as_ref().is_some_and(|g| !g.cpp));
+        // The same text in a `.c` file keeps its C graph.
+        let c_file = chunk_source_with(CPP_HEADER, "store.c", Some("c"), &no_cpp_pass);
+        assert_eq!(c_file.graph, without.graph);
+    }
+
+    #[test]
+    #[ignore = "downloads a tree-sitter grammar from GitHub releases"]
+    fn header_keeps_its_c_graph_when_the_cpp_grammar_is_missing() {
+        let no_grammar = |_: &str| Err(AstFailure::NoGrammar);
+        let missing = chunk_source_with(CPP_HEADER, "store.h", Some("c"), &no_grammar);
+        let c_only = chunk_source_with(CPP_HEADER, "store.h", Some("c"), &|_| Ok(None));
+        assert_eq!(missing.missing_grammar.as_deref(), Some("cpp"));
+        assert_eq!(missing.chunks, c_only.chunks);
+        assert_eq!(missing.graph, c_only.graph);
+        assert!(missing.graph.is_some_and(|g| !g.symbols.is_empty()));
     }
 
     #[test]

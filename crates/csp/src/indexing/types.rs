@@ -27,7 +27,8 @@ pub struct FileManifestEntry {
     /// Number of chunks produced for the file (may be 0).
     pub count: usize,
     /// The language whose grammar could not be loaded when the file was
-    /// chunked, so it was line-chunked instead. An incremental rebuild
+    /// chunked, so it was line-chunked instead (or, for a `.h` file holding
+    /// C++, `cpp`: it kept its C graph). An incremental rebuild
     /// re-chunks the file once that grammar loads without network access,
     /// even when its bytes are unchanged (see `indexing::grammars`).
     #[serde(

@@ -322,6 +322,96 @@ fn self_this_and_bound_receivers_resolve_to_their_type_end_to_end() {
     }
 }
 
+/// Start-edges of `src` as (callee line, caller name, confidence), plus the
+/// symbol names, resolved from a one-file graph of `language`.
+type StartFacts = (Vec<(u32, String, f64)>, Vec<String>, Vec<String>);
+
+fn start_edges(language: &str, src: &str) -> StartFacts {
+    let ast = crate::chunking::core::try_chunk_with_definitions(src, language, 750).unwrap();
+    let file = ast.graph.unwrap();
+    let bindings: Vec<String> = file.bindings.iter().map(|b| b.name.clone()).collect();
+    let names: Vec<String> = file.symbols.iter().map(|s| s.name.clone()).collect();
+    let graphs = crate::graph::FileGraphs::from([("a".to_string(), file)]);
+    let graph = crate::graph::resolve(&graphs, &[], false);
+    let edges = graph
+        .edges()
+        .iter()
+        .filter_map(|e| {
+            let callee = graph.symbol(e.callee)?;
+            let caller = graph.symbol(e.caller_symbol()?)?;
+            (callee.name == "Start").then_some((callee.line, caller.name.clone(), e.confidence))
+        })
+        .collect();
+    (edges, names, bindings)
+}
+
+#[test]
+#[ignore = "downloads tree-sitter grammars from GitHub releases"]
+fn cpp_constructor_style_locals_bind_their_type() {
+    // AC-001/AC-010: `Log` (line 1) and `Other` both define `Start`.
+    let head = "class Log { public: void Start() {} };\nclass Other { public: void Start() {} };\n";
+    let bodies = [
+        // AC-001
+        "void run() {\n  Log sink(Mode::kStrict);\n  sink.Start();\n}\n",
+        // AC-002
+        "void run() {\n  ns::Log sink(ns::Mode::kStrict);\n  sink.Start();\n}\n",
+        // A nested block, a lambda body, a `for` body and a `case` label.
+        "void run() {\n  if (x) {\n    Log sink(Mode::kStrict);\n    sink.Start();\n  }\n}\n",
+        "void run() {\n  auto f = [&] {\n    Log sink(Mode::kStrict);\n    sink.Start();\n  };\n}\n",
+        "void run() {\n  for (;;) {\n    Log sink(Mode::kStrict);\n    sink.Start();\n  }\n}\n",
+        "void run(int k) {\n  switch (k) {\n    case 1:\n      Log sink(Mode::kStrict);\n      sink.Start();\n  }\n}\n",
+    ];
+    for body in bodies {
+        let src = format!("{head}{body}");
+        let (edges, names, bindings) = start_edges("cpp", &src);
+        assert!(
+            bindings.contains(&"sink".to_string()),
+            "{body}: {bindings:?}"
+        );
+        // AC-003: `sink` is no symbol.
+        assert!(!names.contains(&"sink".to_string()), "{body}: {names:?}");
+        assert_eq!(edges.len(), 1, "{body}: {edges:?}");
+        // `Log::Start` only (line 1), called from `run` or its lambda's `run`.
+        assert_eq!((edges[0].0, edges[0].2), (1, 1.0), "{body}: {edges:?}");
+        assert_eq!(edges[0].1, "run", "{body}: {edges:?}");
+    }
+}
+
+#[test]
+#[ignore = "downloads tree-sitter grammars from GitHub releases"]
+fn cpp_local_object_keeps_its_chunk_definition() {
+    let src = "void run() {\n  Log sink(Mode::kStrict);\n}\n";
+    let ast = crate::chunking::core::try_chunk_with_definitions(src, "cpp", 750).unwrap();
+    let defs: Vec<(String, u32)> = ast
+        .definitions
+        .unwrap()
+        .iter()
+        .flatten()
+        .map(|d| (d.name.clone(), d.line))
+        .collect();
+    assert!(defs.contains(&("sink".to_string(), 2)), "{defs:?}");
+}
+
+#[test]
+#[ignore = "downloads tree-sitter grammars from GitHub releases"]
+fn cpp_scope_level_prototypes_stay_symbols_without_bindings() {
+    // AC-004/AC-011. The calls use both names as receivers, so the receiver
+    // filter would keep a binding wrongly made from either prototype.
+    let src = "int helper(Config c);\nnamespace n {\nint other(Config c);\nvoid run() {\n  helper.save();\n  other.save();\n}\n}\n";
+    let (_, names, bindings) = start_edges("cpp", src);
+    assert!(names.contains(&"helper".to_string()), "{names:?}");
+    assert!(names.contains(&"other".to_string()), "{names:?}");
+    assert!(bindings.is_empty(), "{bindings:?}");
+}
+
+#[test]
+#[ignore = "downloads tree-sitter grammars from GitHub releases"]
+fn c_local_prototype_keeps_its_symbol() {
+    let src = "void run(void) {\n  int helper(int c);\n  helper(1);\n}\n";
+    let (_, names, _) = start_edges("c", src);
+    assert!(names.contains(&"helper".to_string()), "{names:?}");
+}
+
 #[test]
 #[ignore = "downloads tree-sitter grammars from GitHub releases"]
 fn cpp_this_calls_in_out_of_line_methods_narrow_to_their_type() {

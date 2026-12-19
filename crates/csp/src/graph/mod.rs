@@ -36,6 +36,11 @@ pub struct FileGraph {
     /// penalties use ([`crate::ranking::penalties::is_test_path`]).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub test: bool,
+    /// The facts come from a C++ parse of a file detected as C (a `.h`
+    /// header holding C++, #297), so a function with a body is a definition.
+    /// Stored only when set.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cpp: bool,
     /// Symbols the file defines, in source order (the definitions #131
     /// extracts, with their full ranges).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -97,6 +102,12 @@ pub struct GraphSymbol {
     /// a C++ out-of-line definition's scope.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner: Option<String>,
+    /// A C++ function or method declared without its body: a prototype or a
+    /// member declaration in a class body. A call links to a same-named
+    /// definition with the same owner over it (#297). Stored as `decl`, only
+    /// when set, so a graph without declarations keeps its bytes.
+    #[serde(rename = "decl", default, skip_serializing_if = "std::ops::Not::not")]
+    pub declaration: bool,
 }
 
 /// A call site: the called name as written, and where it is.

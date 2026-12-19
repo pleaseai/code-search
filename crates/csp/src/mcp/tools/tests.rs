@@ -185,6 +185,7 @@ fn index_with_covered_chunk() -> CspIndex {
         end_line: end,
         parent: None,
         owner: None,
+        declaration: false,
     };
     let chunk = |path: &str, name: &str, start: u32, end: u32, content: &str| Chunk {
         content: content.to_string(),

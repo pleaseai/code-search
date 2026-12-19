@@ -24,7 +24,11 @@
 //! without a known type (an untyped parameter) stops the walk and narrows
 //! nothing. When that type owns no candidate the rules above run on the
 //! qualifier as written.
+//!
+//! Last, [`prefer_definitions`] drops a C++ declaration whose definition, with
+//! the same owner, is also a candidate (#297).
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use super::{FileGraph, SymbolId};
@@ -335,6 +339,46 @@ pub(super) fn narrow(
         })
     };
     (!linked.is_empty()).then_some(linked)
+}
+
+/// `candidates` without each C++ declaration that a function or method
+/// definition among them shares an owner with (#297): a header's
+/// `Name() const;` in `class Flag` yields to `Flag::Name() const { ... }`.
+/// The candidates share their name already; an owner-less declaration yields
+/// to an owner-less definition. Only a definition in a C++ file counts (a `.h`
+/// header counts when its facts come from the C++ pass): C graph facts cannot
+/// tell a prototype from a definition, so a same-named function in a C file
+/// (`.c` or `.h`) or another language never replaces a declaration.
+pub(super) fn prefer_definitions<'c>(
+    candidates: &'c [SymbolId],
+    files: &[String],
+    facts: &[&FileGraph],
+) -> Cow<'c, [SymbolId]> {
+    let symbol = |c: &SymbolId| facts[c.file as usize].symbols.get(c.symbol as usize);
+    let declared = |c: &SymbolId| symbol(c).is_some_and(|s| s.declaration);
+    if !candidates.iter().any(declared) {
+        return Cow::Borrowed(candidates);
+    }
+    let owner = |c: &SymbolId| owner_of(&facts[c.file as usize].symbols, c.symbol);
+    let defined: HashSet<Option<&str>> = candidates
+        .iter()
+        .filter(|c| {
+            symbol(c).is_some_and(|s| !s.declaration && is_function(s))
+                && (facts[c.file as usize].cpp
+                    || files
+                        .get(c.file as usize)
+                        .and_then(|p| detect_language(p))
+                        .is_some_and(|l| l == "cpp"))
+        })
+        .map(owner)
+        .collect();
+    Cow::Owned(
+        candidates
+            .iter()
+            .copied()
+            .filter(|c| !declared(c) || !defined.contains(&owner(c)))
+            .collect(),
+    )
 }
 
 /// The candidates whose file passes `in_file`.

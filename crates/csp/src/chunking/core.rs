@@ -317,6 +317,7 @@ pub(super) fn extract_symbols(
     let mut per_chunk: Vec<Vec<Definition>> = vec![Vec::new(); byte_boundaries.len()];
     let mut spans: Vec<SymbolSpan> = Vec::new();
     let mut seen: HashSet<usize> = HashSet::new();
+    let is_cpp = tree.language().name() == Some("cpp");
     let mut cursor = QueryCursor::new();
     let mut matches = cursor.matches(&tags.query, tree.root_node(), text.as_bytes());
     while let Some(found) = matches.next() {
@@ -345,14 +346,23 @@ pub(super) fn extract_symbols(
         let Ok(name) = node.utf8_text(text.as_bytes()) else {
             continue;
         };
-        let span_node = if matches!(kind, "function" | "method") {
-            c_function_definition(def_node).unwrap_or(def_node)
-        } else {
-            def_node
-        };
-        let mut span = SymbolSpan::new(name.to_string(), kind, node, span_node);
-        span.owner = super::graph::scope_owner(node, def_node, text);
-        spans.push(span);
+        let definition = matches!(kind, "function" | "method")
+            .then(|| c_function_definition(def_node))
+            .flatten();
+        let span_node = definition.unwrap_or(def_node);
+        // A C++ `T x(args);` in a function body parses as a prototype, so it
+        // keeps its chunk `Definition` but is no graph symbol.
+        if !(is_cpp && is_local_object_declaration(def_node)) {
+            let mut span = SymbolSpan::new(name.to_string(), kind, node, span_node);
+            span.owner = super::graph::scope_owner(node, def_node, text);
+            // A C++ declarator with no function body around it is a
+            // prototype or a member declaration.
+            span.declaration = is_cpp
+                && matches!(kind, "function" | "method")
+                && def_node.kind() == "function_declarator"
+                && definition.is_none();
+            spans.push(span);
+        }
         per_chunk[slot].push(Definition {
             name: name.to_string(),
             kind: kind.to_string(),
@@ -363,6 +373,27 @@ pub(super) fn extract_symbols(
         definitions.sort_by(|a, b| a.line.cmp(&b.line).then_with(|| a.name.cmp(&b.name)));
     }
     (per_chunk, spans)
+}
+
+/// Whether the C++ `function_declarator` `def` is a `T x(args);` object
+/// declaration inside a function body, which the grammar reads as a prototype:
+/// its `declaration` sits under a `compound_statement` at any depth.
+pub(super) fn is_local_object_declaration(def: tree_sitter::Node) -> bool {
+    def.kind() == "function_declarator"
+        && def.parent().is_some_and(|p| p.kind() == "declaration")
+        && has_ancestor(def, "compound_statement")
+}
+
+/// Whether some ancestor of `node` has the given kind.
+pub(super) fn has_ancestor(node: tree_sitter::Node, kind: &str) -> bool {
+    let mut cur = node.parent();
+    while let Some(n) = cur {
+        if n.kind() == kind {
+            return true;
+        }
+        cur = n.parent();
+    }
+    false
 }
 
 /// The `function_definition` whose declarator is the C/C++ `function_declarator`
@@ -657,6 +688,9 @@ pub struct AstChunks {
     /// `None` exactly when `definitions` is. [`FileGraph::test`] is left
     /// `false`: only the caller knows the file's path.
     pub graph: Option<FileGraph>,
+    /// The parse tree holds `ERROR` or `MISSING` nodes: the grammar did not
+    /// read the whole text cleanly.
+    pub has_error: bool,
 }
 
 /// [`try_chunk`], also extracting each chunk's definitions from the same parse
@@ -670,6 +704,18 @@ pub fn try_chunk_with_definitions(
     chunk_tree(text, language, desired_length, true)
 }
 
+/// Only the call-graph facts of `text` read with `language`'s grammar, from
+/// the same chunk boundaries [`try_chunk_with_definitions`] would use; its
+/// chunks and definitions are discarded. `Ok(None)` when the grammar has no
+/// usable tags query or the text is blank.
+pub fn try_graph(
+    text: &str,
+    language: &str,
+    desired_length: usize,
+) -> Result<Option<FileGraph>, AstFailure> {
+    chunk_tree(text, language, desired_length, true).map(|ast| ast.graph)
+}
+
 fn chunk_tree(
     text: &str,
     language: &str,
@@ -681,34 +727,21 @@ fn chunk_tree(
             boundaries: Vec::new(),
             definitions: None,
             graph: None,
+            has_error: false,
         });
     }
     let grammar = grammar_for(language).ok_or(AstFailure::NoGrammar)?;
-    let tree = {
-        // The scanner is created in `set_language`, used by `parse`, and
-        // destroyed when the parser drops, so all three stay under the lock.
-        let _guard = lock(&grammar.parse_lock);
-        let mut parser = Parser::new();
-        if parser.set_language(&grammar.language).is_err() {
-            return Err(AstFailure::Parse);
-        }
-        parser
-            .parse(text.as_bytes(), None)
-            .ok_or(AstFailure::Parse)?
-    };
+    let tree = parse(&grammar, text)?;
     let byte_boundaries = merge_node(&TsNode(tree.root_node()), desired_length);
     let (definitions, graph) = match (&grammar.tags, extract) {
         (Some(tags), true) => {
-            let (definitions, spans) = extract_symbols(tags, &tree, text, &byte_boundaries);
-            let facts = extract_graph(grammar.graph.as_deref(), &tree, text, spans);
-            let graph = FileGraph {
-                test: false,
-                symbols: facts.symbols,
-                calls: facts.calls,
-                imports: facts.imports,
-                aliases: facts.aliases,
-                bindings: facts.bindings,
-            };
+            let (definitions, graph) = file_graph(
+                tags,
+                grammar.graph.as_deref(),
+                &tree,
+                text,
+                &byte_boundaries,
+            );
             (Some(definitions), Some(graph))
         }
         _ => (None, None),
@@ -724,7 +757,43 @@ fn chunk_tree(
         boundaries,
         definitions,
         graph,
+        has_error: tree.root_node().has_error(),
     })
+}
+
+/// Parse `text` with `grammar`, holding its parse lock.
+fn parse(grammar: &Grammar, text: &str) -> Result<Tree, AstFailure> {
+    // The scanner is created in `set_language`, used by `parse`, and
+    // destroyed when the parser drops, so all three stay under the lock.
+    let _guard = lock(&grammar.parse_lock);
+    let mut parser = Parser::new();
+    if parser.set_language(&grammar.language).is_err() {
+        return Err(AstFailure::Parse);
+    }
+    parser.parse(text.as_bytes(), None).ok_or(AstFailure::Parse)
+}
+
+/// Each byte boundary's definitions and the file's call-graph facts, read from
+/// `tree` with the grammar's tags and graph queries.
+fn file_graph(
+    tags: &TagsQuery,
+    graph: Option<&GraphQuery>,
+    tree: &Tree,
+    text: &str,
+    byte_boundaries: &[ChunkBoundary],
+) -> (Vec<Vec<Definition>>, FileGraph) {
+    let (definitions, spans) = extract_symbols(tags, tree, text, byte_boundaries);
+    let facts = extract_graph(graph, tree, text, spans);
+    let graph = FileGraph {
+        cpp: false,
+        test: false,
+        symbols: facts.symbols,
+        calls: facts.calls,
+        imports: facts.imports,
+        aliases: facts.aliases,
+        bindings: facts.bindings,
+    };
+    (definitions, graph)
 }
 
 #[cfg(test)]
