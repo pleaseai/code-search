@@ -18,8 +18,8 @@ that leak exposed two older C++ gaps, which now show up as lost narrowing (#297)
   semble. A C++ class declared in a header therefore yields no methods owned by that class, so a
   receiver of that type (such as `CommandLineFlag`) owns no candidate and narrowing falls back.
 
-On the benchmark corpus, 134 C++ calls went from sure to ambiguous between the base (26d2334) and
-#294's head. Each was sure at the base only through a binding borrowed from another function. The
+On the benchmark corpus, 134 C++ calls went from sure to ambiguous between the base (26d2334) and the
+head of #294. Each was sure at the base only through a binding borrowed from another function. The
 per-call C++ ambiguous share moved from 67.1% to 67.3%.
 
 This track closes both gaps for the call graph only. What search reads stays the same: `.h` files
