@@ -26,7 +26,9 @@
 //! qualifier as written.
 //!
 //! Last, [`prefer_definitions`] drops a C++ declaration whose definition, with
-//! the same owner, is also a candidate (#297).
+//! the same owner and the same parameter signature, is also a candidate (#297,
+//! #301). A class member with one declaration and one out-of-line definition
+//! pairs even when the parameter spelling differs.
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -342,13 +344,27 @@ pub(super) fn narrow(
 }
 
 /// `candidates` without each C++ declaration that a function or method
-/// definition among them shares an owner with (#297): a header's
-/// `Name() const;` in `class Flag` yields to `Flag::Name() const { ... }`.
-/// The candidates share their name already; an owner-less declaration yields
-/// to an owner-less definition. Only a definition in a C++ file counts (a `.h`
-/// header counts when its facts come from the C++ pass): C graph facts cannot
-/// tell a prototype from a definition, so a same-named function in a C file
-/// (`.c` or `.h`) or another language never replaces a declaration.
+/// definition among them replaces (#297, #301). A header's `Name() const;` in
+/// `class Flag` yields to `Flag::Name() const { ... }`. The candidates share
+/// their name already. A definition replaces a declaration when:
+/// - they have the same owner (an owner-less declaration pairs with an
+///   owner-less definition), and
+/// - their parameter signatures are equal, or either has none (a list the
+///   grammar could not read): `helper(int)` stays a target when only
+///   `helper(const char*)` is defined.
+///
+/// A class member also yields to its definition when the spelling differs
+/// (`k(size_t)` vs `B::k(std::size_t)`), but only when the declaration sits in
+/// a `class`, `struct` or `union`, the candidates hold exactly one declaration
+/// and one definition of that owner, and that definition was written out of
+/// line (it records an `owner`) inside the class's namespaces, an outer part
+/// of them, or none (a file-scope `ns::A::f`).
+/// Nothing else says which declaration it defines.
+///
+/// Only a definition in a C++ file counts (a `.h` header counts when its facts
+/// come from the C++ pass): C graph facts cannot tell a prototype from a
+/// definition, so a same-named function in a C file (`.c` or `.h`) or another
+/// language never replaces a declaration.
 pub(super) fn prefer_definitions<'c>(
     candidates: &'c [SymbolId],
     files: &[String],
@@ -360,7 +376,8 @@ pub(super) fn prefer_definitions<'c>(
         return Cow::Borrowed(candidates);
     }
     let owner = |c: &SymbolId| owner_of(&facts[c.file as usize].symbols, c.symbol);
-    let defined: HashSet<Option<&str>> = candidates
+    let signature = |c: &SymbolId| symbol(c).and_then(|s| s.signature.as_deref());
+    let definitions: Vec<&SymbolId> = candidates
         .iter()
         .filter(|c| {
             symbol(c).is_some_and(|s| !s.declaration && is_function(s))
@@ -370,13 +387,67 @@ pub(super) fn prefer_definitions<'c>(
                         .and_then(|p| detect_language(p))
                         .is_some_and(|l| l == "cpp"))
         })
-        .map(owner)
         .collect();
+    // The namespace path around a symbol, outermost first, starting at
+    // `start` (a symbol's parent): `namespace a::b { }` and
+    // `namespace a { namespace b { } }` both give `["a", "b"]`, and so does
+    // `namespace a :: b { }`, whose name keeps the source spacing.
+    let scopes = |file: u32, start: Option<u32>| -> Vec<&str> {
+        let symbols = &facts[file as usize].symbols;
+        let mut names: Vec<&str> =
+            std::iter::successors(start, |&p| symbols.get(p as usize).and_then(|s| s.parent))
+                .filter_map(|p| symbols.get(p as usize).map(|s| s.name.as_str()))
+                .collect();
+        names.reverse();
+        names
+            .iter()
+            .flat_map(|n| n.split("::").map(str::trim))
+            .collect()
+    };
+    // A class member whose class has one declaration and one out-of-line
+    // definition of the name: the definition is that declaration's. The owner
+    // is a bare class name, so the definition must also sit in the class's
+    // namespaces or an outer part of them: `namespace ns2 { void A::f() }`
+    // never claims `ns1::A::f`, while a file-scope `void ns1::A::f()` or one
+    // after `using namespace ns1;` (no namespace block around it) still does.
+    let member_fallback = |c: &SymbolId| {
+        let Some(class) = symbol(c)
+            .and_then(|s| s.parent)
+            .and_then(|p| facts[c.file as usize].symbols.get(p as usize))
+            .filter(|p| matches!(p.kind.as_str(), "class" | "struct" | "union"))
+        else {
+            return false;
+        };
+        let mut owned = definitions.iter().filter(|d| owner(d) == owner(c));
+        let one_definition = match (owned.next(), owned.next()) {
+            (Some(d), None) => symbol(d).is_some_and(|s| {
+                s.owner.is_some()
+                    && scopes(c.file, class.parent).starts_with(&scopes(d.file, s.parent))
+            }),
+            _ => false,
+        };
+        signature(c).is_some()
+            && one_definition
+            && candidates
+                .iter()
+                .filter(|x| declared(x) && owner(x) == owner(c))
+                .count()
+                == 1
+    };
+    let replaced = |c: &SymbolId| {
+        definitions.iter().any(|d| {
+            owner(d) == owner(c)
+                && match (signature(c), signature(d)) {
+                    (Some(a), Some(b)) => a == b,
+                    _ => true,
+                }
+        }) || member_fallback(c)
+    };
     Cow::Owned(
         candidates
             .iter()
             .copied()
-            .filter(|c| !declared(c) || !defined.contains(&owner(c)))
+            .filter(|c| !declared(c) || !replaced(c))
             .collect(),
     )
 }

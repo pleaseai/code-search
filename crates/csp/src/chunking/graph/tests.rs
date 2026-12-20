@@ -47,6 +47,7 @@ fn symbol(name: &str, kind: &str, lines: (u32, u32, u32), parent: Option<u32>) -
         parent,
         owner: None,
         declaration: false,
+        signature: None,
     }
 }
 
@@ -276,6 +277,7 @@ fn graph_supplements_compile_and_capture_calls_and_imports() {
 }
 
 mod headers;
+mod overloads;
 mod qualifiers;
 mod receivers;
 

@@ -62,6 +62,29 @@ fn a_schema_3_cache_is_rebuilt() {
     assert_eq!(rebuilt["chunkerFingerprint"], chunker_fingerprint());
 }
 
+/// A cache one schema behind the current one (v11 before #301 added C++
+/// parameter signatures) is rebuilt, not reused with the new facts missing.
+#[test]
+fn a_cache_one_schema_behind_is_rebuilt() {
+    let home = tempdir().unwrap();
+    let (src, cache_dir) = build_valid_cache(home.path());
+    let manifest_path = cache_dir.join("manifest.json");
+    let mut manifest = read_json(&manifest_path);
+    manifest["schemaVersion"] = serde_json::json!(INDEX_SCHEMA_VERSION - 1);
+    write_json(&manifest_path, &manifest);
+    assert!(incremental_seed(&cache_dir).is_none());
+
+    let opts = LoadOrBuildOptions {
+        base_dir: Some(home.path().join(".csp")),
+        ..Default::default()
+    };
+    load_or_build_index(&src.path().to_string_lossy(), &opts).unwrap();
+    assert_eq!(
+        read_json(&manifest_path)["schemaVersion"],
+        INDEX_SCHEMA_VERSION
+    );
+}
+
 /// An unchanged tree is still rebuilt when a file it line-chunked for a
 /// missing grammar can now be AST-chunked.
 #[test]

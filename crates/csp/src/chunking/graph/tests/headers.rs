@@ -37,6 +37,32 @@ fn callees(graph: &CallGraph, name: &str) -> Vec<(u32, Option<String>, f64)> {
 
 #[test]
 #[ignore = "downloads tree-sitter grammars from GitHub releases"]
+fn cpp_function_symbols_carry_a_signature_for_declarations_and_definitions() {
+    // #301: a prototype and an out-of-line definition both get a signature,
+    // and the two spellings of one overload agree.
+    let src = "class A {\n public:\n  void f(int n) const;\n};\nvoid g(int);\n\
+               void A::f(int) const {}\nvoid g(int x) {}\nint plain;\n";
+    let graph = chunk_source_detailed(src, "a.cc", Some("cpp"))
+        .graph
+        .expect("cpp graph");
+    let sig = |name: &str, declaration: bool| {
+        let found: Vec<_> = graph
+            .symbols
+            .iter()
+            .filter(|s| s.name == name && s.declaration == declaration)
+            .collect();
+        assert_eq!(found.len(), 1, "{name} declaration={declaration}");
+        found[0].signature.clone()
+    };
+    assert!(sig("f", true).is_some());
+    assert_eq!(sig("f", true), sig("f", false));
+    assert!(sig("g", true).is_some());
+    assert_eq!(sig("g", true), sig("g", false));
+    assert_ne!(sig("f", true), sig("g", true));
+}
+
+#[test]
+#[ignore = "downloads tree-sitter grammars from GitHub releases"]
 fn header_method_called_on_a_typed_parameter_links_to_its_class() {
     // AC-005: `Flag` and `Other` both declare `Name`; the `.cc` caller calls
     // it on a `const Flag&` parameter.
