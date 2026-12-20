@@ -65,7 +65,7 @@ Rejected alternatives:
   Validation: resolver tests built from hand-made facts pass for AC-001 through AC-008, AC-010 and AC-011. With a `None` signature on either side, the #297 owner-only result is unchanged. The fallback stays off when the class has two declarations of the name, or when the parent is a namespace. A nested `ns::A::f` owner resolves without panicking.
   Method: `cargo test -p code-search-please --lib declaration_tests`
 - [x] T004 Prove the fix end to end on parsed C++, including a friend declaration (file: crates/csp/src/chunking/graph/tests/headers.rs) (depends on T003) [AC-001, AC-002, AC-003]
-  Validation: an `#[ignore]` grammar test indexes the investigation's fixtures and checks three callees. `run` reaches the util.hpp `helper(int)` declaration, `go` keeps a.h line 3, and `keep` links only to s.cc line 1 at confidence 1.0. A `friend void g(int);` with a matching free `g(int)` definition is a declaration with a signature, and the call keeps today's target.
+  Validation: an `#[ignore]` grammar test indexes the investigation's fixtures and checks three callees. `run` reaches the util.hpp `helper(int)` declaration, `go` keeps a.hpp line 3, and `keep` links only to s.cc line 1 at confidence 1.0. A `friend void g(int);` with a matching free `g(int)` definition is a declaration with a signature, and the call keeps today's target.
   Method: `cargo test -p code-search-please --lib chunking -- --ignored` plus `/tmp/loop-301/run.sh target/rust-1.94.1/debug/csp` exits 0
 
 ## Key Files

@@ -8,7 +8,7 @@ Hello. We have received your report. Here is how we understand it.
 
 **Impact and severity**: Moderate. Call graph answers (`neighbors`, `impact`) for C++ projects can send you to the wrong overload when only some overloads are defined, and they give no sign that the link is uncertain. Search results and other languages are not affected. This started with the recent change that prefers definitions over declarations.
 
-**Next steps**: We will tell overloads apart by their parameter types, so a declaration is only replaced by a definition with matching parameters. Indexes built before the fix will be rebuilt automatically the next time they are loaded. We will report back when the fix is ready for review.
+**Next steps**: We will tell overloads apart by their parameter types, so a declaration is only replaced by a definition with matching parameters. Cached indexes built before the fix are rebuilt automatically the next time they are loaded; an index saved with `csp index -o` must be rebuilt with `csp index`. We will report back when the fix is ready for review.
 
 If anything above does not match what you saw, please let us know. Thank you.
 

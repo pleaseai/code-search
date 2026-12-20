@@ -77,6 +77,11 @@ fn a_call_keeps_the_declaration_of_an_overload_that_has_no_definition() {
     // AC-002: `f(int)` (a.hpp line 3) stays a target.
     let go = callees(&graph, "go");
     assert!(go.iter().any(|(f, l, _)| f == "a.hpp" && *l == 3), "{go:?}");
+    // `f(const char*)` (a.hpp line 4) yields to its matching definition in a.cc.
+    assert!(
+        !go.iter().any(|(f, l, _)| f == "a.hpp" && *l == 4),
+        "{go:?}"
+    );
     // AC-003: an equal signature still links only to the definition.
     assert_eq!(callees(&graph, "keep"), vec![("s.cc".to_string(), 1, 1.0)]);
 }

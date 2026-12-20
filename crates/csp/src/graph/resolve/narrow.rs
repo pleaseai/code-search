@@ -357,8 +357,9 @@ pub(super) fn narrow(
 /// (`k(size_t)` vs `B::k(std::size_t)`), but only when the declaration sits in
 /// a `class`, `struct` or `union`, the candidates hold exactly one declaration
 /// and one definition of that owner, and that definition was written out of
-/// line (it records an `owner`). Nothing else says which declaration it
-/// defines.
+/// line (it records an `owner`) inside the class's namespaces, an outer part
+/// of them, or none (a file-scope `ns::A::f`).
+/// Nothing else says which declaration it defines.
 ///
 /// Only a definition in a C++ file counts (a `.h` header counts when its facts
 /// come from the C++ pass): C graph facts cannot tell a prototype from a
@@ -387,20 +388,41 @@ pub(super) fn prefer_definitions<'c>(
                         .is_some_and(|l| l == "cpp"))
         })
         .collect();
+    // The namespace path around a symbol, outermost first, starting at
+    // `start` (a symbol's parent): `namespace a::b { }` and
+    // `namespace a { namespace b { } }` both give `["a", "b"]`.
+    let scopes = |file: u32, start: Option<u32>| -> Vec<&str> {
+        let symbols = &facts[file as usize].symbols;
+        let mut names: Vec<&str> =
+            std::iter::successors(start, |&p| symbols.get(p as usize).and_then(|s| s.parent))
+                .filter_map(|p| symbols.get(p as usize).map(|s| s.name.as_str()))
+                .collect();
+        names.reverse();
+        names.iter().flat_map(|n| n.split("::")).collect()
+    };
     // A class member whose class has one declaration and one out-of-line
-    // definition of the name: the definition is that declaration's.
+    // definition of the name: the definition is that declaration's. The owner
+    // is a bare class name, so the definition must also sit in the class's
+    // namespaces or an outer part of them: `namespace ns2 { void A::f() }`
+    // never claims `ns1::A::f`, while a file-scope `void ns1::A::f()` or one
+    // after `using namespace ns1;` (no namespace block around it) still does.
     let member_fallback = |c: &SymbolId| {
-        let in_class = symbol(c)
+        let Some(class) = symbol(c)
             .and_then(|s| s.parent)
             .and_then(|p| facts[c.file as usize].symbols.get(p as usize))
-            .is_some_and(|p| matches!(p.kind.as_str(), "class" | "struct" | "union"));
+            .filter(|p| matches!(p.kind.as_str(), "class" | "struct" | "union"))
+        else {
+            return false;
+        };
         let mut owned = definitions.iter().filter(|d| owner(d) == owner(c));
         let one_definition = match (owned.next(), owned.next()) {
-            (Some(d), None) => symbol(d).is_some_and(|s| s.owner.is_some()),
+            (Some(d), None) => symbol(d).is_some_and(|s| {
+                s.owner.is_some()
+                    && scopes(c.file, class.parent).starts_with(&scopes(d.file, s.parent))
+            }),
             _ => false,
         };
-        in_class
-            && signature(c).is_some()
+        signature(c).is_some()
             && one_definition
             && candidates
                 .iter()

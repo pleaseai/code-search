@@ -290,5 +290,101 @@ fn a_nested_owner_resolves_without_panicking() {
         ("use.cc", caller_file(vec![call("f", 5, Some(0))])),
     ]);
     let graph = resolve(&graphs, &chunks, false);
-    assert!(!hits(&graph).is_empty());
+    assert!(hits(&graph).contains(&at("a.h", 3)), "{:?}", hits(&graph));
+}
+
+/// `class A` declaring `f(size_t)` inside the nested `namespaces` blocks
+/// (outermost first; one entry may be `a::b`).
+fn namespaced_header(namespaces: &[&str]) -> FileGraph {
+    let mut symbols: Vec<GraphSymbol> = namespaces
+        .iter()
+        .enumerate()
+        .map(|(i, n)| {
+            member(
+                n,
+                "namespace",
+                (1, 20),
+                i.checked_sub(1).map(|p| p as u32),
+                None,
+            )
+        })
+        .collect();
+    let depth = symbols.len() as u32;
+    symbols.push(member("A", "class", (2, 10), depth.checked_sub(1), None));
+    symbols.push(GraphSymbol {
+        declaration: true,
+        signature: Some("(size_t)".into()),
+        ..member("f", "function", (3, 3), Some(depth), None)
+    });
+    FileGraph {
+        symbols,
+        ..FileGraph::default()
+    }
+}
+
+/// An out-of-line `A::f(std::size_t)` inside the nested `namespaces` blocks.
+fn namespaced_definition(namespaces: &[&str]) -> FileGraph {
+    let mut symbols: Vec<GraphSymbol> = namespaces
+        .iter()
+        .enumerate()
+        .map(|(i, n)| {
+            member(
+                n,
+                "namespace",
+                (1, 20),
+                i.checked_sub(1).map(|p| p as u32),
+                None,
+            )
+        })
+        .collect();
+    let depth = symbols.len() as u32;
+    symbols.push(GraphSymbol {
+        signature: Some("(std::size_t)".into()),
+        ..member("f", "function", (2, 4), depth.checked_sub(1), Some("A"))
+    });
+    FileGraph {
+        symbols,
+        ..FileGraph::default()
+    }
+}
+
+fn fallback_hits(header: &[&str], definition: &[&str]) -> Vec<(String, u32)> {
+    let (graphs, chunks) = graph_of(vec![
+        ("a.h", namespaced_header(header)),
+        ("b.cc", namespaced_definition(definition)),
+        ("use.cc", member_call("A", "f")),
+    ]);
+    hits(&resolve(&graphs, &chunks, false))
+}
+
+#[test]
+fn the_fallback_is_off_for_a_same_named_class_in_another_namespace() {
+    // `ns1::A::f(size_t)` is declared; only `ns2::A::f(std::size_t)` is
+    // defined, inside `namespace ns2 { }`. Both owners read `A`, so the
+    // namespaces decide: the declaration stays a target.
+    let hits = fallback_hits(&["ns1"], &["ns2"]);
+    assert!(hits.contains(&at("a.h", 3)), "{hits:?}");
+}
+
+#[test]
+fn the_fallback_pairs_inside_the_same_namespace() {
+    assert_eq!(fallback_hits(&["ns1"], &["ns1"]), vec![at("b.cc", 2)]);
+}
+
+#[test]
+fn the_fallback_pairs_a_file_scope_definition() {
+    // `void ns1::A::f(std::size_t) {}`, or `A::f` after `using namespace ns1;`:
+    // no namespace block around the definition.
+    assert_eq!(fallback_hits(&["ns1"], &[]), vec![at("b.cc", 2)]);
+}
+
+#[test]
+fn the_fallback_pairs_across_nested_namespace_spellings() {
+    // `namespace a::b { }` in the header, `namespace a { namespace b { } }`
+    // around the definition, and the other way round.
+    assert_eq!(fallback_hits(&["a::b"], &["a", "b"]), vec![at("b.cc", 2)]);
+    assert_eq!(fallback_hits(&["a", "b"], &["a::b"]), vec![at("b.cc", 2)]);
+    // An outer part of the class's namespaces still pairs: `namespace a {
+    // void b::A::f() }`.
+    assert_eq!(fallback_hits(&["a", "b"], &["a"]), vec![at("b.cc", 2)]);
 }

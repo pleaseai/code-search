@@ -104,8 +104,12 @@ pub struct GraphSymbol {
     pub owner: Option<String>,
     /// A C++ function or method declared without its body: a prototype or a
     /// member declaration in a class body. A call links to a same-named
-    /// definition with the same owner over it (#297). Stored as `decl`, only
-    /// when set, so a graph without declarations keeps its bytes.
+    /// definition with the same owner and an equal `signature` over it (#297,
+    /// #301), or with the same owner when either signature is unknown. A class
+    /// member declared once also links to its class's only out-of-line
+    /// definition whatever the spelling (see `prefer_definitions`). Stored
+    /// as `decl`, only when set, so a graph without declarations keeps its
+    /// bytes.
     #[serde(rename = "decl", default, skip_serializing_if = "std::ops::Not::not")]
     pub declaration: bool,
     /// The normalized parameter types and trailing qualifiers of a C++
