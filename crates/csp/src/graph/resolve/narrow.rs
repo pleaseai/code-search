@@ -390,7 +390,8 @@ pub(super) fn prefer_definitions<'c>(
         .collect();
     // The namespace path around a symbol, outermost first, starting at
     // `start` (a symbol's parent): `namespace a::b { }` and
-    // `namespace a { namespace b { } }` both give `["a", "b"]`.
+    // `namespace a { namespace b { } }` both give `["a", "b"]`, and so does
+    // `namespace a :: b { }`, whose name keeps the source spacing.
     let scopes = |file: u32, start: Option<u32>| -> Vec<&str> {
         let symbols = &facts[file as usize].symbols;
         let mut names: Vec<&str> =
@@ -398,7 +399,10 @@ pub(super) fn prefer_definitions<'c>(
                 .filter_map(|p| symbols.get(p as usize).map(|s| s.name.as_str()))
                 .collect();
         names.reverse();
-        names.iter().flat_map(|n| n.split("::")).collect()
+        names
+            .iter()
+            .flat_map(|n| n.split("::").map(str::trim))
+            .collect()
     };
     // A class member whose class has one declaration and one out-of-line
     // definition of the name: the definition is that declaration's. The owner

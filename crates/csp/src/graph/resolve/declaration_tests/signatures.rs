@@ -283,10 +283,12 @@ fn a_namespace_parent_never_takes_the_fallback() {
 }
 
 #[test]
-fn a_nested_owner_resolves_without_panicking() {
+fn a_definition_of_another_class_keeps_the_declaration() {
+    // `A::f(int)` declared, only `B::f(char)` defined: the owners differ, so
+    // the fallback never pairs them and the declaration keeps its link.
     let (graphs, chunks) = graph_of(vec![
         ("a.h", class_with("A", &[("f", 3, Some("(int)"))])),
-        ("a.cc", defined("ns::A", "f", Some("(char)"))),
+        ("a.cc", defined("B", "f", Some("(char)"))),
         ("use.cc", caller_file(vec![call("f", 5, Some(0))])),
     ]);
     let graph = resolve(&graphs, &chunks, false);
@@ -384,6 +386,8 @@ fn the_fallback_pairs_across_nested_namespace_spellings() {
     // around the definition, and the other way round.
     assert_eq!(fallback_hits(&["a::b"], &["a", "b"]), vec![at("b.cc", 2)]);
     assert_eq!(fallback_hits(&["a", "b"], &["a::b"]), vec![at("b.cc", 2)]);
+    // Spacing around `::` in the namespace name does not matter.
+    assert_eq!(fallback_hits(&["a :: b"], &["a", "b"]), vec![at("b.cc", 2)]);
     // An outer part of the class's namespaces still pairs: `namespace a {
     // void b::A::f() }`.
     assert_eq!(fallback_hits(&["a", "b"], &["a"]), vec![at("b.cc", 2)]);
