@@ -105,6 +105,7 @@ Also add `signature: None` to the `GraphSymbol` literals in `chunking/graph/test
   Evidence: `cargo test -p code-search-please --lib chunking -- --ignored` → all passed (incl. 2 new overloads tests); `/tmp/loop-301/run.sh target/rust-1.94.1/debug/csp` → PASS, exit 0 (fixture header is a.hpp)
 - [x] (2026-12-19 13:00 KST) T002 Bump the index schema to 12 so pre-change indexes are rebuilt
   Evidence: `cargo test -p code-search-please --lib indexing` → 298 passed; new `a_cache_one_schema_behind_is_rebuilt` covers INDEX_SCHEMA_VERSION - 1
+- [x] (2026-12-20 18:55 KST) Review-stage commits (SHA: `d58f773`, `fd2fec1`, `8b59389`)
 
 ## Decision Log
 
@@ -119,3 +120,29 @@ Also add `signature: None` to the `GraphSymbol` literals in `chunking/graph/test
 
 - Observation: the investigation's `go` repro used `a.h`, so its failure came from the header heuristic (`wants_cpp_graph` needs a C parse error), not from `prefer_definitions`. The `helper` and `same` repros were real overload bugs.
   Evidence: the C grammar parses `class A { public: void f(int); };` with `has_error` false; `run.sh` with `a.hpp` prints PASS.
+
+## Outcomes & Retrospective
+
+### What Was Shipped
+
+- C++ function symbols carry a normalized parameter signature (`sig` in `graph.json`). Names, defaults, comments, spacing, top-level cv on a by-value parameter, array/function adjustment next to the name and `(void)` are ignored.
+- `prefer_definitions` drops a declaration only for a same-owner definition with an equal signature, or when either signature is unknown. A class member with exactly one declaration and one out-of-line definition still pairs.
+- `INDEX_SCHEMA_VERSION` 11 → 12. Cached indexes rebuild. A saved `--index` directory fails with `Index schema version mismatch: expected 12, got 11` until it is rebuilt (proven with the real binary).
+- The docs page states which spellings still differ.
+
+### What Went Well
+
+- Writing the 13 resolver tests first caught 8 failures before the change, and the end-to-end repro (`/tmp/loop-301/run.sh`) stayed the acceptance check throughout.
+- The review loop found two real normalization gaps (top-level cv, pointer cv and array/function adjustment) and one false docs claim, all fixed before the PR left draft.
+
+### What Could Improve
+
+- Each review round found more equivalent spellings. Normalizing one spelling at a time never converges. The follow-up (#303) should choose between a canonical type printer and accepting co-targets, not add more special cases.
+- The spec's reproduction step 3 used `a.h`. That case hits the `.h` header heuristic, not this bug. Checking a repro against the header rule before writing the spec would have kept the C-pass case out of scope from the start.
+
+### Tech Debt Created
+
+- Remaining equivalent spellings (`char const*` vs `const char*`, renamed template parameters, `unsigned` vs `unsigned int`, decay under a pointer, cv on a function-pointer parameter, pointer-to-member names, `(void)` in callback types), GNU `__attribute__` on a parameter, multi-dimension arrays: #303.
+- `prefer_definitions` is quadratic in the number of same-name symbols: #303.
+- A `.h` header whose class has only declarations stays on the C pass, so it has no owner, declaration mark or signature: #303.
+
