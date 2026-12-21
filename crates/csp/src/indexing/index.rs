@@ -42,8 +42,10 @@ use crate::types::{Chunk, ContentType, IndexStats};
 /// and is no function symbol, and a `.h` file holding C++ takes its graph facts
 /// from a C++ parse (#297). v12: a C++ function symbol's normalized parameter
 /// signature (`sig` in `graph.json`), so a declaration pairs with the
-/// definition of its own overload (#301).
-pub const INDEX_SCHEMA_VERSION: u32 = 12;
+/// definition of its own overload (#301). v13: a Swift method, initializer,
+/// deinitializer or subscript spans its own declaration rather than its whole
+/// type, so a body call names its member as the caller (#293).
+pub const INDEX_SCHEMA_VERSION: u32 = 13;
 
 /// Default content selection (code-only).
 pub const DEFAULT_CONTENT: &[ContentType] = &[ContentType::Code];
