@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.1.18](https://github.com/pleaseai/code-search/compare/v0.1.17...v0.1.18) (2026-12-21)
+
+
+### Features
+
+* **graph:** attribute C/C++ calls to their function and narrow Kotlin receivers ([#298](https://github.com/pleaseai/code-search/issues/298)) ([9c12fa7](https://github.com/pleaseai/code-search/commit/9c12fa78af9a0c8b6d33024d001b2231fe7e25b1)), closes [#294](https://github.com/pleaseai/code-search/issues/294)
+* **graph:** bind C++ T x(args) locals, read C++ in .h headers, prefer definitions ([#300](https://github.com/pleaseai/code-search/issues/300)) ([b174530](https://github.com/pleaseai/code-search/commit/b174530ea8b87bb30537ad62112316a44cbba7fb)), closes [#297](https://github.com/pleaseai/code-search/issues/297)
+* **graph:** narrow calls by qualifier before the bare name ([#291](https://github.com/pleaseai/code-search/issues/291)) ([a3d8646](https://github.com/pleaseai/code-search/commit/a3d86467baf89d070074859dcd1f671888cb605a)), closes [#275](https://github.com/pleaseai/code-search/issues/275)
+* **graph:** narrow method calls by receiver type ([#292](https://github.com/pleaseai/code-search/issues/292)) ([308dffb](https://github.com/pleaseai/code-search/commit/308dffb4cd07820134045e6736853f952306ea3e)), closes [#275](https://github.com/pleaseai/code-search/issues/275)
+* **graph:** show every call line in neighbors and impact ([#289](https://github.com/pleaseai/code-search/issues/289)) ([465f436](https://github.com/pleaseai/code-search/commit/465f4369217be0d60072cc8f3bab3846e141f41f)), closes [#275](https://github.com/pleaseai/code-search/issues/275)
+
+
+### Bug Fixes
+
+* **graph:** credit each Swift call to the member whose body holds it ([#304](https://github.com/pleaseai/code-search/issues/304)) ([48495df](https://github.com/pleaseai/code-search/commit/48495dfdbcc613cb32bdd6360ac5d1d0b4735d79)), closes [#293](https://github.com/pleaseai/code-search/issues/293)
+* **graph:** link C++ calls to the overload with matching parameters ([#302](https://github.com/pleaseai/code-search/issues/302)) ([658ad33](https://github.com/pleaseai/code-search/commit/658ad335540700dadf73ce0ded7788e57652ef1d)), closes [#301](https://github.com/pleaseai/code-search/issues/301)
+
+
+### Documentation
+
+* **tracks:** mark call-resolution-20261217 completed ([#296](https://github.com/pleaseai/code-search/issues/296)) ([26d2334](https://github.com/pleaseai/code-search/commit/26d2334f09b270a335f5684c16838b521de2d23d))
+
 ## [0.1.17](https://github.com/pleaseai/code-search/compare/v0.1.16...v0.1.17) (2026-12-17)
 
 
