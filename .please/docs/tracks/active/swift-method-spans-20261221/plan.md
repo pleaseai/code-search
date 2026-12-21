@@ -32,13 +32,13 @@ Rejected: a csp-owned Swift tags file (it forks the upstream query, and a supple
 
 ## Tasks
 
-- [ ] T001 Credit each Swift call to the member whose body holds it (file: crates/csp/src/chunking/core.rs)
+- [ ] T001 Credit each Swift call to the member whose body holds it (file: crates/csp/src/chunking/core.rs) [FR-1, FR-2, FR-3, AC-001, AC-002, AC-003, AC-004, AC-005, AC-006, AC-007, AC-010, AC-011]
   Validation: on real Swift grammar fixtures, each call's caller is the enclosing member for a class method calling `self.b()`, a struct sibling call (edge kept, not dropped as recursion), `init`/`deinit`/`subscript` bodies, an extension with two methods, a nested type's method and an enum method calling a sibling. A call in a class's computed property names the class. A call in an extension's computed property or a top-level computed variable has no caller. A protocol requirement spans only its own declaration. Swift chunk `Definition`s are unchanged, and the `[DEBUG-7c3e]` probe is gone (`grep -rF '[DEBUG-7c3e]' crates` finds nothing).
   Method: `cargo test -p code-search-please --lib -- --ignored swift` (toolchain 1.94.1), then the full gate: `cargo fmt --all --check && cargo clippy --all-targets --all-features -- -D warnings && cargo test --workspace`
-- [ ] T002 Rebuild indexes that hold the old Swift spans (file: crates/csp/src/indexing/index.rs)
+- [ ] T002 Rebuild indexes that hold the old Swift spans (file: crates/csp/src/indexing/index.rs) [FR-4, AC-008]
   Validation: `INDEX_SCHEMA_VERSION` is 13, with a v13 line in its doc comment naming #293, and an index saved at v12 loads as stale and is rebuilt.
   Method: the existing schema-version load tests in `cargo test --workspace`
-- [ ] T003 Prove the fix on the bench corpus (file: benchmarks/src/run.rs) (depends on T001)
+- [ ] T003 Prove the fix on the bench corpus (file: benchmarks/src/run.rs) (depends on T001) [AC-009, AC-012]
   Validation: run `csp-bench run --per-query` on 658ad33 and on the head, back to back. The four #293 calls (Alamofire `Request.swift:622`, SnapKit `ConstraintMaker.swift:201`, Vapor `RoutesBuilder+WebSocket.swift:14` and `Service.swift:68`) get their enclosing member, type or no caller, per FR-2 and FR-3. Swift unresolved calls are no higher than on 658ad33. The per-query file is byte-identical (no graph signal reaches ranking, ADR-0010). The numbers are recorded in this plan's Progress.
   Method: `csp-bench run --per-query` plus `csp-bench compare --fail-on-regression`, with a scratch per-call caller dump for the four calls that is reverted before commit
   STOP: Swift unresolved calls rise, or any other language's edge or unresolved counts move.
