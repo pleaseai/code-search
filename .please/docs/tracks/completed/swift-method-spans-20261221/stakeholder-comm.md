@@ -8,7 +8,7 @@ Hello. We have received your report, and here is how we understand it.
 
 **Impact**: Caller and impact lookups (`csp neighbors`, `csp impact`, and the matching MCP tools) can return the wrong callers for Swift classes, structs, extensions and protocols, or miss a caller. Search ranking is not affected.
 
-**Next steps**: We are preparing a fix. After it lands, existing Swift indexes are rebuilt automatically the next time they are loaded, so you won't need to do anything.
+**Next steps**: We are preparing a fix. After it lands, indexes in csp's cache are rebuilt automatically the next time they are loaded. An index you saved yourself with `csp index --out` will report a schema-version mismatch, so run `csp index` again for it.
 
 Please let us know if anything here does not match what you saw. Thank you.
 
@@ -20,7 +20,7 @@ Hello. The problem you reported has been fixed, and here is a summary.
 
 **What changed**: Each Swift method now covers only its own declaration, so a call is credited to the method it is written in. A call in a computed property goes to the enclosing class, struct, enum or protocol. In an extension or at the top level it has no caller.
 
-**What to expect**: `csp neighbors` and `csp impact` (and the matching MCP tools) now list the right callers for Swift methods. For example, a method that calls a sibling method on the same type shows up as that sibling's caller. Existing indexes are rebuilt automatically the first time they are loaded, so you don't need to do anything. Search results do not change.
+**What to expect**: `csp neighbors` and `csp impact` (and the matching MCP tools) now list the right callers for Swift methods. For example, a method that calls a sibling method on the same type shows up as that sibling's caller. Indexes in csp's cache are rebuilt automatically the first time they are loaded. An index you saved yourself with `csp index --out` reports a schema-version mismatch when loaded with `--index`; run `csp index` again to rebuild it. Search results do not change.
 
 **Release status**: The fix is in pull request #304, which is under review. It will ship in a release after it is merged.
 

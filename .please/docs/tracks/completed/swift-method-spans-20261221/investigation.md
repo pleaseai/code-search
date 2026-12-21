@@ -62,7 +62,7 @@ For Swift, the first `@definition.method` match for a member is the bundled patt
 ### 4. Testing Requirements
 
 - **Bug scenario:** the Feedback Loop above. Its check becomes the regression test (call in method A → caller A).
-- **Edge cases:**
+- **Edge cases** (Swift files parsed by the AST chunker with the Swift graph query; a file chunked by lines has no graph facts, so its calls have no caller):
   - call inside a computed property → caller is the enclosing type (properties are not graph symbols in any language)
   - top-level computed variable → no caller
   - call inside `init` / `deinit` / `subscript` → that member

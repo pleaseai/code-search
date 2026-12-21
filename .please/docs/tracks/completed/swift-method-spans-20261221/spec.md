@@ -26,7 +26,7 @@ For each Swift member, the bundled tags query's first definition match is the on
 - [ ] FR-1: record each Swift method, initializer, deinitializer and subscript (in a class, struct, enum, extension or protocol) with the range of its own declaration, not of the enclosing type
 - [ ] FR-2: credit a call inside a Swift member's body to that member
 - [ ] FR-3: credit a call inside a Swift computed property, or any other member that is not a function, to the enclosing class, struct, enum or protocol, and leave such a call with no caller when it sits in an extension (the extended type is not a graph symbol, see Out of Scope) or in a top-level computed variable
-- [ ] FR-4: invalidate indexes stored with the old Swift ranges, so a reload rebuilds them
+- [ ] FR-4: invalidate indexes stored with the old Swift ranges, so a reload of a cached index rebuilds it
 
 ## Acceptance Criteria
 
@@ -37,7 +37,7 @@ For each Swift member, the bundled tags query's first definition match is the on
 - [ ] AC-005 (FR-2): When a type is nested in another type, the system shall credit a call in the nested type's method to that method, not to a member of the outer type.
 - [ ] AC-006 (FR-3): When a call sits in a computed property of a Swift class, the system shall credit it to the class.
 - [ ] AC-007 (FR-1): The system shall record a Swift protocol requirement with the range of its own declaration, not the whole protocol.
-- [ ] AC-008 (FR-4): When an index stored before this fix is loaded, the system shall treat it as stale and rebuild it.
+- [ ] AC-008 (FR-4): When a cached index stored before this fix is loaded, the system shall treat it as stale and rebuild it. An index saved with `csp index --out` and loaded with `--index` is rejected with a schema-version mismatch and must be rebuilt with `csp index`.
 - [ ] AC-009 (FR-2): When the bench corpus is indexed, the system shall credit the four calls listed in #293 (Alamofire `Request.swift:622`, SnapKit `ConstraintMaker.swift:201`, Vapor `RoutesBuilder+WebSocket.swift:14` and `Service.swift:68`) to their enclosing code.
 - [ ] AC-010 (FR-3): When a call sits in a computed property of a Swift extension, or in a top-level computed variable, the system shall record the call with no caller.
 - [ ] AC-011 (FR-1, FR-2): When a Swift enum method calls a sibling method through `self`, the system shall credit the call to the calling method.
