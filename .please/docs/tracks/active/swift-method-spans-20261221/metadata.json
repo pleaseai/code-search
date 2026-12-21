@@ -1,0 +1,13 @@
+{
+  "track_id": "swift-method-spans-20261221",
+  "type": "bugfix",
+  "status": "planned",
+  "created_at": "2026-12-21T03:02:59Z",
+  "updated_at": "2026-12-21T03:06:49Z",
+  "issue": "#293",
+  "pr": "",
+  "project": "2",
+  "project_item_id": "PVTI_lADODf_st84BRosizhTWy4g",
+  "issue_linked": true,
+  "code_branch": "amondnet/293-swift-method-spans"
+}
