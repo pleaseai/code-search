@@ -32,7 +32,7 @@ Rejected: a csp-owned Swift tags file (it forks the upstream query, and a supple
 
 ## Tasks
 
-- [ ] T001 Credit each Swift call to the member whose body holds it (file: crates/csp/src/chunking/core.rs) [FR-1, FR-2, FR-3, AC-001, AC-002, AC-003, AC-004, AC-005, AC-006, AC-007, AC-010, AC-011]
+- [x] T001 Credit each Swift call to the member whose body holds it (file: crates/csp/src/chunking/core.rs) [FR-1, FR-2, FR-3, AC-001, AC-002, AC-003, AC-004, AC-005, AC-006, AC-007, AC-010, AC-011]
   Validation: on real Swift grammar fixtures, each call's caller is the enclosing member for a class method calling `self.b()`, a struct sibling call (edge kept, not dropped as recursion), `init`/`deinit`/`subscript` bodies, an extension with two methods, a nested type's method and an enum method calling a sibling. A call in a class's computed property names the class. A call in an extension's computed property or a top-level computed variable has no caller. A protocol requirement spans only its own declaration. Swift chunk `Definition`s are unchanged, and the `[DEBUG-7c3e]` probe is gone (`grep -rF '[DEBUG-7c3e]' crates` finds nothing).
   Method: `cargo test -p code-search-please --lib -- --ignored swift` (toolchain 1.94.1), then the full gate: `cargo fmt --all --check && cargo clippy --all-targets --all-features -- -D warnings && cargo test --workspace`
 - [ ] T002 Rebuild indexes that hold the old Swift spans (file: crates/csp/src/indexing/index.rs) [FR-4, AC-008]

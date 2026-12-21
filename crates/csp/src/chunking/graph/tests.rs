@@ -361,3 +361,97 @@ fn a_function_returning_a_function_pointer_spans_its_body_but_its_prototype_does
         assert_eq!(span("protof"), (4, 4, 4), "{language}");
     }
 }
+
+#[test]
+#[ignore = "downloads tree-sitter grammars from GitHub releases"]
+fn swift_body_calls_belong_to_their_member() {
+    // (source, call, expected caller symbol name) (#293: AC-001 to AC-006,
+    // AC-010, AC-011). Each type has a later member, which used to take every
+    // call in the type.
+    let cases: [(&str, &str, Option<&str>); 11] = [
+        (
+            "class C {\n  func a() {\n    self.b()\n  }\n  func b() {}\n}\n",
+            "b",
+            Some("a"),
+        ),
+        (
+            "struct S {\n  func s() {\n    self.t()\n  }\n  func t() {}\n}\n",
+            "t",
+            Some("s"),
+        ),
+        (
+            "class C {\n  init() {\n    setup()\n  }\n  func z() {}\n}\n",
+            "setup",
+            Some("init"),
+        ),
+        (
+            "class C {\n  deinit {\n    teardown()\n  }\n  func z() {}\n}\n",
+            "teardown",
+            Some("deinit"),
+        ),
+        (
+            "class C {\n  subscript(i: Int) -> Int {\n    return look(i)\n  }\n  func z() {}\n}\n",
+            "look",
+            Some("i"),
+        ),
+        (
+            "extension C {\n  func e() {\n    self.f()\n  }\n  func f() {\n    g()\n  }\n}\n",
+            "f",
+            Some("e"),
+        ),
+        (
+            "class O {\n  class I {\n    func m() {\n      n()\n    }\n    func k() {}\n  }\n  func o() {}\n}\n",
+            "n",
+            Some("m"),
+        ),
+        (
+            "class C {\n  var p: Int {\n    return calc()\n  }\n  func z() {}\n}\n",
+            "calc",
+            Some("C"),
+        ),
+        (
+            "extension C {\n  var p: Int {\n    return calc()\n  }\n  func z() {}\n}\n",
+            "calc",
+            None,
+        ),
+        (
+            "var g: Int {\n  return calc()\n}\nfunc z() {}\n",
+            "calc",
+            None,
+        ),
+        (
+            "enum E {\n  case a\n  func x() {\n    self.y()\n  }\n  func y() {}\n}\n",
+            "y",
+            Some("x"),
+        ),
+    ];
+    for (src, call, caller) in cases {
+        let ast = crate::chunking::core::try_chunk_with_definitions(src, "swift", 750)
+            .unwrap_or_else(|e| panic!("{src}: {e:?}"));
+        let graph = ast.graph.unwrap_or_else(|| panic!("{src}: no graph"));
+        let site = graph
+            .calls
+            .iter()
+            .find(|c| c.name == call)
+            .unwrap_or_else(|| panic!("{src}: no call {call} in {:?}", graph.calls));
+        let owner = site.caller.map(|i| graph.symbols[i as usize].name.as_str());
+        assert_eq!(owner, caller, "{src}");
+    }
+}
+
+#[test]
+#[ignore = "downloads tree-sitter grammars from GitHub releases"]
+fn swift_members_span_their_own_declaration() {
+    // Each member spans its own lines, not its type's (#293: AC-007).
+    let src = "protocol P {\n  func q()\n  func r()\n}\nclass C {\n  func a() {\n    b()\n  }\n  init() {}\n}\n";
+    let ast = crate::chunking::core::try_chunk_with_definitions(src, "swift", 750).unwrap();
+    let graph = ast.graph.unwrap();
+    for (name, start, end) in [("q", 2, 2), ("r", 3, 3), ("a", 6, 8), ("init", 9, 9)] {
+        let symbol = graph
+            .symbols
+            .iter()
+            .find(|s| s.name == name)
+            .unwrap_or_else(|| panic!("no symbol {name} in {:?}", graph.symbols));
+        assert_eq!((symbol.start_line, symbol.end_line), (start, end), "{name}");
+    }
+}

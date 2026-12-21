@@ -349,7 +349,13 @@ pub(super) fn extract_symbols(
         let definition = matches!(kind, "function" | "method")
             .then(|| c_function_definition(def_node))
             .flatten();
-        let span_node = definition.unwrap_or(def_node);
+        let span_node = definition
+            .or_else(|| {
+                (kind == "method")
+                    .then(|| swift_member(node, def_node))
+                    .flatten()
+            })
+            .unwrap_or(def_node);
         // A C++ `T x(args);` in a function body parses as a prototype, so it
         // keeps its chunk `Definition` but is no graph symbol.
         if !(is_cpp && is_local_object_declaration(def_node)) {
@@ -397,6 +403,34 @@ pub(super) fn has_ancestor(node: tree_sitter::Node, kind: &str) -> bool {
         cur = n.parent();
     }
     false
+}
+
+/// The Swift member declaration that holds the method name `name`, when the
+/// tags query captured the whole type `def` as the method's definition (its
+/// `class_declaration` and `protocol_declaration` method patterns do), so the
+/// method spans its own declaration and not its type's (#293). The Swift
+/// grammar carries no language name, so the node kinds identify it.
+fn swift_member<'t>(
+    name: tree_sitter::Node<'t>,
+    def: tree_sitter::Node<'t>,
+) -> Option<tree_sitter::Node<'t>> {
+    if !matches!(def.kind(), "class_declaration" | "protocol_declaration") {
+        return None;
+    }
+    let mut member = name;
+    while let Some(parent) = member.parent() {
+        if parent.id() == def.id() {
+            return None;
+        }
+        if matches!(parent.kind(), "class_body" | "protocol_body") {
+            return parent
+                .parent()
+                .is_some_and(|owner| owner.id() == def.id())
+                .then_some(member);
+        }
+        member = parent;
+    }
+    None
 }
 
 /// The `function_definition` whose declarator is the C/C++ `function_declarator`
