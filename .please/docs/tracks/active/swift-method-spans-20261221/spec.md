@@ -41,7 +41,7 @@ For each Swift member, the bundled tags query's first definition match is the on
 - [ ] AC-009 (FR-2): When the bench corpus is indexed, the system shall credit the four calls listed in #293 (Alamofire `Request.swift:622`, SnapKit `ConstraintMaker.swift:201`, Vapor `RoutesBuilder+WebSocket.swift:14` and `Service.swift:68`) to their enclosing code.
 - [ ] AC-010 (FR-3): When a call sits in a computed property of a Swift extension, or in a top-level computed variable, the system shall record the call with no caller.
 - [ ] AC-011 (FR-1, FR-2): When a Swift enum method calls a sibling method through `self`, the system shall credit the call to the calling method.
-- [ ] AC-012 (FR-2): When the bench corpus is indexed, the system shall report no more unresolved Swift calls than it did before this fix.
+- [ ] AC-012 (FR-2): When the bench corpus is indexed, the system shall report no more unresolved Swift calls than it did before this fix, except calls that name their own caller (a type constructing itself from a property, or a method calling a same-named one), which the rule that a call never links a function to itself leaves unresolved.
 
 ## Out of Scope
 

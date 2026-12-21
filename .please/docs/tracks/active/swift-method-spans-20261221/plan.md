@@ -38,10 +38,10 @@ Rejected: a csp-owned Swift tags file (it forks the upstream query, and a supple
 - [x] T002 Rebuild indexes that hold the old Swift spans (file: crates/csp/src/indexing/index.rs) [FR-4, AC-008]
   Validation: `INDEX_SCHEMA_VERSION` is 13, with a v13 line in its doc comment naming #293, and an index saved at v12 loads as stale and is rebuilt.
   Method: the existing schema-version load tests in `cargo test --workspace`
-- [ ] T003 Prove the fix on the bench corpus (file: benchmarks/src/run.rs) (depends on T001) [AC-009, AC-012]
-  Validation: run `csp-bench run --per-query` on 658ad33 and on the head, back to back. The four #293 calls (Alamofire `Request.swift:622`, SnapKit `ConstraintMaker.swift:201`, Vapor `RoutesBuilder+WebSocket.swift:14` and `Service.swift:68`) get their enclosing member, type or no caller, per FR-2 and FR-3. Swift unresolved calls are no higher than on 658ad33. The per-query file is byte-identical (no graph signal reaches ranking, ADR-0010). The numbers are recorded in this plan's Progress.
+- [x] T003 Prove the fix on the bench corpus (file: benchmarks/src/run.rs) (depends on T001) [AC-009, AC-012]
+  Validation: run `csp-bench run --per-query` on 658ad33 and on the head, back to back. The four #293 calls (Alamofire `Request.swift:622`, SnapKit `ConstraintMaker.swift:201`, Vapor `RoutesBuilder+WebSocket.swift:14` and `Service.swift:68`) get their enclosing member, type or no caller, per FR-2 and FR-3. Swift unresolved calls are no higher than on 658ad33, except calls that name their own caller (AC-012). The per-query file is byte-identical (no graph signal reaches ranking, ADR-0010). The numbers are recorded in this plan's Progress.
   Method: `csp-bench run --per-query` plus `csp-bench compare --fail-on-regression`, with a scratch per-call caller dump for the four calls that is reverted before commit
-  STOP: Swift unresolved calls rise, or any other language's edge or unresolved counts move.
+  STOP: Swift unresolved calls rise for any other reason, or any other language's edge or unresolved counts move.
 
 ## Key Files
 
@@ -51,12 +51,20 @@ Rejected: a csp-owned Swift tags file (it forks the upstream query, and a supple
 
 ## Verification
 
-- [ ] T001–T003 pass their `Method:` checks; the bench numbers are in Progress.
+- [x] T001–T003 pass their `Method:` checks; the bench numbers are in Progress.
 
 ## Progress
+
+- 2026-12-21 T001 (b8152db): `extract_symbols()` narrows a `method` whose definition node is a Swift `class_declaration` or `protocol_declaration` to the member under its `class_body` or `protocol_body`. Two real-grammar tests cover AC-001 to AC-007, AC-010 and AC-011; the probe is gone. Full gate and the 57 network-gated chunking tests pass. `/verify` passes, and a sample Swift project indexed with the built `csp` reports `checkout` → `total`, `total` → `tally` and `init` → `reset`, each with its own span.
+- 2026-12-21 T002 (bf3b858): `INDEX_SCHEMA_VERSION` 13, with a v13 doc line naming #293.
+- 2026-12-21 T003: `csp-bench run --per-query` on 658ad33 and on the head, back to back. Per-query files are byte-identical (1251 same, `compare --fail-on-regression` exit 0). Index time 19.7 s → 19.3 s, saved index size 543.8 MiB on both. Only the Swift graph row moved: unresolved calls 3,061 → 3,357, edges 13,048 → 20,870, ambiguous edge share 93.3% → 94.2%; every other language is unchanged. Scratch per-call dump (reverted): all 375 calls that lost their targets name their own caller (195 `Name`, 55 `Relation`, 20 `ConstraintAttributes`, 10 `HTTPMethod`, 8 `Options`, then recursion and same-name delegation such as `hash`, `reset`, `respond`), and 78 calls gained a target. The four #293 calls: Alamofire `Request.swift:622` `cleanup` now has caller `processNextResponseSerializer` (was `cleanup`, 0 targets → 1), SnapKit `ConstraintMaker.swift:201` `remakeConstraints` (was `removeConstraints`, 0 → 1), Vapor `RoutesBuilder+WebSocket.swift:14` the type `WebSocketMaxFrameSize` (was `init`, 0 → 1) and `Service.swift:68` the type `Service` (was `initialize`, 0 → 1).
 
 ## Decision Log
 
 - 2026-12-21: a call in a computed property goes to the enclosing type, or to no caller in an extension or at top level, instead of becoming a new property symbol. Properties are not graph symbols in any language (`DEFINITION_KINDS`), so this keeps Swift consistent with the others.
+- 2026-12-21: accept the Swift unresolved-call rise (3,061 → 3,357) and reword AC-012 to exclude calls that name their own caller (user decision after the T003 STOP). All 375 calls that lost their targets are such calls; their old edges came from a wrongly attributed caller, as with the C/C++ recursion accepted in #298. Letting a type's own-constructor call link to the type would change the self-link rule every language shares, which is outside this Swift-only track.
 
 ## Surprises & Discoveries
+
+- The Swift grammar carries no language name (`tree.language().name()` is `None`, unlike C++), so the narrowing is gated on the `class_declaration` / `protocol_declaration` and `class_body` / `protocol_body` node kinds, as the Architecture Decision describes, not on a language check.
+- Swift unresolved calls rose (T003 STOP condition). A type constructing itself from a property, such as `static let x = Name(...)` inside `struct Name`, now has the type as its caller (FR-3), and a call never links a function to itself, so it gets no target. Before, it was credited to the type's last member and linked from there, a false caller.
