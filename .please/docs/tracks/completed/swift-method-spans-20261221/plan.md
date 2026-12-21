@@ -68,3 +68,23 @@ Rejected: a csp-owned Swift tags file (it forks the upstream query, and a supple
 
 - The Swift grammar carries no language name (`tree.language().name()` is `None`, unlike C++), so the narrowing is gated on the `class_declaration` / `protocol_declaration` and `class_body` / `protocol_body` node kinds, as the Architecture Decision describes, not on a language check.
 - Swift unresolved calls rose (T003 STOP condition). A type constructing itself from a property, such as `static let x = Name(...)` inside `struct Name`, now has the type as its caller (FR-3), and a call never links a function to itself, so it gets no target. Before, it was credited to the type's last member and linked from there, a false caller.
+
+## Outcomes & Retrospective
+
+### What Was Shipped
+
+Swift methods, initializers, deinitializers and subscripts span their own declaration instead of their whole type, so a body call names the member that holds it. A call in a computed property or a property's initial value goes to the enclosing type, or to no caller in an extension or at the top level. Schema 13 rebuilds old indexes, and `how-it-works` describes the rule. On the bench, per-query results are byte-identical, the four #293 calls are fixed, Swift edges rose 13,048 → 20,870, and only Swift's graph row moved.
+
+### What Went Well
+
+- The investigation's root cause held: one narrowing in `extract_symbols()`, beside the C/C++ widening, fixed all eleven fixture cases, and test-first caught the gate problem below at once.
+- The scratch per-call dump on both revisions explained the unresolved rise exactly (375 calls, all naming their own caller) before any decision was made.
+
+### What Could Improve
+
+- The plan assumed a language check would gate the fix; the Swift grammar has no language name, which a one-line probe during investigation would have shown.
+- AC-012 ("unresolved calls do not rise") did not anticipate that crediting property calls to the type (FR-3) collides with the self-link rule. Bench criteria for caller changes should name the self-link effect up front, as #298 also learned.
+
+### Tech Debt Created
+
+- A type constructing itself from a property (`static let x = Name(...)` in `struct Name`) gets no edge, because a call never links a symbol to itself. Fixing it means changing the self-link rule every language shares.
